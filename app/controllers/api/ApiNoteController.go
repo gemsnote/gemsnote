@@ -80,7 +80,7 @@ func (c ApiNote) GetSyncNotes(afterUsn, maxEntry int) revel.Result {
 		maxEntry = 100
 	}
 	notes := noteService.GetSyncNotes(c.getUserId(), afterUsn, maxEntry)
-	return c.RenderJSON(notes)
+	return c.RenderJSON(c.notesPayload(notes))
 }
 
 // GetSyncNotesWithContent is the API2 fresh-cache endpoint. It avoids one
@@ -91,7 +91,7 @@ func (c ApiNote) GetSyncNotesWithContent(afterUsn, maxEntry int) revel.Result {
 	}
 	userID := c.getUserId()
 	notes := noteService.GetSyncNotesWithContent(userID, afterUsn, maxEntry)
-	return syncSnapshotResult{data: notes}
+	return syncSnapshotResult{data: c.notesPayload(notes)}
 }
 
 // GetNoteContents returns an owner-scoped body/version snapshot for requested IDs.
@@ -117,7 +117,7 @@ func (c ApiNote) GetNoteContents() revel.Result {
 	if len(notes) > 1 {
 		size := 2
 		for _, note := range notes {
-			data, err := json.Marshal(note)
+			data, err := json.Marshal(c.notePayload(note))
 			if err != nil {
 				return c.RenderJSON(info.Re{Ok: false, Msg: "invalidResponse"})
 			}
@@ -128,7 +128,7 @@ func (c ApiNote) GetNoteContents() revel.Result {
 			}
 		}
 	}
-	return syncSnapshotResult{data: notes}
+	return syncSnapshotResult{data: c.notesPayload(notes)}
 }
 
 // 得到笔记本下的笔记
@@ -140,14 +140,14 @@ func (c ApiNote) GetNotes(notebookId string) revel.Result {
 		return c.RenderJSON(re)
 	}
 	_, notes := noteService.ListNotes(c.getUserId(), notebookId, false, c.GetPage(), pageSize, defaultSortField, false, false)
-	return c.RenderJSON(noteService.ToApiNotes(notes))
+	return c.RenderJSON(c.notesPayload(noteService.ToApiNotes(notes)))
 }
 
 // 得到trash
 // [OK]
 func (c ApiNote) GetTrashNotes() revel.Result {
 	_, notes := noteService.ListNotes(c.getUserId(), "", true, c.GetPage(), pageSize, defaultSortField, false, false)
-	return c.RenderJSON(noteService.ToApiNotes(notes))
+	return c.RenderJSON(c.notesPayload(noteService.ToApiNotes(notes)))
 
 }
 
@@ -213,7 +213,7 @@ func (c ApiNote) GetNote(noteId string) revel.Result {
 		return c.RenderJSON(re)
 	}
 	apiNotes := noteService.ToApiNotes([]info.Note{note})
-	return c.RenderJSON(apiNotes[0])
+	return c.renderNote(apiNotes[0])
 }
 
 // 得到note和内容
@@ -283,6 +283,12 @@ func (c ApiNote) GetNoteContent(noteId string) revel.Result {
 		Content: noteContent.Content,
 	}
 
+	if c.isAPI2() {
+		return c.RenderJSON(struct {
+			info.ApiNoteContent
+			BlockExternalMedia bool
+		}{apiNoteContent, note.BlockExternalMedia})
+	}
 	return c.RenderJSON(apiNoteContent)
 }
 
@@ -349,11 +355,12 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 			noteOrContent.NotebookId = existing.NotebookId.Hex()
 			noteOrContent.UserId = existing.UserId.Hex()
 			noteOrContent.Usn = existing.Usn
+			noteOrContent.BlockExternalMedia = existing.BlockExternalMedia
 			noteOrContent.CreatedTime = existing.CreatedTime
 			noteOrContent.UpdatedTime = existing.UpdatedTime
 			noteOrContent.Content = ""
 			noteOrContent.Abstract = ""
-			return c.RenderJSON(noteOrContent)
+			return c.renderNote(noteOrContent)
 		}
 	}
 	// TODO 先上传图片/附件, 如果不成功, 则返回false
@@ -407,12 +414,13 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 		Tags:       noteOrContent.Tags,
 		Desc:       noteOrContent.Desc,
 		//		ImgSrc:     noteOrContent.ImgSrc,
-		IsBlog:      noteOrContent.IsBlog,
-		IsStar:      noteOrContent.IsStar,
-		IsMarkdown:  noteOrContent.IsMarkdown,
-		AttachNum:   attachNum,
-		CreatedTime: noteOrContent.CreatedTime,
-		UpdatedTime: noteOrContent.UpdatedTime,
+		IsBlog:             noteOrContent.IsBlog,
+		IsStar:             noteOrContent.IsStar,
+		IsMarkdown:         noteOrContent.IsMarkdown,
+		BlockExternalMedia: c.requestedMediaPolicy(),
+		AttachNum:          attachNum,
+		CreatedTime:        noteOrContent.CreatedTime,
+		UpdatedTime:        noteOrContent.UpdatedTime,
 	}
 	noteContent := info.NoteContent{NoteId: note.NoteId,
 		UserId:      userId,
@@ -444,12 +452,14 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 	noteOrContent.CreatedTime = note.CreatedTime
 	noteOrContent.UpdatedTime = note.UpdatedTime
 	noteOrContent.UserId = c.getUserId()
+	noteOrContent.BlockExternalMedia = note.BlockExternalMedia || c.requestedMediaPolicy()
 	noteOrContent.IsMarkdown = note.IsMarkdown
+	noteOrContent.BlockExternalMedia = note.BlockExternalMedia
 	// 删除一些不要返回的, 删除Desc?
 	noteOrContent.Content = ""
 	noteOrContent.Abstract = ""
 	//	apiNote := info.NoteToApiNote(note, noteOrContent.Files)
-	return c.RenderJSON(noteOrContent)
+	return c.renderNote(noteOrContent)
 }
 
 // 更新笔记
@@ -465,6 +475,10 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 
 	noteUpdate := bson.M{}
 	needUpdateNote := false
+	if c.requestedMediaPolicy() {
+		noteUpdate["BlockExternalMedia"] = true
+		needUpdateNote = true
+	}
 
 	noteId := noteOrContent.NoteId
 
@@ -496,6 +510,11 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 	if note.Usn != noteOrContent.Usn {
 		re.Msg = "conflict"
 		Log("conflict")
+		return c.RenderJSON(re)
+	}
+	originalContent := noteService.GetNoteContent(noteId, userId)
+	if originalContent.NoteId == "" || noteService.GetNote(noteId, userId).Usn != note.Usn {
+		re.Msg = "conflict"
 		return c.RenderJSON(re)
 	}
 	if !noteContentHistoryService.SnapshotCurrent(noteId, userId) {
@@ -550,6 +569,15 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 	// 移到外面来, 删除最后一个file时也要处理, 不然总删不掉
 	// 附件问题, 根据Files, 有些要删除的, 只留下这些
 	attachService.UpdateOrDeleteAttachApi(noteId, userId, noteOrContent.Files)
+	latest := noteService.GetNote(noteId, userId)
+	latestContent := noteService.GetNoteContent(noteId, userId)
+	if latest.NoteId == "" || latestContent.NoteId == "" ||
+		noteService.GetNote(noteId, userId).Usn != latest.Usn ||
+		!service.SameNoteApartFromAttachments(note, latest) || originalContent.Content != latestContent.Content {
+		re.Msg = "conflict"
+		return c.RenderJSON(re)
+	}
+	expectedContentUSN := latest.Usn
 
 	// Desc前台传来
 	if c.Has("Desc") {
@@ -634,12 +662,13 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 	noteOk := false
 	noteMsg := ""
 	if needUpdateNote {
-		noteOk, noteMsg, afterNoteUsn = noteService.UpdateNote(c.getUserId(), noteOrContent.NoteId, noteUpdate, noteOrContent.Usn)
+		noteOk, noteMsg, afterNoteUsn = noteService.UpdateNote(c.getUserId(), noteOrContent.NoteId, noteUpdate, latest.Usn)
 		if !noteOk {
 			re.Ok = false
 			re.Msg = noteMsg
 			return c.RenderJSON(re)
 		}
+		expectedContentUSN = afterNoteUsn
 	}
 
 	//-------------
@@ -661,11 +690,13 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 			noteOrContent.Content,
 			noteOrContent.Abstract,
 			needUpdateNote,
-			noteOrContent.Usn,
+			expectedContentUSN,
 			noteOrContent.UpdatedTime)
 	}
 
-	if needUpdateNote {
+	if c.Has("Content") {
+		re.Ok, re.Msg, re.Usn = contentOk, contentMsg, afterContentUsn
+	} else if needUpdateNote {
 		re.Ok = noteOk
 		re.Msg = noteMsg
 		re.Usn = afterNoteUsn
@@ -688,8 +719,9 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 	//	Log("after upload")
 	//	LogJ(noteOrContent.Files)
 	noteOrContent.UserId = c.getUserId()
+	noteOrContent.BlockExternalMedia = note.BlockExternalMedia || c.requestedMediaPolicy()
 
-	return c.RenderJSON(noteOrContent)
+	return c.renderNote(noteOrContent)
 }
 
 // 删除trash

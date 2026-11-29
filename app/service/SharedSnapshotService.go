@@ -37,17 +37,18 @@ type SharedSnapshotNotebook struct {
 }
 
 type SharedSnapshotNote struct {
-	NoteId      string    `json:"NoteId"`
-	NotebookId  string    `json:"NotebookId,omitempty"`
-	OwnerUserId string    `json:"OwnerUserId"`
-	Title       string    `json:"Title"`
-	Desc        string    `json:"Desc,omitempty"`
-	Tags        []string  `json:"Tags,omitempty"`
-	IsMarkdown  bool      `json:"IsMarkdown"`
-	Perm        int       `json:"Perm"`
-	Version     string    `json:"Version"`
-	CreatedTime time.Time `json:"CreatedTime"`
-	UpdatedTime time.Time `json:"UpdatedTime"`
+	BlockExternalMedia bool      `json:"BlockExternalMedia"`
+	NoteId             string    `json:"NoteId"`
+	NotebookId         string    `json:"NotebookId,omitempty"`
+	OwnerUserId        string    `json:"OwnerUserId"`
+	Title              string    `json:"Title"`
+	Desc               string    `json:"Desc,omitempty"`
+	Tags               []string  `json:"Tags,omitempty"`
+	IsMarkdown         bool      `json:"IsMarkdown"`
+	Perm               int       `json:"Perm"`
+	Version            string    `json:"Version"`
+	CreatedTime        time.Time `json:"CreatedTime"`
+	UpdatedTime        time.Time `json:"UpdatedTime"`
 }
 
 type SharedSnapshotFile struct {
@@ -156,7 +157,7 @@ func (this *ShareService) buildSharedSnapshotOnce(userId, basePath string) []Sha
 	for _, note := range effectiveNotes {
 		content := noteService.GetNoteContent(note.NoteId.Hex(), note.UserId.Hex())
 		contentSum := sha256.Sum256([]byte(content.Content))
-		entry := &SharedSnapshotNote{NoteId: note.NoteId.Hex(), NotebookId: note.NotebookId.Hex(), OwnerUserId: note.UserId.Hex(), Title: note.Title, Desc: note.Desc, Tags: note.Tags, IsMarkdown: note.IsMarkdown, Perm: 0, Version: hex.EncodeToString(contentSum[:]), CreatedTime: note.CreatedTime, UpdatedTime: note.UpdatedTime}
+		entry := &SharedSnapshotNote{BlockExternalMedia: note.BlockExternalMedia, NoteId: note.NoteId.Hex(), NotebookId: note.NotebookId.Hex(), OwnerUserId: note.UserId.Hex(), Title: note.Title, Desc: note.Desc, Tags: note.Tags, IsMarkdown: note.IsMarkdown, Perm: 0, Version: hex.EncodeToString(contentSum[:]), CreatedTime: note.CreatedTime, UpdatedTime: note.UpdatedTime}
 		items = append(items, SharedSnapshotItem{Kind: "note", Note: entry})
 	}
 

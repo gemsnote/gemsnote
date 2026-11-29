@@ -70,6 +70,9 @@ func (c Web) Bootstrap() revel.Result {
 	if sharing != nil {
 		response["Sharing"] = sharing
 	}
+	if isAPI2Request(c.Controller) {
+		response["AI"] = service.AICapabilities()
+	}
 	return c.RenderJSON(response)
 }
 
@@ -145,9 +148,13 @@ func (c Web) Document(noteId string) revel.Result {
 				note.NotebookId = book.NotebookId
 			}
 		}
-		return c.RenderJSON(map[string]interface{}{"Note": service.PlacedSharedNote{Note: note, IsShared: true}, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": false})
+		return c.RenderJSON(map[string]interface{}{"Note": service.PlacedSharedNote{Note: note, IsShared: true}, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": false, "BlockExternalMedia": note.BlockExternalMedia})
 	}
-	return c.RenderJSON(map[string]interface{}{"Note": note, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": !note.IsTrash && note.UserId.Hex() == c.GetUserId()})
+	document := map[string]interface{}{"Note": note, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": !note.IsTrash && note.UserId.Hex() == c.GetUserId()}
+	if isAPI2Request(c.Controller) {
+		document["BlockExternalMedia"] = note.BlockExternalMedia
+	}
+	return c.RenderJSON(document)
 }
 
 func (c Web) Save(noteId, notebookId, ownerId, title, content, tags string, isNew, isMarkdown bool, usn int) revel.Result {
@@ -205,11 +212,11 @@ func (c Web) save(noteId, notebookId, ownerId, title, content, tags string, isNe
 		if !noteContentHistoryService.SnapshotCurrent(noteId, c.GetUserId()) {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "historySaveFailed"})
 		}
-		ok, msg, _ := noteService.UpdateNoteByUsn(c.GetUserId(), noteId, title, tagList, usn, isMarkdown)
+		ok, msg, metadataUSN := noteService.UpdateNoteByUsn(c.GetUserId(), noteId, title, tagList, usn, isMarkdown)
 		if !ok {
 			return c.RenderJSON(info.Re{Ok: false, Msg: msg})
 		}
-		ok, msg, _ = noteService.UpdateNoteContent(c.GetUserId(), noteId, content, "", true, -1, time.Now())
+		ok, msg, _ = noteService.UpdateNoteContent(c.GetUserId(), noteId, content, "", true, metadataUSN, time.Now())
 		if !ok {
 			return c.RenderJSON(info.Re{Ok: false, Msg: msg})
 		}

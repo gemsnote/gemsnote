@@ -1,5 +1,9 @@
 # Gemsnote API2
 
+开发中的 AI 扩展尚未发布，独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展不属于已经发布的 1.1.0 接口清单，发布版本由维护者指定。
+
+该开发扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。旧 /api JSON 保持不变，详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
+
 ## 文档基本信息
 
 | 项目 | 说明 |

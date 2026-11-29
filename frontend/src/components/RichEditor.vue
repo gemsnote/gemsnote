@@ -3,13 +3,14 @@ import {errorMessage} from '../errors'
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {language,t} from '../i18n'
 import {signImageRefs,stripImageSignatures} from '../signedImages'
-const props=defineProps<{modelValue:string}>()
+const props=defineProps<{modelValue:string;blockExternalMedia?:boolean}>()
 const emit=defineEmits<{ 'update:modelValue':[value:string] }>()
 const target=ref<HTMLTextAreaElement>(),error=ref('')
 let editor:any
 declare global { interface Window { tinymce:any } }
 let active=true
 onMounted(async()=>{
+ if(props.blockExternalMedia)return
  try {
   if(!window.tinymce) await new Promise<void>((resolve,reject)=>{const script=document.createElement('script');script.src='/tinymce/tinymce.min.js';script.onload=()=>resolve();script.onerror=()=>reject(new Error('编辑器加载失败，请刷新重试'));document.head.append(script)})
   if(!active)return
@@ -19,4 +20,4 @@ onMounted(async()=>{
 watch(()=>props.modelValue,value=>{if(editor?.initialized&&stripImageSignatures(editor.getContent())!==value)void signImageRefs(value).then(signed=>{if(editor?.initialized&&stripImageSignatures(editor.getContent())!==value)editor.setContent(signed)})})
 onBeforeUnmount(()=>{active=false;editor?.remove()})
 </script>
-<template><div class="rich-editor"><p v-if="error" role="alert">{{error}}</p><textarea ref="target" :value="modelValue" @input="emit('update:modelValue',($event.target as HTMLTextAreaElement).value)" :aria-label="t('富文本正文')" /></div></template>
+<template><div class="rich-editor"><p v-if="blockExternalMedia">{{language==='en-US'?'HTML source editing keeps external resources blocked and preserves the original content.':'使用 HTML 源码编辑以阻止外部资源，原始内容保持完整。'}}</p><p v-if="error" role="alert">{{error}}</p><textarea ref="target" :value="modelValue" @input="emit('update:modelValue',($event.target as HTMLTextAreaElement).value)" :aria-label="t('富文本正文')" /></div></template>

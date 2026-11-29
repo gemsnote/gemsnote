@@ -520,7 +520,7 @@ go test ./...
 
 ## 后台任务服务
 
-`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，目前负责邮箱验证、更换邮箱和找回密码等邮件任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。Redis 仅保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。不启用 worker 不影响笔记功能，但新用户无法收到验证邮件，邮箱修改和找回密码也无法发送邮件。
+`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，默认邮件模式负责邮箱验证、更换邮箱和找回密码等任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。邮件模式下 Redis 保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。不启用邮件 worker 不影响笔记功能，但新用户无法收到验证邮件，邮箱修改和找回密码也无法发送邮件。开发中的 AI 模式需要单独的 worker 进程，见[可选 AI Agent](#可选-ai-agent开发中)。
 
 ### Docker 启动 worker
 
@@ -562,7 +562,7 @@ $env:GEMSNOTE_MAIL_REDIS_URL = 'redis://127.0.0.1:6379/0'
 .\bin\gemsnote-worker.exe -concurrency 2
 ```
 
-源码部署可在项目根目录运行 `go build -o /tmp/gemsnote-worker ./gemsnote-worker`，设置同一环境变量后执行该文件。`-concurrency` 默认为 2；worker 只需 Redis 和 SMTP，不连接业务数据库，也不读取 `app.conf`。
+源码部署可在项目根目录运行 `go build -o /tmp/gemsnote-worker ./gemsnote-worker`，设置同一环境变量后执行该文件。`-concurrency` 默认为 2；默认邮件模式只需 Redis 和 SMTP，不连接业务数据库，也不读取 `app.conf`。
 
 将 worker 配置为系统服务长期运行。Go 服务端也必须配置同一个 `GEMSNOTE_MAIL_REDIS_URL`，或在 `conf/app.conf` 的全局配置段设置：
 
@@ -621,6 +621,71 @@ docker compose -f docker-compose.postgres.yml --profile mail up -d --build
 GHCR 部署使用 `docker compose --profile mail down --remove-orphans`，随后 `docker compose --profile mail pull` 和 `docker compose --profile mail up -d`。保持原来的项目名和部署目录，不要使用 `down -v`；服务名改为 `redis`，已有 `mail-redis-data` 卷名保留，避免丢失队列。此操作会短暂停止服务。
 
 此前的 `mail-worker` 服务现已改名为 `gemsnote-worker`，可执行文件统一为 `gemsnote-worker`，入口脚本为 `docker-entry-gemsnote-worker.sh`。已使用 Asynq 的实例只需更新部署配置、重新构建或拉取镜像，再执行 `docker compose --profile mail up -d --remove-orphans`（源码部署加对应 `-f` 和 `--build`）；这会移除旧服务容器。邮件队列、Redis 数据卷和 `GEMSNOTE_MAIL_REDIS_URL` 配置不变，未处理的 Asynq 任务可继续消费。Release 部署需同步更新系统服务中的程序路径。
+
+## 可选 AI Agent（开发中）
+
+AI 尚未发布，不能认为已有的 GHCR `1.1.0` 镜像包含以下实现。当前测试应从包含 AI 实现的源码构建镜像/Release；未来发布版本由维护者指定。普通部署默认关闭 AI，MongoDB 部署不支持本功能。
+
+Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；独立 `gemsnote-worker -mode ai` 进程负责调用模型、只读工具和生成提案。邮件 worker 仍单独运行。AI worker 不需要挂载笔记文件目录，不读取 `app.conf`；必须通过环境变量提供与 Web 相同的 PostgreSQL DSN、Redis、加密主密钥和模型出站白名单。默认模式仍为 mail，不能只启动邮件 worker 就认为 AI 已就绪。
+
+开发中的复制/移动业务实现由 Web 执行，当前仍未向客户端开放。文件复制要求 Web 可写 `files`，文件系统允许同目录硬链接发布；不支持时返回复制失败，不覆盖已有文件。多个 Web 副本须共用同一份笔记文件存储。AI worker 不参与文件读写，无需增加文件卷或文件权限。
+
+Web 启动时及之后每分钟检查附件准备记录，每轮最多 100 条，单轮限时 5 秒。数据库提交后会同时消耗对应准备记录；超过 24 小时仍未提交且没有当前/历史引用的文件才允许回收。此清理在 AI 关闭或模型密钥不可用时仍运行，不依赖模型 worker。备份和恢复时保持业务数据库与 `files` 一致，不单独删除准备记录或对应文件。
+
+配置细节、预算、凭据备份和轮换见 [AI 配置指南](development/AI.md#服务端配置)。主密钥使用随机 32 字节，以 base64 编码后放入版本化 JSON 对象；它与用户填写的模型 API key 不同。主密钥与数据库分开备份，丢失后原有供应商凭据无法解密。不要将真实环境文件提交或打包。
+
+### 源码 Docker Compose
+
+在部署目录创建私有 `.env.ai`（限制文件权限），设置：
+
+```dotenv
+GEMSNOTE_AI_IMAGE=gemsnote
+GEMSNOTE_VERSION=1.1.0
+GEMSNOTE_AI_DB_URL=postgres://gemsnote:替换为URL编码后的数据库密码@postgres:5432/gemsnote?sslmode=disable
+GEMSNOTE_AI_ACTIVE_KEY=v1
+GEMSNOTE_AI_KEYS={"v1":"替换为随机32字节的标准base64编码"}
+GEMSNOTE_AI_ORIGINS=https://api.openai.com
+GEMSNOTE_AI_LIMITS={"dailyRuns":30,"activeRuns":1}
+```
+
+此处 `GEMSNOTE_VERSION` 用来选择本地镜像，与源代码版本一致，不表示要重新发布已有标签。`GEMSNOTE_AI_DB_URL` 会同时提供给 Web 和 AI worker，必须指向同一个业务库，并与 PostgreSQL 容器实际密码一致。需要其他模型时修改精确 origin 白名单；私网模型使用单独的 `GEMSNOTE_AI_PRIVATE_ORIGINS`，容器内 localhost 指该容器自身。
+
+```bash
+chmod 600 .env.ai
+docker compose --env-file .env.ai -f docker-compose.postgres.yml -f docker-compose.ai.yml --profile ai --profile mail up -d --build
+docker compose --env-file .env.ai -f docker-compose.postgres.yml -f docker-compose.ai.yml --profile ai --profile mail logs --tail=100 gemsnote-ai-worker gemsnote
+```
+
+`docker-compose.ai.yml` 是叠加配置，不可单独运行。它启用 Redis、共享 AI 环境和独立 AI worker；`--profile mail` 同时启用邮件 worker，如不需要邮件可省略该参数。多套部署不要复用同一个 Redis 数据库。自定义 Redis 时使用 `GEMSNOTE_MAIL_REDIS_URL`，叠加配置会将它同步到 Web、邮件和 AI worker。
+
+未来发布包含 AI 的 GHCR 镜像后，使用同版本的基础 `docker-compose.yml` 和叠加文件，将 `GEMSNOTE_AI_IMAGE` 改为 `ghcr.io/gemsnote/gemsnote`、`GEMSNOTE_VERSION` 改为实际发布版本，执行同一命令但省略 `--build` 并将第一个 `-f` 改为 `docker-compose.yml`。
+
+### Release / 原生进程
+
+从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_AI_LIMITS`、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 叠加文件中的变量 `GEMSNOTE_AI_DB_URL`。
+
+Linux/macOS 在解压目录运行 `./bin/gemsnote-worker -mode ai -concurrency 2`，Windows 运行 `.\bin\gemsnote-worker.exe -mode ai -concurrency 2`。使用系统服务分别管理 Web、邮件和 AI worker，主密钥文件只允许运行账户读取。worker 心跳可用后，客户端 capabilities 才报告任务可执行；这不会自动调用或测试付费模型。
+
+### 反向代理与验证
+
+`/api2/ai/runs/<id>/events` 使用带 Authorization 请求头的 SSE；禁止在 URL 中传递 token。以 Nginx 为例，在现有代理规则中为事件路径增加：
+
+```nginx
+location ~ ^/api2/ai/runs/[a-f0-9]{24}/events$ {
+    proxy_pass http://127.0.0.1:9000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 60s;
+}
+```
+
+服务端每次订阅最长 20 秒，客户端根据游标重连。事件过期后从任务快照恢复；断线不等于任务取消或保存回滚。应用本身也对该路径禁用缓冲压缩，其他接口保持原有配置。实际代理链路仍需部署后验证。
+
+隔离 HTTP 验证命令为 `GEMSNOTE_AI_E2E=1 python3 scripts/test-ai.py`，需要 Go、Python 3 和可用的 Docker。它编译真实服务端及 worker，自建临时 PostgreSQL、Redis 和模拟模型，验证鉴权、流式响应、批准事务、取消及事件清理，不调用真实供应商，不连接部署数据库。
 
 ## 管理员与用户状态
 

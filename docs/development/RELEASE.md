@@ -7,10 +7,11 @@
 1. 安装前端锁定依赖，运行 Vitest、类型检查和生产构建；
 2. 下载 Go 模块依赖并运行 `go test ./...`；
 3. 使用临时 Redis、本地 TLS SMTP fixture 和真实 `gemsnote-worker` 执行邮件集成测试；
-4. 生成 Revel 服务端入口并编译；
-5. 构建包含服务端与 `gemsnote-worker` 的 Docker 镜像。
+4. 使用一次性 PostgreSQL/Redis、模拟模型和真实服务端/AI worker 执行 AI HTTP 集成测试，不使用真实供应商密钥；
+5. 生成 Revel 服务端入口并编译；
+6. 构建包含服务端与 `gemsnote-worker` 的 Docker 镜像。
 
-数据库集成测试仍需显式提供临时 MongoDB/PostgreSQL，普通 CI 中未配置数据库的集成测试会按测试代码约定自动跳过。
+其余数据库集成测试仍需显式提供临时 MongoDB/PostgreSQL，未配置数据库时按测试代码约定跳过。AI HTTP 脚本自行创建和清理测试数据库，当前不测试 MongoDB。
 
 ## 正式发布
 
@@ -24,7 +25,7 @@ git push origin 1.1.0
 标签推送后，`.github/workflows/release.yml` 会：
 
 1. 校验标签格式和代码版本；
-2. 再次执行前端构建测试和全部 Go 测试；
+2. 再次执行前端构建测试、全部 Go 测试和邮件集成测试；包含 AI 测试脚本的发布提交还执行隔离 AI HTTP 验证（旧标签没有此脚本时跳过该项）；
 3. 构建 Linux amd64、Linux arm64、Windows amd64、macOS amd64 和 macOS arm64 发布包；
 4. 生成 `checksums.txt`；
 5. 根据提交记录生成 Release Notes 并创建 GitHub Release；
@@ -48,6 +49,8 @@ GHCR 的 Gemsnote 镜像同时包含服务端与 Asynq 邮件 worker，分别使
 Dockerfile 同时编译服务端和 worker，运行镜像仅复制可执行文件与必要资源。`gemsnote` 服务使用 `/opt/gemsnote/docker-entry-server.sh`，`gemsnote-worker` 服务使用 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`；两者引用同一 GHCR 镜像和版本，不发布独立 worker 镜像。
 
 Release 中的 `run.sh` / `run.bat` 只启动服务端，worker 需另行运行；Docker 则通过 `--profile mail` 启用 worker 和 Redis。运行与升级见[后台任务服务部署](../DEPLOYMENT.md#后台任务服务)。发布前除基础检查外，应执行[worker 邮件回归](WORKER.md#worker-与账号回归测试)，确认包内包含目标平台的 worker、镜像入口可执行、队列发送及失败状态正常。
+
+开发中的 AI 复用包内同一个 worker 二进制，以 `-mode ai` 独立运行；不新增发布镜像或自动升级版本。构建包含 AI 的版本时，同时交付对应的 [AI 配置说明](AI.md) 和仓库中的 `docker-compose.ai.yml` 叠加配置，并运行 `GEMSNOTE_AI_E2E=1 python3 scripts/test-ai.py`。主密钥、模型凭据及私有 `.env.ai` 不得进入产物。AI 与邮件的启动配置不同，详见[AI 部署](../DEPLOYMENT.md#可选-ai-agent开发中)。
 
 ## 发布新版本
 

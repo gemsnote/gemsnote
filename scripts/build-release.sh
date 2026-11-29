@@ -71,7 +71,7 @@ cp -R conf messages public app/views mongodb_backup database docs \
   "$stage_dir/gemsnote/"
 mkdir -p "$stage_dir/gemsnote/frontend"
 cp -R frontend/dist "$stage_dir/gemsnote/frontend/"
-cp README.md "$stage_dir/gemsnote/"
+cp README.md docker-compose.yml docker-compose.ai.yml "$stage_dir/gemsnote/"
 rm -rf "$stage_dir/gemsnote/public/upload"
 mkdir -p "$stage_dir/gemsnote/public/upload"
 

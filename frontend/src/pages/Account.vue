@@ -6,6 +6,7 @@ import { signImageSrc } from '../signedImages'
 import Navigation from '../components/Navigation.vue'
 import EmailVerification from '../components/EmailVerification.vue'
 import FeedbackMessage from '../components/FeedbackMessage.vue'
+import AIProfiles from '../components/AIProfiles.vue'
 import {confirmAction} from '../dialogs'
 import {t} from '../i18n'
 
@@ -14,6 +15,9 @@ type Group = { GroupId: string; UserId: string; Title: string; Users?: GroupUser
 
 const user = ref<any>({})
 const admin = ref(false)
+const aiConfigured = ref(false)
+const aiProbeSupported=ref(false)
+async function openDesktopAI(){try{const result=await request('/ai/capabilities');aiConfigured.value=result.AI?.Configured===true;if(!aiConfigured.value)throw new Error('aiUnavailable')}catch(e){showError('ai',e)}}
 type Feedback = { text: string; error: boolean }
 const feedback = ref<Record<string, Feedback | undefined>>({})
 const username = ref('')
@@ -62,6 +66,8 @@ onMounted(async () => {
     if (!bootstrap.User) { location.href = '/login'; return }
     user.value = bootstrap.User; username.value = bootstrap.User.Username; admin.value = bootstrap.IsAdmin
     serverAddress.value = bootstrap.Desktop ? bootstrap.Host || '' : location.origin
+    aiConfigured.value = bootstrap.AI?.Configured === true
+    aiProbeSupported.value=bootstrap.Desktop&&bootstrap.AI?.ProbeSupported===true
     await loadGroups()
   } catch (error) { showError('page', error) }
 })
@@ -187,6 +193,8 @@ async function deleteUser(group: Group, member: GroupUser) {
           <FeedbackMessage :feedback="feedback[`group:${group.GroupId}`]" />
         </article>
       </section>
+      <AIProfiles v-if="aiConfigured" />
+      <section v-else-if="aiProbeSupported"><button @click="openDesktopAI">{{t('AI 模型配置')}}</button><FeedbackMessage :feedback="feedback.ai"/></section>
     </main>
   </div>
 </template>

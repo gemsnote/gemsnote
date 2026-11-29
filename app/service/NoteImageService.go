@@ -3,7 +3,7 @@ package service
 import (
 	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
-	. "github.com/gemsnote/gemsnote/app/lea"
+	"github.com/gemsnote/gemsnote/internal/notefiles"
 	"gopkg.in/mgo.v2/bson"
 	"regexp"
 	//	"time"
@@ -35,36 +35,15 @@ func (this *NoteImageService) GetNoteIds(imageId string) []bson.ObjectId {
 // 图片必须是我的, 不然不添加
 // imgSrc 防止博客修改了, 但内容删除了
 func (this *NoteImageService) UpdateNoteImages(userId, noteId, imgSrc, content string) bool {
-	// 让主图成为内容的一员
-	if imgSrc != "" {
-		content = "<img src=\"" + imgSrc + "\" >" + content
-	}
-	// life 添加getImage
-	reg, _ := regexp.Compile("(outputImage|getImage)\\?fileId=([a-z0-9A-Z]{24})")
-	find := reg.FindAllStringSubmatch(content, -1) // 查找所有的
-
 	// 删除旧的
 	db.DeleteAll(db.NoteImages, bson.M{"NoteId": bson.ObjectIdHex(noteId)})
 
 	// 添加新的
-	var fileId string
 	noteImage := info.NoteImage{NoteId: bson.ObjectIdHex(noteId)}
-	hasAdded := make(map[string]bool)
-	if find != nil && len(find) > 0 {
-		for _, each := range find {
-			if each != nil && len(each) == 3 {
-				fileId = each[2] // 现在有两个子表达式了
-				// 之前没能添加过的
-				if _, ok := hasAdded[fileId]; !ok {
-					Log(fileId)
-					// 判断是否是我的文件
-					if fileService.IsMyFile(userId, fileId) {
-						noteImage.ImageId = bson.ObjectIdHex(fileId)
-						db.Insert(db.NoteImages, noteImage)
-					}
-					hasAdded[fileId] = true
-				}
-			}
+	for _, fileId := range notefiles.ImageIDs(imgSrc, content) {
+		if fileService.IsMyFile(userId, fileId) {
+			noteImage.ImageId = bson.ObjectIdHex(fileId)
+			db.Insert(db.NoteImages, noteImage)
 		}
 	}
 
@@ -128,7 +107,6 @@ func (this *NoteImageService) CopyNoteImages(fromNoteId, fromUserId, newNoteId, 
 	return content
 }
 
-//
 func (this *NoteImageService) getImagesByNoteIds(noteIds []bson.ObjectId) map[string][]info.File {
 	noteNoteImages := []info.NoteImage{}
 	db.ListByQ(db.NoteImages, bson.M{"NoteId": bson.M{"$in": noteIds}}, &noteNoteImages)

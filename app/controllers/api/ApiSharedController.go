@@ -121,7 +121,7 @@ func (c ApiShared) NoteContent(noteId string) revel.Result {
 		if noteAfter.NoteId != "" && note.Usn == noteAfter.Usn && note.UpdatedTime.Equal(noteAfter.UpdatedTime) && content.NoteId != "" {
 			sum := sha256.Sum256([]byte(content.Content))
 			digest := hex.EncodeToString(sum[:])
-			return c.RenderJSON(map[string]interface{}{"Ok": true, "NoteId": noteId, "Version": digest, "Digest": digest, "Content": content.Content})
+			return c.RenderJSON(map[string]interface{}{"Ok": true, "NoteId": noteId, "Version": digest, "Digest": digest, "Content": content.Content, "BlockExternalMedia": noteAfter.BlockExternalMedia})
 		}
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": false, "Msg": "contentUnstable"})

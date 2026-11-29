@@ -35,6 +35,8 @@ type Note struct {
 	CommentNum int `CommentNum,omitempty` // 评论次数 2014/9/28
 
 	IsMarkdown bool `IsMarkdown` // 是否是markdown笔记, 默认是false
+	// Internal persistence field; expose it only through API2-specific DTOs.
+	BlockExternalMedia bool `bson:"BlockExternalMedia,omitempty" json:"-"`
 
 	AttachNum int `AttachNum` // 2014/9/21, attachments num
 

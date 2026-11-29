@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gemsnote/gemsnote/app/info"
@@ -360,6 +361,15 @@ func api2HistoryArray(histories []info.EachHistory) []info.EachHistory {
 }
 
 func (c Api2) RequireSession() revel.Result {
+	if c.Request != nil && c.Request.URL != nil && strings.HasPrefix(c.Request.URL.Path, "/api2/ai/") {
+		c.Response.Out.Header().Set("Cache-Control", "no-store")
+		// The legacy query-token escape hatch must never apply to AI streams,
+		// profiles or tasks, whose URLs may be logged or persisted by proxies.
+		if c.Params.Values.Get("token") != "" {
+			c.Response.Status = 401
+			return c.RenderJSON(info.Re{Ok: false, Msg: "NOTLOGIN"})
+		}
+	}
 	// Generic /:controller/:action routes must not bypass API2 method rules.
 	if !isAPI2Request(c.Controller) {
 		c.Response.Status = 404

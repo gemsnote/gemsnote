@@ -1,0 +1,155 @@
+package ai
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"gopkg.in/mgo.v2/bson"
+)
+
+const Schema = `CREATE TABLE IF NOT EXISTS ai_profiles (
+ id CHAR(24) PRIMARY KEY, user_id CHAR(24) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ label TEXT NOT NULL, api_style TEXT NOT NULL, model TEXT NOT NULL, base_url TEXT NOT NULL,
+ reasoning TEXT NOT NULL DEFAULT '', context_limit INTEGER NOT NULL DEFAULT 32768,
+ is_default BOOLEAN NOT NULL DEFAULT false, version BIGINT NOT NULL DEFAULT 1,
+ encrypted_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+ CREATE INDEX IF NOT EXISTS idx_ai_profiles_user ON ai_profiles(user_id);
+ CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_profiles_default ON ai_profiles(user_id) WHERE is_default;`
+
+var (
+	ErrProfile  = errors.New("aiInvalidProfile")
+	ErrConflict = errors.New("aiProfileConflict")
+)
+
+// Profile is the public DTO. Ciphertext and plaintext credentials never enter
+// this structure, including when listing profiles for their owner.
+type Profile struct {
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	APIStyle     string `json:"apiStyle"`
+	Model        string `json:"model"`
+	BaseURL      string `json:"baseUrl"`
+	Reasoning    string `json:"reasoning"`
+	ContextLimit int    `json:"contextLimit"`
+	Default      bool   `json:"default"`
+	Version      int64  `json:"version"`
+	HasKey       bool   `json:"hasKey"`
+}
+
+type Profiles struct {
+	DB     *sql.DB
+	Keys   Keyring
+	Policy OutboundPolicy
+	Limits Limits
+}
+
+func (s Profiles) Delete(ctx context.Context, owner, id string, version int64) error {
+	if !bson.IsObjectIdHex(owner) || !bson.IsObjectIdHex(id) || version < 1 {
+		return ErrProfile
+	}
+	result, err := s.DB.ExecContext(ctx, `DELETE FROM ai_profiles WHERE user_id=$1 AND id=$2 AND version=$3`, owner, id, version)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (s Profiles) List(ctx context.Context, owner string) ([]Profile, error) {
+	if !bson.IsObjectIdHex(owner) {
+		return nil, ErrProfile
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,label,api_style,model,base_url,reasoning,context_limit,is_default,version,encrypted_key<>'' FROM ai_profiles WHERE user_id=$1 ORDER BY created_at,id`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Profile{}
+	for rows.Next() {
+		var p Profile
+		if err = rows.Scan(&p.ID, &p.Label, &p.APIStyle, &p.Model, &p.BaseURL, &p.Reasoning, &p.ContextLimit, &p.Default, &p.Version, &p.HasKey); err != nil {
+			return nil, err
+		}
+		p.Reasoning = canonicalReasoning(p.APIStyle, p.Reasoning)
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+// Save uses a per-account transaction lock to serialize default selection.
+// A nil secret preserves the existing key; there is no credential read API.
+func (s Profiles) Save(ctx context.Context, owner string, p Profile, secret *string) (Profile, error) {
+	if !bson.IsObjectIdHex(owner) || strings.TrimSpace(p.Label) == "" || len(p.Label) > 100 || p.Model == "" || len(p.Model) > 200 || p.ContextLimit < 1024 || p.ContextLimit > 2000000 || len(p.Reasoning) > 32 {
+		return Profile{}, ErrProfile
+	}
+	if !supportedAPIStyle(p.APIStyle) {
+		return Profile{}, ErrProfile
+	}
+	if normalizeReasoning(&p) != nil {
+		return Profile{}, ErrProfile
+	}
+	if _, _, err := s.Policy.Validate(p.BaseURL); err != nil {
+		return Profile{}, err
+	}
+	creating := p.ID == ""
+	if creating {
+		p.ID = bson.NewObjectId().Hex()
+		p.Version = 0
+	} else if !bson.IsObjectIdHex(p.ID) || p.Version < 1 {
+		return Profile{}, ErrProfile
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Profile{}, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "ai:profiles:"+owner); err != nil {
+		return Profile{}, err
+	}
+	ciphertext := ""
+	if !creating {
+		err = tx.QueryRowContext(ctx, `SELECT encrypted_key FROM ai_profiles WHERE user_id=$1 AND id=$2 AND version=$3 FOR UPDATE`, owner, p.ID, p.Version).Scan(&ciphertext)
+		if err == sql.ErrNoRows {
+			return Profile{}, ErrConflict
+		}
+		if err != nil {
+			return Profile{}, err
+		}
+	}
+	if secret != nil {
+		ciphertext, err = s.Keys.Encrypt(owner, p.ID, *secret)
+		if err != nil {
+			return Profile{}, err
+		}
+	}
+	if ciphertext == "" {
+		return Profile{}, ErrCredentials
+	}
+	if p.Default {
+		if _, err = tx.ExecContext(ctx, `UPDATE ai_profiles SET is_default=false,version=version+1,updated_at=now() WHERE user_id=$1 AND id<>$2 AND is_default`, owner, p.ID); err != nil {
+			return Profile{}, err
+		}
+	}
+	if creating {
+		_, err = tx.ExecContext(ctx, `INSERT INTO ai_profiles(id,user_id,label,api_style,model,base_url,reasoning,context_limit,is_default,encrypted_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.ID, owner, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE ai_profiles SET label=$3,api_style=$4,model=$5,base_url=$6,reasoning=$7,context_limit=$8,is_default=$9,encrypted_key=$10,version=version+1,updated_at=now() WHERE user_id=$1 AND id=$2`, owner, p.ID, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext)
+	}
+	if err != nil {
+		return Profile{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Profile{}, err
+	}
+	p.Version++
+	p.HasKey = true
+	return p, nil
+}

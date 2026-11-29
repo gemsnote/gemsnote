@@ -1,11 +1,13 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
 	. "github.com/gemsnote/gemsnote/app/lea"
 	"gopkg.in/mgo.v2/bson"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -257,21 +259,22 @@ func (this *NoteService) ToApiNotes(notes []info.Note) []info.ApiNote {
 // note与apiNote的转换
 func (this *NoteService) ToApiNote(note *info.Note, files []info.NoteFile) info.ApiNote {
 	apiNote := info.ApiNote{
-		NoteId:      note.NoteId.Hex(),
-		NotebookId:  note.NotebookId.Hex(),
-		UserId:      note.UserId.Hex(),
-		Title:       note.Title,
-		Tags:        note.Tags,
-		IsMarkdown:  note.IsMarkdown,
-		IsBlog:      note.IsBlog,
-		IsStar:      note.IsStar,
-		IsTrash:     note.IsTrash,
-		IsDeleted:   note.IsDeleted,
-		Usn:         note.Usn,
-		CreatedTime: note.CreatedTime,
-		UpdatedTime: note.UpdatedTime,
-		PublicTime:  note.PublicTime,
-		Files:       files,
+		NoteId:             note.NoteId.Hex(),
+		NotebookId:         note.NotebookId.Hex(),
+		UserId:             note.UserId.Hex(),
+		Title:              note.Title,
+		Tags:               note.Tags,
+		IsMarkdown:         note.IsMarkdown,
+		BlockExternalMedia: note.BlockExternalMedia,
+		IsBlog:             note.IsBlog,
+		IsStar:             note.IsStar,
+		IsTrash:            note.IsTrash,
+		IsDeleted:          note.IsDeleted,
+		Usn:                note.Usn,
+		CreatedTime:        note.CreatedTime,
+		UpdatedTime:        note.UpdatedTime,
+		PublicTime:         note.PublicTime,
+		Files:              files,
 	}
 	return apiNote
 }
@@ -599,15 +602,9 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 		}
 	}
 
-	/*
-		// 这里不再判断, 因为controller已经判断了, 删除附件会新增, 所以不用判断
-		if usn > 0 && note.Usn != usn {
-			Log("有冲突!!")
-			Log(note.Usn)
-			Log(usn)
-			return false, "conflict", 0
-		}
-	*/
+	if usn > 0 && note.Usn != usn {
+		return false, "conflict", 0
+	}
 
 	// 是否已自定义
 	if note.IsBlog && note.HasSelfDefined {
@@ -635,8 +632,6 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 	if isBlog, ok := needUpdate["IsBlog"]; ok {
 		isBlog2 := isBlog.(bool)
 		if note.IsBlog != isBlog2 {
-			this.UpdateNoteContentIsBlog(noteId, userId, isBlog2)
-
 			// 重新发布成博客
 			if !note.IsBlog {
 				needUpdate["PublicTime"] = needUpdate["UpdatedTime"]
@@ -648,18 +643,22 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 
 	// 添加tag2
 	// TODO 这个tag去掉, 添加tag另外添加, 不要这个
-	if tags, ok := needUpdate["Tags"]; ok {
-		tagService.AddTagsI(userId, tags)
-
+	if _, ok := needUpdate["Tags"]; ok {
 		// 如果是博客, 标签改了, 那么重新计算
 		if note.IsBlog {
 			needRecountTags = true
 		}
 	}
 
-	ok = db.UpdateByIdAndUserIdMap(db.Notes, noteId, userId, needUpdate)
+	ok = db.UpdateByQMap(db.Notes, bson.M{"_id": note.NoteId, "UserId": note.UserId, "Usn": note.Usn, "IsDeleted": false}, needUpdate)
 	if !ok {
-		return ok, "", 0
+		return ok, "conflict", 0
+	}
+	if tags, changed := needUpdate["Tags"]; changed {
+		tagService.AddTagsI(userId, tags)
+	}
+	if isBlog, changed := needUpdate["IsBlog"].(bool); changed && isBlog != note.IsBlog {
+		this.UpdateNoteContentIsBlog(noteId, userId, isBlog)
 	}
 
 	if needRecountTags {
@@ -751,6 +750,29 @@ func (this *NoteService) UpdateNoteContent(updatedUserId, noteId, content, abstr
 	}
 
 	updatedTime = FixUrlTime(updatedTime)
+	if db.AtomicNoteContentAvailable() {
+		expected := usn
+		if expected < 0 {
+			expected = note.Usn
+		}
+		history, ok := noteContentHistoryService.CurrentSnapshot(noteId, userId)
+		if !ok {
+			return false, "historySaveFailed", 0
+		}
+		if note.IsBlog && note.HasSelfDefined {
+			abstract = this.GetNoteContent(noteId, userId).Abstract
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		next, err := db.SaveNoteContentCAS(ctx, userId, noteId, expected, content, abstract, updatedTime, history)
+		if err != nil {
+			if db.NoteContentConflict(err) {
+				return false, "conflict", 0
+			}
+			return false, "saveFailed", 0
+		}
+		return true, "", next
+	}
 
 	// abstract重置
 	data := bson.M{"UpdatedUserId": bson.ObjectIdHex(updatedUserId),
@@ -763,7 +785,7 @@ func (this *NoteService) UpdateNoteContent(updatedUserId, noteId, content, abstr
 	}
 
 	// usn, 修改笔记不可能单独修改内容
-	afterUsn := 0
+	afterUsn := note.Usn
 	// 如果之前没有修改note其它信息, 那么usn++
 	if !hasBeforeUpdateNote {
 		// 需要验证
@@ -793,6 +815,15 @@ func (this *NoteService) UpdateNoteContent(updatedUserId, noteId, content, abstr
 		return true, "", afterUsn
 	}
 	return false, "", 0
+}
+
+// Multipart attachment changes may advance USN/count/time before the body is
+// saved. They do not authorize replacing another writer's title/body/metadata.
+func SameNoteApartFromAttachments(before, after info.Note) bool {
+	before.Usn, after.Usn = 0, 0
+	before.AttachNum, after.AttachNum = 0, 0
+	before.UpdatedTime, after.UpdatedTime = time.Time{}, time.Time{}
+	return reflect.DeepEqual(before, after)
 }
 
 // ?????
@@ -903,6 +934,13 @@ func (this *NoteService) CopyNote(noteId, notebookId, userId string) info.Note {
 	if notebookService.IsMyNotebook(notebookId, userId) {
 		note := this.GetNote(noteId, userId)
 		noteContent := this.GetNoteContent(noteId, userId)
+		// Read the sticky policy after the body: a concurrent AI commit may
+		// have happened between the metadata and body reads on another server.
+		latest := this.GetNote(noteId, userId)
+		if latest.NoteId == "" {
+			return info.Note{}
+		}
+		note.BlockExternalMedia = note.BlockExternalMedia || latest.BlockExternalMedia
 
 		// 重新生成noteId
 		note.NoteId = bson.NewObjectId()
@@ -936,6 +974,11 @@ func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId
 			return info.Note{}
 		}
 		noteContent := this.GetNoteContent(noteId, fromUserId)
+		latest := this.GetNote(noteId, fromUserId)
+		if latest.NoteId == "" {
+			return info.Note{}
+		}
+		note.BlockExternalMedia = note.BlockExternalMedia || latest.BlockExternalMedia
 
 		// 重新生成noteId
 		note.NoteId = bson.NewObjectId()

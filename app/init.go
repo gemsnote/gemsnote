@@ -44,10 +44,10 @@ func init() {
 		revel.FlashFilter,      // Restore and write the flash cookie.
 		revel.ValidationFilter, // Restore kept validation errors and save new ones from cookie.
 		// revel.I18nFilter,        // Resolve the requested language
-		i18n.I18nFilter,         // Resolve the requested language by gemsnote
-		revel.InterceptorFilter, // Run interceptors around the action.
-		revel.CompressFilter,    // Compress the result.
-		revel.ActionInvoker,     // Invoke the action.
+		i18n.I18nFilter,           // Resolve the requested language by gemsnote
+		revel.InterceptorFilter,   // Run interceptors around the action.
+		responseCompressionFilter, // Compress ordinary responses, never AI SSE.
+		revel.ActionInvoker,       // Invoke the action.
 	}
 
 	revel.TemplateFuncs["raw"] = func(str string) template.HTML {
@@ -436,5 +436,6 @@ func init() {
 			revel.AppLog.Error("Administrator role initialization failed; verify adminUserId/adminUsername and database permissions. Explicit user roles are not overridden.")
 		}
 		api.InitService()
+		service.StartAICopyCleanup(revel.BasePath)
 	})
 }

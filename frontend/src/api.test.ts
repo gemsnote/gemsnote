@@ -26,6 +26,24 @@ describe('interface language',()=>{
  })
 })
 describe('API2 adapter',()=>{
+ it('does not clear a new account token when an old request expires',async()=>{
+  let token='old-token';vi.stubGlobal('sessionStorage',{getItem:()=>token,setItem:(_key:string,value:string)=>{token=value},removeItem:()=>{token=''}})
+  let resolve!:(value:any)=>void;vi.stubGlobal('fetch',()=>new Promise(r=>{resolve=r}))
+  const result=request('/ai/profiles');token='new-account-token';resolve({ok:false,json:async()=>({Ok:false,Msg:'NOTLOGIN'})})
+  await expect(result).rejects.toThrow();expect(token).toBe('new-account-token')
+ })
+ it('uses JSON and explicit verbs for AI configuration without URL credentials',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=> 'fixture-token'})
+  const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({Ok:true})});vi.stubGlobal('fetch',fetch)
+  for(const method of ['POST','PATCH','DELETE'] as const){
+   await request('/ai/profiles/id',{version:2,apiKey:'fixture-key'},{method})
+   const [url,options]=fetch.mock.calls.at(-1)!
+   expect(url).toBe('/api2/ai/profiles/id');expect(options.method).toBe(method)
+   expect(options.headers.Authorization).toBe('Bearer fixture-token')
+   expect(options.headers['Content-Type']).toBe('application/json')
+   expect(JSON.parse(options.body)).toEqual({version:2,apiKey:'fixture-key'})
+  }
+ })
  beforeEach(()=>setLanguage('zh-CN'))
  it('localizes failed desktop logins and network errors in the selected language',async()=>{
   for(const [language,invalid,offline] of [['zh-CN','用户名或密码不正确。','无法连接服务器'],['en-US','Incorrect username or password.','Cannot connect to the server']] as const){

@@ -17,20 +17,28 @@ import (
 var HistoryMutationMutex sync.Mutex
 
 func (s *NoteContentHistoryService) SnapshotCurrent(noteID, userID string) bool {
+	h, ok := s.CurrentSnapshot(noteID, userID)
+	return ok && s.AddHistory(noteID, userID, h)
+}
+
+// CurrentSnapshot builds a manifest without committing a history row. AI
+// approval persists it together with the note in its database transaction.
+func (s *NoteContentHistoryService) CurrentSnapshot(noteID, userID string) (info.EachHistory, bool) {
 	n := noteService.GetNoteByIdAndUserId(noteID, userID)
 	if n.NoteId == "" || n.IsDeleted {
-		return false
+		return info.EachHistory{}, false
 	}
 	c := noteService.GetNoteContent(noteID, userID)
 	if c.NoteId == "" {
-		return false
+		return info.EachHistory{}, false
 	}
-	return s.AddHistory(noteID, userID, info.EachHistory{
+	return info.EachHistory{
+		HistoryId:     bson.NewObjectId(),
 		UpdatedUserId: n.UserId, UpdatedTime: time.Now(), Content: c.Content,
 		IsMarkdown: n.IsMarkdown, FilesComplete: true,
 		Files:             noteService.getFiles([]bson.ObjectId{n.NoteId})[noteID],
 		AttachmentRecords: attachService.ListAttachs(noteID, userID),
-	})
+	}, true
 }
 
 func historyFilePath(path string) (string, bool) {
@@ -171,7 +179,7 @@ func (s *NoteContentHistoryService) Restore(noteID, userID, historyID string, us
 	if !attachService.updateNoteAttachNum(n.NoteId, 0) {
 		return false, "historyRestoreFailed"
 	}
-	ok, msg, _ := noteService.UpdateNoteContent(userID, noteID, h.Content, "", true, -1, time.Now())
+	ok, msg, _ := noteService.UpdateNoteContent(userID, noteID, h.Content, "", true, next, time.Now())
 	committed = ok
 	if !ok && msg == "" {
 		msg = "historyRestoreFailed"

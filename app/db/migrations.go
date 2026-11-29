@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"github.com/gemsnote/gemsnote/internal/ai"
 
 	"gopkg.in/mgo.v2"
 	"gopkg.in/mgo.v2/bson"
@@ -59,6 +60,69 @@ var migrations = []migration{
 			_, err := postgres.db.Exec(`CREATE TABLE IF NOT EXISTS shared_note_placements (
                 user_id CHAR(24) NOT NULL, note_id CHAR(24) NOT NULL,
                 notebook_id CHAR(24) NOT NULL, PRIMARY KEY(user_id,note_id))`)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-profiles", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.Schema)
+			return err
+		}
+		return nil // AI is enabled only when its transactional PostgreSQL store is available.
+	}},
+	{id: "ai-tasks", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.TaskSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-event-cleanup", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.EventCleanupSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-context-scope", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.ScopeSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-transfers", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.TransferSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-transfer-files", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.CopyFileSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-transfer-access", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.AccessSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-note-media-policy", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(`ALTER TABLE notes ADD COLUMN IF NOT EXISTS block_external_media BOOLEAN NOT NULL DEFAULT false`)
+			return err
+		}
+		return nil
+	}},
+	{id: "ai-session-handoffs", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.HandoffSchema)
 			return err
 		}
 		return nil

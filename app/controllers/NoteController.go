@@ -231,9 +231,14 @@ func (c Note) UpdateNoteOrContent(noteOrContent info.NoteOrContent) revel.Result
 	}
 
 	// web端不控制
+	expectedContentUSN := -1
 	if needUpdateNote {
-		noteService.UpdateNote(c.GetUserId(),
+		ok, _, next := noteService.UpdateNote(c.GetUserId(),
 			noteOrContent.NoteId, noteUpdate, -1)
+		if !ok {
+			return c.RenderJSON(false)
+		}
+		expectedContentUSN = next
 	}
 
 	//-------------
@@ -244,9 +249,12 @@ func (c Note) UpdateNoteOrContent(noteOrContent info.NoteOrContent) revel.Result
 		//		noteService.UpdateNoteContent(noteOrContent.UserId, c.GetUserId(),
 		//			noteOrContent.NoteId, noteOrContent.Content, noteOrContent.Abstract)
 		// contentOk, contentMsg, afterContentUsn =
-		noteService.UpdateNoteContent(c.GetUserId(),
+		ok, _, _ := noteService.UpdateNoteContent(c.GetUserId(),
 			noteOrContent.NoteId, noteOrContent.Content, noteOrContent.Abstract,
-			needUpdateNote, -1, time.Now())
+			needUpdateNote, expectedContentUSN, time.Now())
+		if !ok {
+			return c.RenderJSON(false)
+		}
 	}
 
 	// Log("usn", "afterContentUsn", afterContentUsn + "")

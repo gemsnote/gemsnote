@@ -21,6 +21,7 @@
 ## 后台任务
 
 - [gemsnote-worker 开发指南](WORKER.md)：后台任务架构、邮件模板及回归测试。
+- [AI Agent](AI.md)：开发中的模型配置、任务 API 和独立 AI worker；[设计方案](AI_DESIGN.md)及[实施进度](AI_IMPLEMENTATION.md)。
 
 ## 构建与发布
 

@@ -51,6 +51,23 @@ jobs:
           "$RUNNER_TEMP/mail-test-venv/bin/pip" install -r gemsnote-worker/tests/requirements.txt
           MAIL_TEST_VENV="$RUNNER_TEMP/mail-test-venv" bash scripts/test-mail-queue.sh
 
+      - name: Test AI HTTP with disposable PostgreSQL and Redis
+        env:
+          GEMSNOTE_AI_E2E: "1"
+          GEMSNOTE_AI_TEST_SCHEMA: "1"
+          GEMSNOTE_AI_TEST_BROWSER: "1"
+        run: |
+          node frontend/node_modules/playwright/cli.js install --with-deps chromium
+          node frontend/tests/ai-media.mjs
+          node frontend/tests/ai-profiles.mjs
+          python -m venv "$RUNNER_TEMP/ai-test-venv"
+          "$RUNNER_TEMP/ai-test-venv/bin/pip" install -r scripts/requirements-ai-tests.txt
+          for ai_case in openai-chat:default openai-chat:low anthropic-messages:off anthropic-messages:low; do
+            ai_faults=0
+            if [[ "$ai_case" == "openai-chat:default" ]]; then ai_faults=1; fi
+            GEMSNOTE_AI_TEST_GO_RACE="$ai_faults" GEMSNOTE_AI_TEST_FAULTS="$ai_faults" GEMSNOTE_AI_TEST_API_STYLE="${ai_case%%:*}" GEMSNOTE_AI_TEST_REASONING="${ai_case#*:}" "$RUNNER_TEMP/ai-test-venv/bin/python" scripts/test-ai.py
+          done
+
       - name: Generate Revel entrypoint
         run: go run ./app/cmd build . "$RUNNER_TEMP/gemsnote-revel-build" prod
 

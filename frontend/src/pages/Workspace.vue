@@ -14,6 +14,8 @@ import NotebookPicker from '../components/NotebookPicker.vue'
 import TagInput from '../components/TagInput.vue'
 import ShareRecipientInput from '../components/ShareRecipientInput.vue'
 import ImportDialog from '../components/ImportDialog.vue'
+import AIAssistant from '../components/AIAssistant.vue'
+import type {AIRun,AIRequest} from '../ai'
 import type {ImportJob} from '../importJob'
 import NoteBatchDialog from '../components/NoteBatchDialog.vue'
 import {selectNote,type NoteSelection} from '../noteSelection'
@@ -21,6 +23,7 @@ import {ownsNote,type BatchAction,type BatchNote} from '../noteBatch'
 import {language,t,formatDate} from '../i18n'
 import {confirmAction,confirmNotebookDelete,promptText} from '../dialogs'
 const restoringHistory=ref(false)
+const aiApplying=ref(false)
 const route=useRoute(),router=useRouter(),boot=ref<any>({}),notes=ref<any[]>([]),current=ref<any>(null),authenticated=ref(false)
 const notebook=ref(''),notebookSearch=ref(''),search=ref(''),tagFilter=ref(''),trash=ref(false),starred=ref(false),sharedOwner=ref(''),sharingRecipient=ref('')
 const title=ref(''),content=ref(''),tags=ref(''),dirty=ref(false),saving=ref(false),error=ref(''),preview=ref(false),panel=ref(''),destination=ref(''),shareEmail=ref(''),histories=ref<any[]>([]),members=ref<any[]>([]),attachments=ref<any[]>([]),sort=ref<'UpdatedTime'|'CreatedTime'|'Title'>('UpdatedTime'),sortAsc=ref(false),sidebar=ref(false)
@@ -183,7 +186,7 @@ function showNotebooks(){notebooksVisible.value=true;if(window.innerWidth<=1100)
 function hideNotebooks(){notebooksVisible.value=false;sidebar.value=false;persistLayout()}
 function hideNotes(){notesVisible.value=false;persistLayout()}
 function showNotes(){notesVisible.value=true;mobileNotesVisible.value=window.innerWidth<=700;sidebar.value=false;persistLayout()}
-async function bootstrap(){boot.value=await request('/web/bootstrap');if(!boot.value.User){authenticated.value=false;await router.replace('/login');return false}authenticated.value=true;restoreLayout();return true}
+async function bootstrap(){const previous=boot.value;boot.value=await request('/web/bootstrap');if(boot.value.Desktop&&boot.value.User?.UserId===previous.User?.UserId&&boot.value.Host===previous.Host&&previous.AI?.Configured)boot.value.AI={...previous.AI,...{ProbeSupported:boot.value.AI?.ProbeSupported}};if(!boot.value.User){authenticated.value=false;await router.replace('/login');return false}authenticated.value=true;restoreLayout();return true}
 async function load(){
  const token=++notesLoadId
  const path=sharedOwner.value?'/share/listShareNotes':'/web/notes'
@@ -237,6 +240,7 @@ function resizePanel(panelName:'notebooks'|'notes',event:PointerEvent){
 }
 function changed(){dirty.value=true;clearTimeout(saveTimer);saveTimer=setTimeout(()=>save(),1200)}
 async function save():Promise<boolean>{
+ if(aiApplying.value)return false
  if(savePromise)return savePromise
  if(!dirty.value||!current.value||!writable.value)return true
  const id=current.value.Note.NoteId,snapshot={title:title.value,content:content.value,tags:tags.value,isMarkdown:!!current.value.Note.IsMarkdown}
@@ -246,6 +250,34 @@ async function save():Promise<boolean>{
  return savePromise
 }
 async function flush(){tagInput.value?.commit();clearTimeout(saveTimer);if(!await save())return false;return dirty.value?save():true}
+async function prepareAI(){
+ const id=current.value?.Note.NoteId
+ if(!id||!own.value||trash.value||!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
+ if(boot.value.Desktop){const before=JSON.stringify([title.value,content.value,tags.value]);aiApplying.value=true;try{
+  const result=await request('/desktop/ai/prepare',{noteId:id});if(current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
+  const doc=await request('/web/document',{noteId:id});current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;if(before!==JSON.stringify([title.value,content.value,tags.value]))throw new Error('aiNoteChanged');return {noteId:result.noteId,localNoteId:id,usn:result.usn}
+ }finally{aiApplying.value=false}}
+ return {noteId:id,usn:current.value.Note.Usn}
+}
+async function probeAI(){
+ if(!boot.value.Desktop)return
+ const user=boot.value.User?.UserId,host=boot.value.Host
+ try{const result=await request('/ai/capabilities');if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...result.AI,ProbeSupported:true}}
+ catch(e){if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...boot.value.AI,Available:false};throw e}
+}
+async function applyAI(run:AIRun,aiRequest:AIRequest):Promise<AIRun>{
+ if(aiApplying.value||!current.value||(!boot.value.Desktop&&current.value.Note.NoteId!==run.noteId))throw new Error('aiNoteChanged')
+ const localID=current.value.Note.NoteId
+ tagInput.value?.commit();clearTimeout(saveTimer);if(savePromise)await savePromise
+ if(dirty.value||title.value!==run.snapshot.title||content.value!==run.snapshot.content||tags.value!==(run.snapshot.tags||[]).join(',')||current.value?.Note.Usn!==run.snapshot.usn)throw new Error('aiNoteChanged')
+ aiApplying.value=true
+ try{
+  const result=await aiRequest(`/ai/runs/${run.id}/approve`,{digest:run.proposalDigest})
+  if(boot.value.Desktop){try{const transfer=run.proposal?.transfer;await aiRequest('/desktop/ai/refresh',{noteId:localID,resultUsn:result.Run.resultUsn,resultNoteId:result.Run.resultNoteId||run.noteId,sourceNoteId:transfer?.source.noteId||run.noteId,sourceNotebookId:transfer?.source.notebookId,targetNotebookId:transfer?.targetNotebook.id})}catch{error.value=t('aiLocalRefreshPending');return result.Run}}
+  if(current.value?.Note.NoteId===localID){const doc=await aiRequest('/web/document',{noteId:localID});current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false}
+  if(!mediaUnmounted){await bootstrap();if(!mediaUnmounted)await load()}return result.Run
+ }finally{aiApplying.value=false}
+}
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
 async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('删除此笔记本？子笔记本需先移动或删除。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
@@ -456,7 +488,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </NoteListViewport>
 <div class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节笔记栏宽度')" :aria-valuenow="notesWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notes',-10)" @keydown.arrow-right.prevent="resizeBy('notes',10)" @pointerdown.prevent="resizePanel('notes',$event)"></div>
 </section>
-<main class="editor">
+<main class="editor" :inert="aiApplying||undefined" :aria-busy="aiApplying">
 <p v-if="exportNotice" class="sync-success" role="status">{{exportNotice}} <button @click="exportNotice=''">{{t('关闭')}}</button></p>
 <p v-if="error" role="alert" class="error">{{error}} <button @click="error=''">{{t('关闭')}}</button>
 </p>
@@ -489,11 +521,12 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <span v-if="sharedBy" :title="sharedBy">{{t('共享自：')}}{{sharedBy}}</span>
 <span class="note-id" :title="current.Note.NoteId">{{current.Note.NoteId}}</span>
 </div>
-<NotePreview v-if="preview||!writable" :key="current.Note.NoteId" :content="content" :markdown="current.Note.IsMarkdown" @error.capture="imageUnavailable"/>
-<RichEditor v-else-if="!current.Note.IsMarkdown" :key="`${current.Note.NoteId}:${language}`" v-model="content" @update:model-value="changed"/>
+<NotePreview v-if="preview||!writable" :key="current.Note.NoteId" :content="content" :markdown="current.Note.IsMarkdown" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @error.capture="imageUnavailable"/>
+<RichEditor v-else-if="!current.Note.IsMarkdown" :key="`${current.Note.NoteId}:${language}:${current.BlockExternalMedia||current.Note.BlockExternalMedia}`" v-model="content" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @update:model-value="changed"/>
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
+<AIAssistant v-if="(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>

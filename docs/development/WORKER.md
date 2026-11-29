@@ -1,6 +1,6 @@
 # gemsnote-worker 开发
 
-`gemsnote-worker` 是独立的 Go/Asynq 后台进程，当前处理邮件任务。它与 Web 服务端共享模块和发布镜像，但独立运行，仅连接 Redis 和 SMTP，不初始化业务数据库或读取 `app.conf`。本地可使用 `go run ./gemsnote-worker -concurrency 2`，需先设置 `GEMSNOTE_MAIL_REDIS_URL`。运行和配置见[部署指南](../DEPLOYMENT.md#后台任务服务)，打包见[发布指南](RELEASE.md)。
+`gemsnote-worker` 是独立的 Go/Asynq 后台进程，与 Web 服务端共享模块和发布镜像。默认 `-mode mail` 处理邮件，仅连接 Redis 和 SMTP，不初始化业务数据库或读取 `app.conf`。本地可使用 `go run ./gemsnote-worker -concurrency 2`，需先设置 `GEMSNOTE_MAIL_REDIS_URL`。开发中的 AI 使用另一个进程的 `-mode ai`，连接 PostgreSQL 和 Redis，配置和任务合同见 [AI Agent](AI.md)。两种模式不共用执行槽。运行和配置见[部署指南](../DEPLOYMENT.md#后台任务服务)，打包见[发布指南](RELEASE.md)。
 
 | 代码位置 | 职责 |
 | --- | --- |

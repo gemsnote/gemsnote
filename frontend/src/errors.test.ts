@@ -5,7 +5,7 @@ import {language,setLanguage,t} from './i18n'
 const original=language.value
 afterEach(()=>setLanguage(original))
 describe('localized errors',()=>{
- it.each(['syncFailed','confirmationRequired','noPermission','noFile','invalidParentNotebook','sharedReadOnly','groupHasUsers','oldPasswordError','avatarCacheFailed','uploadKeyConflict'])('translates %s in both languages without changing the code',code=>{
+ it.each(['syncFailed','confirmationRequired','noPermission','noFile','invalidParentNotebook','sharedReadOnly','groupHasUsers','oldPasswordError','avatarCacheFailed','uploadKeyConflict','aiInvalidProviderResponse'])('translates %s in both languages without changing the code',code=>{
   const results=[]
   for(const lang of ['zh-CN','en-US'] as const){
    setLanguage(lang)

@@ -1,0 +1,136 @@
+package ai
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+)
+
+var ErrEndpoint = errors.New("aiEndpointNotAllowed")
+
+// Endpoints is an exact origin allowlist controlled by the operator, never by
+// profile owners. PrivateOrigins is a separate explicit opt-in for local models.
+type OutboundPolicy struct {
+	Origins        []string
+	PrivateOrigins []string
+	Lookup         func(context.Context, string) ([]netip.Addr, error)
+}
+
+func origin(raw string) (string, *url.URL, error) {
+	if len(raw) > 2048 {
+		return "", nil, ErrEndpoint
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", nil, ErrEndpoint
+	}
+	if strings.ContainsAny(u.Host, "\\%\r\n") {
+		return "", nil, ErrEndpoint
+	}
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), u, nil
+}
+
+func containsOrigin(list []string, target string) bool {
+	for _, raw := range list {
+		normalized, _, err := origin(raw)
+		if err == nil && normalized == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (p OutboundPolicy) Validate(raw string) (*url.URL, bool, error) {
+	key, u, err := origin(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	private := containsOrigin(p.PrivateOrigins, key)
+	if !private && (!containsOrigin(p.Origins, key) || u.Scheme != "https") {
+		return nil, false, ErrEndpoint
+	}
+	return u, private, nil
+}
+
+func publicAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	// Shared address space and special-use ranges are not model endpoints.
+	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
+		if netip.MustParsePrefix(cidr).Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p OutboundPolicy) Client(endpoint string) (*http.Client, error) {
+	u, allowPrivate, err := p.Validate(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	expected := net.JoinHostPort(u.Hostname(), port)
+	lookup := p.Lookup
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
+	}
+	transport := &http.Transport{
+		Proxy:               nil, // Never inherit ambient proxies that could bypass DNS checks.
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
+		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second,
+	}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != expected {
+			return nil, ErrEndpoint
+		}
+		ips, err := lookup(ctx, u.Hostname())
+		if err != nil || len(ips) == 0 {
+			return nil, ErrEndpoint
+		}
+		// Check every DNS answer, then connect to the checked literal IP. This
+		// prevents DNS rebinding between validation and connection establishment.
+		for _, ip := range ips {
+			if !ip.IsValid() || ip.Zone() != "" || ip.Unmap().IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap().String() == "100.100.100.200" || ip.String() == "fd00:ec2::254" || (!allowPrivate && !publicAddress(ip)) {
+				return nil, ErrEndpoint
+			}
+		}
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
+		var last error
+		for _, ip := range ips {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			last = err
+		}
+		return nil, last
+	}
+	return &http.Client{Transport: transport, Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrEndpoint }}, nil
+}

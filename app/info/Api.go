@@ -24,10 +24,11 @@ type ApiNote struct {
 	Title        string
 	Desc         string
 	//	ImgSrc     string
-	Tags       []string
-	Abstract   string
-	Content    string
-	IsMarkdown bool
+	Tags               []string
+	Abstract           string
+	Content            string
+	IsMarkdown         bool
+	BlockExternalMedia bool `json:"-" db:"-" bson:"-"`
 	//	FromUserId string // 为共享而新建
 	IsBlog      bool // 是否是blog, 更新note不需要修改, 添加note时才有可能用到, 此时需要判断notebook是否设为Blog
 	IsStar      bool // 星标笔记；旧客户端不传时服务端保持原值
@@ -39,6 +40,27 @@ type ApiNote struct {
 	CreatedTime time.Time
 	UpdatedTime time.Time
 	PublicTime  time.Time
+}
+
+// Media policy is an API2 extension. Embedding does not change legacy JSON.
+type API2Note struct {
+	Note
+	BlockExternalMedia bool `json:"BlockExternalMedia"`
+}
+
+func NoteForAPI2(n Note) API2Note { return API2Note{Note: n, BlockExternalMedia: n.BlockExternalMedia} }
+
+type API2SyncNote struct {
+	ApiNote
+	BlockExternalMedia bool `json:"BlockExternalMedia"`
+}
+
+func NotesForAPI2(notes []ApiNote) []API2SyncNote {
+	result := make([]API2SyncNote, len(notes))
+	for i, n := range notes {
+		result[i] = API2SyncNote{ApiNote: n, BlockExternalMedia: n.BlockExternalMedia}
+	}
+	return result
 }
 
 // 内容

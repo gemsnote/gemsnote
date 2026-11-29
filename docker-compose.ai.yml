@@ -1,0 +1,39 @@
+# Optional overlay for docker-compose.yml or docker-compose.postgres.yml.
+# AI requires a build containing the AI implementation; it is not yet released.
+x-gemsnote-ai-environment: &ai-environment
+  GEMSNOTE_AI_ENABLED: "true"
+  GEMSNOTE_AI_KEYS: "${GEMSNOTE_AI_KEYS:?Set the versioned AI encryption keys}"
+  GEMSNOTE_AI_ACTIVE_KEY: "${GEMSNOTE_AI_ACTIVE_KEY:?Set the active AI key version}"
+  GEMSNOTE_AI_ORIGINS: "${GEMSNOTE_AI_ORIGINS:-}"
+  GEMSNOTE_AI_PRIVATE_ORIGINS: "${GEMSNOTE_AI_PRIVATE_ORIGINS:-}"
+  GEMSNOTE_AI_LIMITS: "${GEMSNOTE_AI_LIMITS:-}"
+  GEMSNOTE_DB_URL: "${GEMSNOTE_AI_DB_URL:?Set the AI PostgreSQL URL used by both server and worker}"
+  GEMSNOTE_MAIL_REDIS_URL: "${GEMSNOTE_MAIL_REDIS_URL:-redis://redis:6379/0}"
+
+services:
+  gemsnote:
+    environment:
+      <<: *ai-environment
+      GEMSNOTE_AI_ATTACHMENT_ORIGINS: "${GEMSNOTE_AI_ATTACHMENT_ORIGINS:-}"
+
+  redis:
+    profiles: [mail, ai]
+
+  gemsnote-worker:
+    environment:
+      GEMSNOTE_MAIL_REDIS_URL: "${GEMSNOTE_MAIL_REDIS_URL:-redis://redis:6379/0}"
+
+  gemsnote-ai-worker:
+    profiles: [ai]
+    # For source builds set GEMSNOTE_AI_IMAGE=gemsnote (repository, no tag).
+    image: ${GEMSNOTE_AI_IMAGE:-ghcr.io/gemsnote/gemsnote}:${GEMSNOTE_VERSION:-1.1.0}
+    entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
+    command: ["-mode", "ai", "-concurrency", "2"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment: *ai-environment
+    depends_on:
+      redis:
+        condition: service_healthy
+      gemsnote:
+        condition: service_started

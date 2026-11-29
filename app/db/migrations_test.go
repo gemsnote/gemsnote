@@ -27,13 +27,13 @@ func TestMigrationsIndependentOfReleaseVersion(t *testing.T) {
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 1 || database.recorded[0] != "shared-note-placements" {
+	if len(database.recorded) != 10 || database.recorded[0] != "shared-note-placements" || database.recorded[1] != "ai-profiles" || database.recorded[2] != "ai-tasks" || database.recorded[3] != "ai-event-cleanup" || database.recorded[4] != "ai-context-scope" || database.recorded[5] != "ai-transfers" || database.recorded[6] != "ai-transfer-files" || database.recorded[7] != "ai-transfer-access" || database.recorded[8] != "ai-note-media-policy" || database.recorded[9] != "ai-session-handoffs" {
 		t.Fatalf("unexpected migrations: %v", database.recorded)
 	}
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 1 {
+	if len(database.recorded) != 10 {
 		t.Fatal("migration ran twice")
 	}
 }
