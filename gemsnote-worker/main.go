@@ -3,8 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
+
 	"github.com/gemsnote/gemsnote/internal/ai"
+	"github.com/gemsnote/gemsnote/internal/runtimeconfig"
+	"github.com/revel/config"
+	"github.com/revel/revel"
 	"log"
 	"os"
 	"os/signal"
@@ -17,68 +22,123 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "mail", "Worker mode: mail or ai (run as separate processes)")
-	concurrency := flag.Int("concurrency", 2, "Maximum concurrent tasks in the selected mode")
+	mode := flag.String("mode", "mail", "Worker mode: mail, ai, or all (independent queues and concurrency pools)")
+	concurrency := flag.Int("concurrency", 2, "Maximum concurrent tasks per mode")
+	configPath := flag.String("config", "", "Application config (defaults to conf/app.conf when present)")
+	runMode := flag.String("run-mode", "prod", "Configuration section")
 	flag.Parse()
-	if *concurrency < 1 || flag.NArg() != 0 {
-		log.Fatal("usage: gemsnote-worker [-mode mail|ai] [-concurrency N]")
+	path := *configPath
+	if path == "" {
+		if _, err := os.Stat("conf/app.conf"); err == nil {
+			path = "conf/app.conf"
+		}
 	}
-	if *mode == "ai" {
-		runAI(*concurrency)
-		return
+	if path != "" {
+		raw, err := config.ReadDefault(path)
+		if err != nil {
+			log.Fatal("cannot read worker configuration")
+		}
+		revel.Config = config.NewContext()
+		revel.Config.Raw().Merge(raw)
+		revel.Config.SetSection(*runMode)
 	}
-	if *mode != "mail" {
+
+	if *concurrency < 1 || *concurrency > 16 || flag.NArg() != 0 {
+		log.Fatal("usage: gemsnote-worker [-mode mail|ai|all] [-concurrency 1..16]")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	switch *mode {
+	case "mail":
+		err = runMail(ctx, *concurrency)
+	case "ai":
+		err = runAI(ctx, *concurrency)
+	case "all":
+		err = runWorkers(ctx, func(ctx context.Context) error { return runMail(ctx, *concurrency) }, func(ctx context.Context) error { return runAI(ctx, *concurrency) })
+	default:
 		log.Fatal("unknown worker mode")
 	}
-	client, err := mailqueue.NewRedis(os.Getenv("GEMSNOTE_MAIL_REDIS_URL"))
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+// Stop every queue before exiting if one worker fails or the process is stopped.
+func runWorkers(parent context.Context, workers ...func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	results := make(chan error, len(workers))
+	for _, worker := range workers {
+		go func(run func(context.Context) error) { results <- run(ctx) }(worker)
+	}
+	var failure error
+	for range workers {
+		err := <-results
+		if failure == nil && err != nil && !errors.Is(err, context.Canceled) {
+			failure = err
+		}
+		cancel()
+	}
+	return failure
+}
+
+func runMail(ctx context.Context, concurrency int) error {
+	client, err := mailqueue.NewRedis(runtimeconfig.Value("GEMSNOTE_MAIL_REDIS_URL"))
+	if err != nil {
+		return errors.New("mail Redis configuration invalid")
 	}
 	defer client.Close()
 	server := asynq.NewServerFromRedisClient(client, asynq.Config{
-		Concurrency: *concurrency, Queues: map[string]int{mailqueue.Queue: 1}, ShutdownTimeout: 35 * time.Second,
+		Concurrency: concurrency, Queues: map[string]int{mailqueue.Queue: 1}, ShutdownTimeout: 35 * time.Second,
 		RetryDelayFunc: func(n int, _ error, _ *asynq.Task) time.Duration { return time.Duration(n+1) * 5 * time.Second },
 	})
 	mux := asynq.NewServeMux()
 	mux.Handle(mailqueue.TaskType, &mailqueue.Handler{Redis: client})
-	if err := server.Run(mux); err != nil {
-		log.Fatal("gemsnote-worker stopped")
+	if err := server.Start(mux); err != nil {
+		return errors.New("mail worker start failed")
 	}
+	<-ctx.Done()
+	server.Shutdown()
+	return nil
 }
 
-func runAI(concurrency int) {
-	if os.Getenv("GEMSNOTE_AI_ENABLED") != "true" {
-		log.Fatal("AI is not enabled")
+func runAI(ctx context.Context, concurrency int) error {
+	if runtimeconfig.Value("GEMSNOTE_AI_ENABLED") != "true" {
+		return errors.New("AI is not enabled")
 	}
-	keys, err := ai.ParseKeyring(os.Getenv("GEMSNOTE_AI_KEYS"), os.Getenv("GEMSNOTE_AI_ACTIVE_KEY"))
+	keys, err := ai.ParseKeyring(runtimeconfig.Value("GEMSNOTE_AI_KEYS"), runtimeconfig.Value("GEMSNOTE_AI_ACTIVE_KEY"))
 	if err != nil {
-		log.Fatal("AI encryption configuration invalid")
+		return errors.New("AI encryption configuration invalid")
 	}
-	limits, err := ai.ParseLimits(os.Getenv("GEMSNOTE_AI_LIMITS"))
+	limits, err := ai.ParseLimits(runtimeconfig.Value("GEMSNOTE_AI_LIMITS"))
 	if err != nil {
-		log.Fatal("AI resource limits invalid")
+		return errors.New("AI resource limits invalid")
 	}
-	url := os.Getenv("GEMSNOTE_DB_URL")
+	url := runtimeconfig.PostgresURL()
 	if url == "" {
-		log.Fatal("AI mode requires GEMSNOTE_DB_URL (PostgreSQL)")
+		return errors.New("AI mode requires GEMSNOTE_DB_URL (PostgreSQL)")
 	}
 	database, err := sql.Open("postgres", url)
 	if err != nil {
-		log.Fatal("AI database configuration invalid")
+		return errors.New("AI database configuration invalid")
 	}
 	defer database.Close()
 	database.SetMaxOpenConns(concurrency + 3)
 	database.SetMaxIdleConns(concurrency + 1)
 	database.SetConnMaxLifetime(5 * time.Minute)
-	redisClient, err := mailqueue.NewRedis(os.Getenv("GEMSNOTE_MAIL_REDIS_URL"))
+	redisClient, err := mailqueue.NewRedis(runtimeconfig.Value("GEMSNOTE_MAIL_REDIS_URL"))
 	if err != nil {
-		log.Fatal("AI Redis configuration invalid")
+		return errors.New("AI Redis configuration invalid")
 	}
 	defer redisClient.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	policy := ai.OutboundPolicy{Origins: strings.Fields(os.Getenv("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(os.Getenv("GEMSNOTE_AI_PRIVATE_ORIGINS"))}
+	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS"))}
 	if err = ai.RunWorker(ctx, database, redisClient, ai.Profiles{DB: database, Keys: keys, Policy: policy, Limits: limits}, concurrency); err != nil {
-		log.Fatal("AI worker stopped; check database, Redis and AI configuration")
+		if ctx.Err() != nil {
+			return nil
+		}
+		return errors.New("AI worker stopped; check database, Redis and AI configuration")
 	}
+	return nil
 }

@@ -38,8 +38,9 @@ services:
     ports:
       - 127.0.0.1:9000:9000
     volumes:
+      - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
       - type: bind
-        source: ./conf/app.docker-postgres.conf
+        source: ./conf/app.conf-docker
         target: /opt/gemsnote/conf/app.conf
         read_only: true
         bind:
@@ -65,6 +66,8 @@ services:
     stop_grace_period: 45s
     entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
     image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+    volumes:
+      - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
     restart: unless-stopped
     environment:
       GEMSNOTE_MAIL_REDIS_URL: redis://redis:6379/0

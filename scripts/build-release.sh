@@ -67,11 +67,14 @@ CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
   go build -trimpath -ldflags="-s -w" \
   -o "$stage_dir/gemsnote/bin/$worker_name" ./gemsnote-worker
 
-cp -R conf messages public app/views mongodb_backup database docs \
+cp -R conf messages public app/views database docs \
   "$stage_dir/gemsnote/"
+# Release archives use a regular config file on every platform, including Windows.
+rm -f "$stage_dir/gemsnote/conf/app.conf"
+cp "$stage_dir/gemsnote/conf/app.conf-default" "$stage_dir/gemsnote/conf/app.conf"
 mkdir -p "$stage_dir/gemsnote/frontend"
 cp -R frontend/dist "$stage_dir/gemsnote/frontend/"
-cp README.md docker-compose.yml docker-compose.ai.yml "$stage_dir/gemsnote/"
+cp README.md docker-compose.yml "$stage_dir/gemsnote/"
 rm -rf "$stage_dir/gemsnote/public/upload"
 mkdir -p "$stage_dir/gemsnote/public/upload"
 

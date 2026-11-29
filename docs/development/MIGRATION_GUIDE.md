@@ -1,6 +1,8 @@
 # Gemsnote 数据库迁移指南
 
-Gemsnote 支持 MongoDB 和 PostgreSQL。两种后端统一使用 MongoDB ObjectId：24 位十六进制字符串。PostgreSQL 使用 `CHAR(24)` 保存 ID，因此迁移不会生成 UUID，也不需要额外的 ID 映射表。
+> 当前服务端仅支持 PostgreSQL。MongoDB 仅支持历史标签 1.0.0；升级到后续版本前，必须通过迁移工具转换到 PostgreSQL，并同时迁移 files。工具中的 MongoDB 驱动只用于数据迁移，不提供服务端 MongoDB 后端。
+
+历史 MongoDB 数据与当前 PostgreSQL 数据统一使用 MongoDB ObjectId：24 位十六进制字符串。PostgreSQL 使用 `CHAR(24)` 保存 ID，因此迁移不会生成 UUID，也不需要额外的 ID 映射表。
 
 ## 准备
 

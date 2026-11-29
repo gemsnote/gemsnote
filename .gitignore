@@ -44,3 +44,5 @@ data/
 
 # Built offline Mermaid renderer (source: frontend/mermaid)
 /frontend/public/assets/mermaid/
+
+/logs/

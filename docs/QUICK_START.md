@@ -1,6 +1,6 @@
 # 快速开始
 
-Gemsnote 支持 PostgreSQL 和 MongoDB 两种数据库。新部署推荐 PostgreSQL；需要继续使用旧 Leanote 数据时可以直接连接 Leanote MongoDB，或先迁移到 PostgreSQL。正式部署前应修改 `app.secret`、数据库密码和站点地址。
+当前版本仅支持 PostgreSQL。MongoDB 仅支持历史标签 1.0.0，升级必须先迁移到 PostgreSQL（见下节）。正式部署前应修改 `app.secret`、数据库密码和站点地址。
 
 ## 一、从 Leanote 迁移
 
@@ -55,21 +55,7 @@ app.secret=请替换为随机长字符串
 site.url=http://127.0.0.1:9000
 ```
 
-MongoDB 示例：
-
-```ini
-db.type=mongodb
-db.host=127.0.0.1
-db.port=27017
-db.dbname=gemsnote
-db.username=
-db.password=
-app.secret=请替换为随机长字符串
-```
-
-连接旧 Leanote MongoDB 时将 `db.dbname` 改为 `leanote`，或直接配置完整的 `db.url`。新 MongoDB 实例可使用 Release 包中的初始化快照；PostgreSQL 空数据库会在首次启动时自动执行 schema 和 seed。
-
-使用 Release 包内的 MongoDB 初始化快照时，先执行 `mongorestore --drop --db gemsnote <快照目录>`，再启动服务。恢复旧 Leanote 备份时只恢复 `leanote` 业务库；如果备份是 MongoDB 的物理 `db` 目录，必须先启动兼容版本的 MongoDB，再导出逻辑备份。
+PostgreSQL 空数据库会在首次启动时自动执行 schema 和 seed。历史 MongoDB 部署请使用 1.0.0 源码及专用 Compose，不能将当前服务端直接连接旧 MongoDB。
 
 启动服务：
 
@@ -84,7 +70,7 @@ Windows 执行 `run.bat`。本机可访问 <http://127.0.0.1:9000>，但 Release
 
 ## 三、使用 GHCR Docker 镜像启动
 
-需要 Docker Engine 和 Compose 插件，不需要 Go 或 Node.js。从对应版本 GitHub Release 下载 **Source code** 压缩包并解压，进入包含 `docker-compose.yml` 的目录（这里只使用部署文件，不编译源码）。至少保留 `docker-compose.yml`、`conf/app.docker-postgres.conf`、`database/schema.sql` 和 `database/seed.sql`。
+需要 Docker Engine 和 Compose 插件，不需要 Go 或 Node.js。从对应版本 GitHub Release 下载 **Source code** 压缩包并解压，进入包含 `docker-compose.yml` 的目录（这里只使用部署文件，不编译源码）。至少保留 `docker-compose.yml`、`conf/app.conf-docker`、`database/schema.sql` 和 `database/seed.sql`。
 
 首次启动前，在该目录创建 `.env`：
 
@@ -93,7 +79,7 @@ GEMSNOTE_VERSION=1.1.0
 GEMSNOTE_POSTGRES_PASSWORD=请替换为强密码
 ```
 
-编辑 `conf/app.docker-postgres.conf`：`db.password` 必须与上面的密码一致，保留 `db.host=postgres`，并修改 `app.secret` 为随机长字符串、`site.url` 为实际访问地址。`.env` 只供 Compose 插值，不会自动替换应用配置中的密码；不要提交包含密码的配置文件。
+编辑 `conf/app.conf-docker`：`db.password` 必须与上面的密码一致，保留 `db.host=postgres`，并修改 `app.secret` 为随机长字符串、`site.url` 为实际访问地址。`.env` 只供 Compose 插值，不会自动替换应用配置中的密码；不要提交包含密码的配置文件。
 
 ```bash
 mkdir -p files public/upload

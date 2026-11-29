@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/garyburd/redigo/redis"
-	"os"
+	"github.com/gemsnote/gemsnote/internal/runtimeconfig"
 	"strings"
 	"time"
 
@@ -61,19 +61,19 @@ func ReserveAITest(owner string) (bool, error) {
 }
 
 func AIProfiles() (ai.Profiles, error) {
-	if os.Getenv("GEMSNOTE_AI_ENABLED") != "true" {
+	if runtimeconfig.Value("GEMSNOTE_AI_ENABLED") != "true" {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	keys, err := ai.ParseKeyring(os.Getenv("GEMSNOTE_AI_KEYS"), os.Getenv("GEMSNOTE_AI_ACTIVE_KEY"))
+	keys, err := ai.ParseKeyring(runtimeconfig.Value("GEMSNOTE_AI_KEYS"), runtimeconfig.Value("GEMSNOTE_AI_ACTIVE_KEY"))
 	if err != nil {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	policy := ai.OutboundPolicy{Origins: strings.Fields(os.Getenv("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(os.Getenv("GEMSNOTE_AI_PRIVATE_ORIGINS"))}
+	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS"))}
 	profiles, ok := db.AIProfiles(keys, policy)
 	if !ok {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	limits, err := ai.ParseLimits(os.Getenv("GEMSNOTE_AI_LIMITS"))
+	limits, err := ai.ParseLimits(runtimeconfig.Value("GEMSNOTE_AI_LIMITS"))
 	if err != nil {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
@@ -147,7 +147,7 @@ func AIApprove(ctx context.Context, owner, id, digest string, requestOrigins ...
 				maxBytes = int64(limit * 1024 * 1024)
 			}
 			origins := append([]string{(&ConfigService{}).GetSiteUrl()}, requestOrigins...)
-			origins = append(origins, strings.Fields(os.Getenv("GEMSNOTE_AI_ATTACHMENT_ORIGINS"))...)
+			origins = append(origins, strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ATTACHMENT_ORIGINS"))...)
 			return db.WriteAICopy(ctx, tx, owner, id, *after.Transfer, revel.BasePath, maxBytes, origins...)
 		}
 		return db.WriteAINote(ctx, tx, owner, before, after, history)

@@ -1,8 +1,12 @@
 #!/bin/sh
 set -eu
-: "${GEMSNOTE_MAIL_REDIS_URL:?Set GEMSNOTE_MAIL_REDIS_URL to the mail Redis database}"
 cd /opt/gemsnote
+log_dir=/opt/gemsnote/logs/worker
+mkdir -p "$log_dir"
 if [ "$(id -u)" -eq 0 ]; then
-    exec su-exec worker:worker /opt/gemsnote/gemsnote-worker "$@"
+    touch "$log_dir/worker.log"
+    chown worker:worker "$log_dir" "$log_dir/worker.log"
+    exec su-exec worker:worker /opt/gemsnote/gemsnote-worker "$@" \
+        >>"$log_dir/worker.log" 2>&1
 fi
-exec /opt/gemsnote/gemsnote-worker "$@"
+exec /opt/gemsnote/gemsnote-worker "$@" >>"$log_dir/worker.log" 2>&1

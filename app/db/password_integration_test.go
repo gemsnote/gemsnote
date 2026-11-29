@@ -10,24 +10,6 @@ import (
 	"gopkg.in/mgo.v2/bson"
 )
 
-func TestMongoPasswordStorageContract(t *testing.T) {
-	url := os.Getenv("GEMSNOTE_INTEGRATION_MONGO_URL")
-	if url == "" {
-		t.Skip("set GEMSNOTE_INTEGRATION_MONGO_URL to run MongoDB integration tests")
-	}
-
-	previousURL, previousDB := initURL, initDBName
-	initURL, initDBName = url, ""
-	defer func() { initURL, initDBName = previousURL, previousDB }()
-
-	mongo := &MongoDatabase{}
-	if err := mongo.Initialize(); err != nil {
-		t.Fatal(err)
-	}
-	defer mongo.Close()
-	assertPasswordStorageContract(t, mongo, mongo.Users, mongo.Sessions)
-}
-
 func TestPostgresPasswordStorageContract(t *testing.T) {
 	url := os.Getenv("GEMSNOTE_INTEGRATION_POSTGRES_URL")
 	if url == "" {

@@ -1,98 +1,21 @@
-# Gemsnote 数据库抽象
+# 数据库访问指南
 
-数据库后端由 `db.type` 选择，可配置为 `mongodb` 或 `postgresql`。业务 service 不直接使用 `mgo.Collection`，统一通过 `app/db` 的 CRUD、条件查询、排序、分页和投影接口访问数据库。
+当前服务端仅支持 PostgreSQL。MongoDB 仅支持历史标签 `1.0.0`，后续版本必须先迁移到 PostgreSQL，且 MongoDB 不支持 AI。历史部署入口为 `docker-compose.mongodb-1.0.0.yml` 与 `conf/app.conf-docker-mongo-1.0.0`；使用方法见[部署指南](../DEPLOYMENT.md)。
 
-## ID 约定
+## 持久化与查询兼容层
 
-两个后端都使用 24 位 MongoDB ObjectId。应用模型继续使用 `bson.ObjectId`，PostgreSQL 适配层负责在 `bson.ObjectId` 与 `CHAR(24)` 之间转换。
+`app/db/postgres.go` 实现 PostgreSQL 后端，`app/db/interface.go` 定义服务使用的数据操作接口，`app/db/legacy.go` 保留现有服务调用适配。省略 `db.type` 时默认 PostgreSQL；配置其他后端会拒绝启动，配置 MongoDB 会明确提示先迁移。
 
-这样可以保持现有 API、客户端同步协议和 MongoDB 数据兼容，也使双向迁移无需维护 UUID 映射。
+保留 BSON 数据模型、查询描述和 MongoDB ObjectId 兼容的 24 位十六进制 ID，以维持已有 API 和迁移数据的标识。保留这些类型不代表提供 MongoDB 运行后端。
 
-## 查询兼容层
+DDL 位于 `database/schema.sql`，初始数据位于 `database/seed.sql`。`docker-compose.build.yml` 用于源码构建与本地测试；发布镜像使用 `docker-compose.yml`。新实例通过 PostgreSQL 初始化，不再提供 MongoDB 安装快照。
 
-PostgreSQL 适配器支持当前业务使用的 BSON 条件和更新操作，包括：
+## 迁移与升级
 
-- `$or`、`$and`；
-- `$gt`、`$gte`、`$lt`、`$lte`、`$ne`；
-- `$in`、`$nin`、`$all`、`$exists`、`$regex`；
-- `$set`、`$inc`、`$push`、`$pull`、`$addToSet`；
-- 排序、offset、limit 和字段投影。
+启动时执行 `app/db/migrations.go` 中的增量迁移，记录在 `gemsnote_schema_migrations`。迁移标识独立于应用版本；数据库包含当前程序不认识的迁移时拒绝启动。关闭功能开关不会撤销已执行的迁移。
 
-未知操作符会生成恒假条件，不会退化为全表更新或删除。
+旧 MongoDB 或 Leanote 数据通过 `tools/migration` 转为 PostgreSQL，详见[迁移指南](MIGRATION_GUIDE.md)。迁移工具使用的 MongoDB 驱动仅用于离线转换。数据库迁移不代替 files 等文件存储的复制。
 
-## PostgreSQL schema
+## 验证
 
-DDL 位于 `database/schema.sql`，安装初始数据位于 `database/seed.sql`，表和列与 `app/info` 中的持久化模型保持一致。`docker-compose.postgres.yml` 会在新的 PostgreSQL 数据目录中依次执行这两个文件，因此全新 PostgreSQL 安装不依赖 MongoDB。
-
-容器初始化脚本只对空数据目录执行 schema 和 seed。应用启动也会检查 PostgreSQL：
-没有业务表，或者 `public` 下所有业务基础表均为空（忽略 `gemsnote_schema_migrations`），
-会执行 schema 和 seed，覆盖此前只建表未导种子的情况。任意业务表已有记录则跳过 seed。
-迁移目标在数据导入完成前不要启动应用。已有业务数据库由版本迁移机制增量升级；升级前必须备份。
-
-## 数据库版本迁移
-
-当前应用版本集中定义在 `app/version/VERSION`，API2 协议版本定义在 `app/version/API_VERSION`；数据库迁移使用 `app/db/migrations.go` 中独立、不可改写的历史标识。启动时会依次执行尚未应用的迁移，并把结果写入：
-
-- MongoDB：`gemsnote_schema_migrations` 集合；
-- PostgreSQL：`gemsnote_schema_migrations` 表。
-
-无版本记录的旧 Leanote MongoDB 会被识别为基线数据库，在不修改业务数据的情况下登记 `1.0.0`。数据库存在比应用更新的迁移记录时，应用会拒绝启动。
-
-## 数据迁移
-
-双向迁移统一使用：
-
-```bash
-go run ./tools/migration -direction mongo_to_pg ...
-go run ./tools/migration -direction pg_to_mongo ...
-```
-
-完整参数、备份和校验流程见 [数据库迁移指南](MIGRATION_GUIDE.md)。
-
-## 测试
-
-未设置集成测试环境变量时，数据库集成测试会跳过，普通测试不依赖本机数据库：
-
-```bash
-go test ./...
-```
-
-### 集成测试隔离要求
-
-以下测试会写入数据库，必须使用专用、可丢弃的测试实例/数据库，禁止填写生产库或
-个人笔记库的连接信息。尤其是迁移往返测试会复制所有支持集合的数据，双向 upsert
-可能覆盖同 ID 的记录；测试结束只清理自身生成的记录，不会撤销整个数据库的迁移。
-不要使用部署章节中的业务库 `gemsnote`，也不要将测试环境变量长期保存在日常运行环境中。
-
-准备专用 PostgreSQL 测试角色和空库（用具备建库权限的管理员执行）：
-
-```sql
-CREATE USER gemsnote_test WITH PASSWORD '请替换为测试专用密码';
-CREATE DATABASE gemsnote_test OWNER gemsnote_test;
-```
-
-在仓库根目录，仅导入 schema，不导入 seed，也不要启动应用连接此库：
-
-```bash
-psql 'host=127.0.0.1 port=5432 user=gemsnote_test password=请替换为测试专用密码 dbname=gemsnote_test sslmode=disable' \
-  -v ON_ERROR_STOP=1 -f database/schema.sql
-```
-
-往返测试本身不负责建表；还需准备独立的 MongoDB 测试实例，以下命令中的
-`gemsnote_test` 应是空业务库。运行不同测试组时使用各自干净的测试库，避免 CRUD
-测试初始化数据影响往返校验。端口、认证参数和密码按测试环境调整。
-
-PostgreSQL CRUD 集成测试：
-
-```bash
-GEMSNOTE_INTEGRATION_POSTGRES_URL='host=127.0.0.1 port=5432 user=gemsnote_test password=请替换为测试专用密码 dbname=gemsnote_test sslmode=disable' \
-  go test ./app/db -run TestPostgresCRUDContract -v
-```
-
-双向迁移往返测试：
-
-```bash
-GEMSNOTE_INTEGRATION_MONGO_URL='mongodb://127.0.0.1:27017/gemsnote_test' \
-GEMSNOTE_INTEGRATION_POSTGRES_URL='host=127.0.0.1 port=5432 user=gemsnote_test password=请替换为测试专用密码 dbname=gemsnote_test sslmode=disable' \
-  go test ./tools/migration -run TestRoundTripMigration -v
-```
+运行数据库与服务层测试。需要 PostgreSQL 集成测试时，使用一次性测试库并配置 `GEMSNOTE_INTEGRATION_POSTGRES_URL`；禁止对业务库执行集成夹具。当前版本不再提供 MongoDB 后端集成测试。

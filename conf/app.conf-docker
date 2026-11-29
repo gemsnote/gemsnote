@@ -4,7 +4,7 @@
 
 # Comma delimited list of folders that are included with the package, or build commands
 # If you want to not include folders within these ones prefix the folder with a . to make it hidden
-package.folders = conf, public, messages, mongodb_backup, app/views, frontend/dist
+package.folders = conf, public, messages, app/views, frontend/dist
 frontend.dist = frontend/dist
 
 
@@ -18,36 +18,38 @@ site.url=http://localhost:9000 # or http://x.com:8080, http://www.xx.com:9000
 
 # admin username
 adminUsername=admin
+# Original administrator ID (24 hex digits), used only to bootstrap roles.
+# Once initialized, users.Role is authoritative; use Web admin to manage roles.
+# adminUserId=
+# Asynq mail queue. GEMSNOTE_MAIL_REDIS_URL overrides this value.
+mail.redis_url=redis://redis:6379/0
 
-# database type: mongodb or postgresql
-db.type=mongodb
+# AI configuration (AI releases start with 2.x).
+ai.enabled=true
+ai.keys=
+ai.active_key=
+ai.origins=
+ai.private_origins=
+ai.attachment_origins=
+ai.limits=
+
+# Database backend: postgresql (MongoDB requires historical tag 1.0.0).
+db.type=postgresql
 
 # PostgreSQL configuration (recommended, default)
-db.host=mongodb
-db.port=27017
+db.host=postgres
+db.port=5432
 db.dbname=gemsnote
-db.username=
-db.password=
+db.username=gemsnote
+db.password=gemsnote # override with GEMSNOTE_DB_PASSWORD in production
 # PostgreSQL URL format (alternative to host/port configuration):
 # db.url=postgresql://user:password@host:port/dbname?sslmode=disable
 # db.url=postgresql://gemsnote:gemsnote@127.0.0.1:5432/gemsnote?sslmode=disable
 # or parameter format:
 # db.url=host=127.0.0.1 port=5432 user=gemsnote password=gemsnote dbname=gemsnote sslmode=disable
 
-# MongoDB configuration (traditional deployment)
-# To use MongoDB, change db.type to mongodb above and uncomment following:
-# db.host=127.0.0.1
-# db.port=27017
-# db.dbname=gemsnote
-# db.username=
-# db.password=
-# MongoDB URL format (alternative to host/port configuration):
-# db.url=mongodb://myuser:mypass@localhost:40001,otherhost:40001/mydb
-# db.url=mongodb://root:root123@localhost:27017/gemsnote
-# db.urlEnv=${MONGODB_URL} # set url from env. eg. mongodb://root:root123@localhost:27017/gemsnote
-
 # You Must Change It !! About Security!!
-app.secret=V85ZzBeTnzpsHyjQX4zukbQ8qqtju9y2aDM55VWxAH9Qop19poekx3xkcDVvrD0y
+app.secret=V85ZzBeTnzpsHyjQX4zukbQ8qqtju9y2aDM55VWxAH9Qop19poekx3xkcDVvrD0y 
 # pdf.secret= # optional: independent key for single-note PDF capabilities (defaults to a subkey of app.secret)
 image.token.expires=10m # lifetime of short-lived browser image capabilities
 # image.secret= # optional: independent signing key for image capabilities (defaults to a subkey of app.secret)
@@ -63,6 +65,19 @@ cookie.prefix=GEMSNOTE
 cookie.domain= # for share cookie with sub-domain
 # cookie.secure= # defaults to http.ssl; set to true when TLS terminates at a proxy
 cookie.samesite=lax # lax|strict|none; explicit SameSite for the session cookie
+session.expires=3h # 3 hour. Valid time units are "ns", "us" (or "µs"), "ms", "s", "m", "h".
+api.token.expires=720h # API token idle lifetime (30 days); successful requests renew it.
+session.absolute.expires=168h # absolute web session lifetime (7 days), even with activity
+api.token.absolute.expires=2160h # absolute API token lifetime (90 days), even with activity
+login.failure.limit=5 # failed sign-ins allowed per account/address before a 429
+# Optional dedicated Redis URL; defaults to GEMSNOTE_MAIL_REDIS_URL/mail.redis_url.
+# GEMSNOTE_LOGIN_REDIS_URL overrides this setting. Redis outages use local counters.
+login.redis_url=
+login.failure.window=15m # sliding window for login.failure.limit
+login.trust.forwarded=false # enable only behind a proxy that overwrites X-Forwarded-For
+password.reset.limit=3 # recovery emails allowed per address per window
+password.reset.window=15m # sliding window for password.reset.limit
+api2.allow.query.token=false # keep false: Bearer is the only API2 credential transport
 format.date=2006-01-02
 format.datetime=2006-01-02 15:04:05 # 必须这样配置
 results.chunked=false
@@ -97,6 +112,6 @@ watch=false
 module.testrunner =
 
 log.trace.output = off
-log.info.output  = off
-log.warn.output  = %(app.name)s.log
-log.error.output = %(app.name)s.log
+log.info.output  = stderr
+log.warn.output  = stderr
+log.error.output = stderr

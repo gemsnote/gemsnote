@@ -9,7 +9,7 @@ import (
 	"github.com/revel/revel"
 	"gopkg.in/mgo.v2/bson"
 	"os"
-	"os/exec"
+
 	"strconv"
 	"strings"
 	"sync"
@@ -380,98 +380,15 @@ func (this *ConfigService) getBackupDirname() string {
 	y, m, d := n.Date()
 	return strconv.Itoa(y) + "_" + m.String() + "_" + strconv.Itoa(d) + "_" + fmt.Sprintf("%v", n.Unix())
 }
-func (this *ConfigService) Backup(remark string) (ok bool, msg string) {
-	binPath := configService.GetGlobalStringConfig("mongodumpPath")
-	config := revel.Config
-	dbname, _ := config.String("db.dbname")
-	host, _ := revel.Config.String("db.host")
-	port, _ := revel.Config.String("db.port")
-	username, _ := revel.Config.String("db.username")
-	password, _ := revel.Config.String("db.password")
-	// mongodump -h localhost -d gemsnote -o /root/mongodb_backup/gemsnote-9-22/ -u gemsnote -p nKFAkxKnWkEQy8Vv2LlM
-	binPath = binPath + " -h " + host + " -d " + dbname + " --port " + port
-	if username != "" {
-		binPath += " -u " + username + " -p " + password
-	}
-	// 保存的路径
-	dir := revel.BasePath + "/mongodb_backup/" + this.getBackupDirname()
-	binPath += " -o " + dir
-	err := os.MkdirAll(dir, 0755)
-	if err != nil {
-		ok = false
-		msg = fmt.Sprintf("%v", err)
-		return
-	}
-
-	cmd := exec.Command("/bin/sh", "-c", binPath)
-	Log(binPath)
-	b, err := cmd.Output()
-	if err != nil {
-		msg = fmt.Sprintf("%v", err)
-		ok = false
-		Log("error:......")
-		Log(string(b))
-		return
-	}
-	ok = configService.AddBackup(dir, remark)
-	return ok, msg
+func (this *ConfigService) Backup(remark string) (bool, string) {
+	return false, "MongoDB backup/restore is no longer supported; use PostgreSQL backup tools"
 }
 
 // 还原
-func (this *ConfigService) Restore(createdTime string) (ok bool, msg string) {
-	backups := this.GetGlobalArrMapConfig("backups") // [{}, {}]
-	var i int
-	var backup map[string]string
-	for i, backup = range backups {
-		if backup["createdTime"] == createdTime {
-			break
-		}
-	}
-	if i == len(backups) {
-		return false, "Backup Not Found"
-	}
-
-	// 先备份当前
-	ok, msg = this.Backup("Auto backup when restore from " + backup["createdTime"])
-	if !ok {
-		return
-	}
-
-	// mongorestore -h localhost -d gemsnote --directoryperdb /home/user1/gopackage/src/github.com/gemsnote/gemsnote/mongodb_backup/gemsnote_install_data/
-	binPath := configService.GetGlobalStringConfig("mongorestorePath")
-	config := revel.Config
-	dbname, _ := config.String("db.dbname")
-	host, _ := revel.Config.String("db.host")
-	port, _ := revel.Config.String("db.port")
-	username, _ := revel.Config.String("db.username")
-	password, _ := revel.Config.String("db.password")
-	// mongorestore -h localhost -d gemsnote -o /root/mongodb_backup/gemsnote-9-22/ -u gemsnote -p nKFAkxKnWkEQy8Vv2LlM
-	binPath = binPath + " --drop -h " + host + " -d " + dbname + " --port " + port
-	if username != "" {
-		binPath += " -u " + username + " -p " + password
-	}
-
-	path := backup["path"] + "/" + dbname
-	// 判断路径是否存在
-	if !IsDirExists(path) {
-		return false, path + " Is Not Exists"
-	}
-
-	binPath += " " + path
-
-	cmd := exec.Command("/bin/sh", "-c", binPath)
-	Log(binPath)
-	b, err := cmd.Output()
-	if err != nil {
-		msg = fmt.Sprintf("%v", err)
-		ok = false
-		Log("error:......")
-		Log(string(b))
-		return
-	}
-
-	return true, ""
+func (this *ConfigService) Restore(createdTime string) (bool, string) {
+	return false, "MongoDB backup/restore is no longer supported; use PostgreSQL backup tools"
 }
+
 func (this *ConfigService) DeleteBackup(createdTime string) (bool, string) {
 	backups := this.GetGlobalArrMapConfig("backups") // [{}, {}]
 	var i int

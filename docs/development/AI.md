@@ -233,3 +233,7 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 确认不启动任务；用户发送下一条消息时，服务端将确认的普通文本作为不可信参考数据加入新会话。原会话、授权和来源版本变化返回 aiContextChanged，原会话仍有活动/待确认任务返回 aiTaskConflict。摘要涉及当前全文而新任务关闭全文时返回 aiHandoffContentRequired。来源权限撤销后拒绝读取和继续；引用版本变化后拒绝任务。清除新会话删除其摘要与引用，原会话保持独立。
 
 三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [OpenAPI](AI_OPENAPI.yaml)，安全规则见 [设计 10.17](AI_DESIGN.md#1017-用户确认的跨模型摘要接续)。
+
+## 本地运行配置文件
+
+源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_AI_LIMITS` → `ai.limits`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。

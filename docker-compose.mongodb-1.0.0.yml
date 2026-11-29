@@ -1,0 +1,32 @@
+# Historical MongoDB deployment: source and image are fixed to 1.0.0.
+# Use configuration and seed files from a separate checkout of tag 1.0.0.
+services:
+
+  mongodb:
+    image: mongo:4.2
+    container_name: mongodb
+    restart: always
+    ports:
+      - 127.0.0.1:27017:27017
+    volumes:
+      - ./data/mongo/db:/data/db
+
+  gemsnote:
+    build:
+      context: https://github.com/gemsnote/gemsnote.git#1.0.0
+    image: gemsnote:1.0.0
+    container_name: gemsnote
+    restart: always
+    depends_on:
+      - mongodb
+    ports:
+      - 127.0.0.1:9000:9000
+    volumes:
+      - type: bind
+        source: ./conf/app.conf-docker-mongo-1.0.0
+        target: /opt/gemsnote/conf/app.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./files:/opt/gemsnote/files
+      - ./public/upload:/opt/gemsnote/public/upload

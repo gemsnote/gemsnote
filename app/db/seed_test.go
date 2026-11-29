@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,16 +39,5 @@ func TestPostgresInstallationSeed(t *testing.T) {
 		if strings.Contains(seed, "INSERT INTO public."+excludedTable) {
 			t.Errorf("installation seed contains runtime-only table %s", excludedTable)
 		}
-	}
-}
-
-func TestMongoInstallationGroupName(t *testing.T) {
-	path := filepath.Join("..", "..", "mongodb_backup", "gemsnote_install_data", "groups.bson")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(data, []byte("love gemsnote")) {
-		t.Fatal("MongoDB installation seed is missing the Gemsnote group name")
 	}
 }

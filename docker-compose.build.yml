@@ -1,0 +1,81 @@
+services:
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: gemsnote-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: gemsnote
+      POSTGRES_PASSWORD: gemsnote
+      POSTGRES_DB: gemsnote
+    #ports:
+    #  - 127.0.0.1:5432:5432
+    volumes:
+      # PostgreSQL 18 stores PGDATA under 18/docker in this parent directory.
+      - ./data:/var/lib/postgresql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/001-gemsnote-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/002-gemsnote-seed.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    container_name: gemsnote-redis
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes"]
+    volumes:
+      - mail-redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gemsnote:
+    build:
+      context: .
+      args:
+        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-1.1.0}"
+    image: gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+    container_name: gemsnote
+    restart: always
+    depends_on:
+      - postgres
+    ports:
+      - 127.0.0.1:9000:9000
+    volumes:
+      - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
+      - type: bind
+        source: ${GEMSNOTE_CONFIG:-./conf/app.conf-docker}
+        target: /opt/gemsnote/conf/app.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./files:/opt/gemsnote/files
+      - ./public/upload:/opt/gemsnote/public/upload
+
+  gemsnote-worker:
+    volumes:
+      - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
+      - type: bind
+        source: ${GEMSNOTE_CONFIG:-./conf/app.conf-docker}
+        target: /opt/gemsnote/conf/app.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["-config", "conf/app.conf", "-mode", "all", "-concurrency", "2"]
+    stop_grace_period: 60s
+    entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
+    build:
+      context: .
+      args:
+        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-1.1.0}"
+    image: gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+    container_name: gemsnote-worker
+    restart: unless-stopped
+    depends_on:
+      gemsnote:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+volumes:
+  mail-redis-data:

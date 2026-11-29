@@ -59,7 +59,7 @@ API2 只开放路由表明确声明的动作和 HTTP 方法，不通过旧通配
 
 ### 用户启用状态
 
-用户新增 `flag`（PostgreSQL 列名；MongoDB 字段名为 `Flag`）：`A` 为 available，`D` 为 disabled。新用户和升级前没有状态字段的用户默认 `A`。
+用户新增 `flag`（PostgreSQL 列名）：`A` 为 available，`D` 为 disabled。新用户和升级前没有状态字段的用户默认 `A`。
 
 - `POST /api2/admin/flag`：管理员使用 JSON `{"userId":"<用户 ID>","flag":"D"}` 禁用用户，`flag:"A"` 重新启用。只接受这两个值；其他值返回 `Ok:false, Msg:invalidUserFlag`。
 - 管理员不能禁用自己，返回 `Ok:false, Msg:cannotDisableSelf`。普通用户不能调用此接口。数据库操作会重新检查操作者仍是可用的管理员。

@@ -3,9 +3,6 @@ package db
 import (
 	"fmt"
 	"github.com/gemsnote/gemsnote/internal/ai"
-
-	"gopkg.in/mgo.v2"
-	"gopkg.in/mgo.v2/bson"
 )
 
 type migration struct {
@@ -32,10 +29,8 @@ var migrations = []migration{
 			_, err = postgres.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_files_upload_key ON files(upload_key) WHERE upload_key <> ''`)
 			return err
 		}
-		if mongo, ok := database.(*MongoDatabase); ok {
-			return mongo.db.C("files").EnsureIndex(mgo.Index{Key: []string{"UploadKey"}, Unique: true, Sparse: true})
-		}
-		return nil // MongoDB documents need no backfill; absent state is protected.
+
+		return nil
 	}},
 	{id: "1.2.0", up: func(database Database) error {
 		if postgres, ok := database.(*PostgresDatabase); ok {
@@ -49,10 +44,7 @@ var migrations = []migration{
 			_, err := postgres.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS flag TEXT NOT NULL DEFAULT 'A' CHECK (flag IN ('A','D'))`)
 			return err
 		}
-		if mongo, ok := database.(*MongoDatabase); ok {
-			_, err := mongo.db.C("users").UpdateAll(bson.M{"$or": []bson.M{{"Flag": bson.M{"$exists": false}}, {"Flag": ""}}}, bson.M{"$set": bson.M{"Flag": "A"}})
-			return err
-		}
+
 		return nil
 	}},
 	{id: "shared-note-placements", up: func(database Database) error {

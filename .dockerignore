@@ -29,7 +29,7 @@ frontend/test-results/
 frontend/playwright-report/
 public/upload/
 conf/app.conf
-conf/app.docker-*.conf
+conf/app.conf-docker*
 .env
 .env.*
 **/.env
@@ -39,3 +39,5 @@ tests/
 **/*_test.go
 gemsnote-worker/tests/
 gemsnote-worker/__pycache__/
+
+logs/

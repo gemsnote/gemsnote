@@ -1,6 +1,22 @@
 # 安装和部署指南
 
-Gemsnote 支持 PostgreSQL 和 MongoDB。新安装推荐 PostgreSQL；MongoDB 主要用于直接接入现有 Leanote 数据。数据库中的附件记录不包含文件实体，任何迁移都必须同时处理项目根目录下的 `files/`。
+> 数据库支持范围：当前及后续版本使用 PostgreSQL。MongoDB 仅支持历史标签 `1.0.0`，不支持后续变更及 AI；下文 MongoDB 的 Release、源码及恢复说明仅适用于该标签。AI 计划从 2.x 开始发布，1.x 发布镜像不支持 AI。
+当前部署使用 PostgreSQL；历史 1.0.0 的 MongoDB 部署可用于接入原有 Leanote 数据。数据库中的附件记录不包含文件实体，任何迁移都必须同时处理项目根目录下的 `files/`。
+
+## 容器日志
+
+当前源码构建镜像只将运行日志保存到文件，不向容器标准输出复制。Compose 默认将宿主机 `./logs` 挂载到 `/opt/gemsnote/logs`；运行时可用 `GEMSNOTE_LOGS_DIR=/absolute/path/logs` 指定目录。服务端为 `server/server.log`，统一 worker 为 `worker/worker.log`，日志追加写入，重建容器不清空。启动异常和进程标准错误也进入对应文件。入口脚本使用 exec，容器终止信号可正常传递。
+
+使用 `tail -F logs/server/server.log logs/worker/worker.log` 查看，`docker logs` 不再提供程序日志。挂载目录需可写；默认入口会为 worker 日志子目录设置 worker 用户权限。自行指定容器 UID 时需预先安排目录权限。日志尚不自动轮转，应配置宿主机日志轮转（例如 copytruncate）和保留周期。历史 1.x 发布镜像仍按其自身入口脚本处理日志，挂载新日志卷不会自动改变旧镜像行为。
+
+## 配置文件
+
+- `conf/app.conf-default`：统一的 PostgreSQL 默认模板，含会话、登录限流等公共设置。
+- 源码中的 `conf/app.conf` 是指向 `app.conf-default` 的相对符号链接，编辑任一文件会修改同一份内容。需要本地私有配置时先将链接替换为普通副本；不支持符号链接的 checkout 也可复制模板作为 `app.conf`。
+- `conf/app.conf-docker`：模板的普通副本，PostgreSQL 主机为 `postgres`、Redis 主机为 `redis`，并启用 AI（运行前配置密钥），由 Compose 挂载到容器内 `conf/app.conf`。
+- `conf/app.conf-docker-mongo-1.0.0`：历史 MongoDB 配置，仅用于 `1.0.0`，不适用于当前程序。
+
+Docker 构建不需要本地 `app.conf`，该路径不进入构建上下文；Dockerfile 会从默认模板生成容器内的实际配置。Release 打包同样从模板生成普通的 `app.conf`，避免 Windows 解压后的符号链接兼容问题。实际部署时修改密码、密钥和站点地址；模板与 Docker 副本需同步维护公共设置。
 
 ## 部署前准备
 
@@ -203,8 +219,8 @@ dry-run 不模拟转换和写入约束；默认记录数校验也不适合尚未
 仓库当前提供：
 
 - `docker-compose.yml`：直接使用 GHCR 发布镜像 + PostgreSQL 18，无本地构建；
-- `docker-compose.postgres.yml`：PostgreSQL 18 + Gemsnote，配置为 `conf/app.docker-postgres.conf`；
-- `docker-compose.mongodb.yml`：MongoDB 4.2 + Gemsnote，配置为 `conf/app.docker-mongodb.conf`。
+- `docker-compose.build.yml`：当前源码构建 + PostgreSQL 18，默认启动邮件及 AI 的统一 worker；
+- `docker-compose.mongodb-1.0.0.yml`：MongoDB 4.2 + Gemsnote，配置为 `conf/app.conf-docker-mongo-1.0.0`。
 
 Web 默认只发布到宿主机 `127.0.0.1:9000`。
 镜像构建不会带入本地 `conf/app.conf`、Compose 专用配置、`files/` 或 `public/upload/` 中的数据；镜像内的 `conf/app.conf` 来自 `conf/app.conf-default`。Compose 在运行时挂载对应配置及文件目录，因此部署前仍需编辑宿主机上的配置并备份持久化数据。
@@ -222,9 +238,9 @@ GEMSNOTE_VERSION=1.1.0
 GEMSNOTE_POSTGRES_PASSWORD=请替换为强密码
 ```
 
-编辑 `conf/app.docker-postgres.conf`，设置同样的 `db.password`、随机 `app.secret`
+编辑 `conf/app.conf-docker`，设置同样的 `db.password`、随机 `app.secret`
 和实际 `site.url`，保留 `db.host=postgres`。`.env` 不会自动修改应用配置。
-所需文件为 `docker-compose.yml`、`conf/app.docker-postgres.conf`、
+所需文件为 `docker-compose.yml`、`conf/app.conf-docker`、
 `database/schema.sql`、`database/seed.sql`：
 
 ```bash
@@ -241,15 +257,7 @@ docker compose logs -f gemsnote
 升级时备份数据，更新 `.env` 中的版本并检查新版本配置，再执行 `pull` 和 `up -d`。
 已有库改密码需要先执行 `ALTER ROLE`，再同步修改 `.env` 和应用配置，不能仅改环境变量。
 
-如果需要用现有 `docker-compose.postgres.yml` 或 `docker-compose.mongodb.yml`
-运行 GHCR 镜像，可先拉取并标记为这两个文件中的应用镜像名：
-
-```bash
-docker pull ghcr.io/gemsnote/gemsnote:1.1.0
-docker tag ghcr.io/gemsnote/gemsnote:1.1.0 gemsnote:1.1.0
-```
-
-然后将下面示例中的 `--build` 替换为 `--no-build`，使用已拉取的镜像；这两个旧文件保留源码构建用途。GHCR 包若为私有，需要先执行 `docker login ghcr.io`；公开包可直接拉取。镜像支持 Linux amd64 和 arm64，Docker 会根据主机架构选择对应镜像。
+发布镜像使用 `docker-compose.yml`；本地源码构建使用 `docker-compose.build.yml`，生成 `gemsnote:${GEMSNOTE_VERSION:-1.1.0}`，避免覆盖发布镜像标签。MongoDB 使用独立的历史配置和 1.0.0 源码。
 
 ### Docker + PostgreSQL
 
@@ -260,19 +268,31 @@ mkdir -p files public/upload
 ```
 
 ```bash
-docker compose -f docker-compose.postgres.yml up -d --build
-docker compose -f docker-compose.postgres.yml ps
-docker compose -f docker-compose.postgres.yml logs -f gemsnote
+docker compose -f docker-compose.build.yml up -d --build
+docker compose -f docker-compose.build.yml ps
+docker compose -f docker-compose.build.yml logs -f gemsnote
 ```
 
 数据库挂载的宿主机父目录是 `./data`；当前 PostgreSQL 18 镜像的实际数据库目录是
 `./data/18/docker`。`schema.sql` 和 `seed.sql` 只在空数据目录首次启动时执行。
 首次启动前修改密码，需同步修改 Compose 的 `POSTGRES_PASSWORD` 与
-`conf/app.docker-postgres.conf` 的 `db.password`。数据库已经初始化后，修改
+`conf/app.conf-docker` 的 `db.password`。数据库已经初始化后，修改
 `POSTGRES_PASSWORD` 不会改变数据库内的密码；应先在 PostgreSQL 中执行
 `ALTER ROLE gemsnote WITH PASSWORD '新密码';`，再更新这两处配置。
 
-### Docker + MongoDB
+### Docker + MongoDB（仅 1.0.0）
+
+MongoDB 必须使用独立的 1.0.0 checkout，禁止用 main 或后续标签构建。新文件名不在历史标签中，因此先从当前仓库保存该部署文件，再复制到历史 checkout：
+
+```bash
+# 在当前源码根目录执行；目标目录应不存在。
+git worktree add --detach ../gemsnote-mongodb-1.0.0 1.0.0
+cp docker-compose.mongodb-1.0.0.yml ../gemsnote-mongodb-1.0.0/
+cp conf/app.conf-docker-mongo-1.0.0 ../gemsnote-mongodb-1.0.0/conf/
+cd ../gemsnote-mongodb-1.0.0
+```
+
+此文件的构建上下文固定为仓库的 `1.0.0` 标签；配置与种子数据也使用该 checkout 中的文件。该历史镜像没有当前独立邮件 worker，且不支持 AI。不要为此配置叠加当前构建文件。
 
 当前 MongoDB 配置默认使用 `db.host=mongodb` 和 `db.dbname=gemsnote`，全新安装按此库名初始化：
 
@@ -285,15 +305,15 @@ mkdir -p files public/upload
 启动前确认配置挂载源确实是普通文件，避免 Docker 把缺失路径创建成目录：
 
 ```bash
-test -f conf/app.docker-mongodb.conf
+test -f conf/app.conf-docker-mongo-1.0.0
 ```
 
 ```bash
-docker compose -f docker-compose.mongodb.yml up -d mongodb
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d mongodb
 docker cp mongodb_backup/gemsnote_install_data mongodb:/tmp/gemsnote-install
-docker compose -f docker-compose.mongodb.yml exec mongodb \
+docker compose -f docker-compose.mongodb-1.0.0.yml exec mongodb \
   mongorestore --drop --db gemsnote /tmp/gemsnote-install
-docker compose -f docker-compose.mongodb.yml up -d --build gemsnote
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d --build gemsnote
 ```
 
 MongoDB 数据保存在 `./data/mongo/db`。
@@ -304,13 +324,13 @@ MongoDB 数据保存在 `./data/mongo/db`。
 使用 Compose 的 `./data/mongo/db`。保留 `db.host=mongodb`，并明确将默认库名改为原业务库名（例如 `db.dbname=leanote`）后启动：
 
 ```bash
-docker compose -f docker-compose.mongodb.yml up -d --build
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d --build
 ```
 
 不要把任意 Leanote 物理 db 备份直接复制到该目录；不同 MongoDB 版本或存储引擎的
 备份必须按下一节先转换为逻辑备份。
 
-若 MongoDB 在其他机器，在 `conf/app.docker-mongodb.conf` 设置：
+若 MongoDB 在其他机器，在 `conf/app.conf-docker-mongo-1.0.0` 设置：
 
 ```ini
 db.type=mongodb
@@ -329,15 +349,15 @@ db.url=mongodb://用户名:密码@可从容器访问的主机:27017/leanote?auth
 ### Docker 从原始 MongoDB db 目录恢复
 
 先按 Release 章节的流程，把物理备份转成仅含 `leanote` 的逻辑备份，再恢复。
-启动应用前将 `conf/app.docker-mongodb.conf` 的 `db.dbname` 从 `gemsnote` 改为
+启动应用前将 `conf/app.conf-docker-mongo-1.0.0` 的 `db.dbname` 从 `gemsnote` 改为
 `leanote`（或实际恢复库名），否则会连到另一个库：
 
 ```bash
-docker compose -f docker-compose.mongodb.yml up -d mongodb
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d mongodb
 docker cp logical-dump/leanote mongodb:/tmp/leanote
-docker compose -f docker-compose.mongodb.yml exec mongodb \
+docker compose -f docker-compose.mongodb-1.0.0.yml exec mongodb \
   mongorestore --drop --db leanote /tmp/leanote
-docker compose -f docker-compose.mongodb.yml up -d --build gemsnote
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d --build gemsnote
 ```
 
 不要恢复 `admin`、`config`、`local`；认证用户应在新实例重新创建。
@@ -352,7 +372,7 @@ docker compose -f docker-compose.mongodb.yml up -d --build gemsnote
 ```
 
 目标 PostgreSQL 必须是空库，不能让 Compose 先导入 `seed.sql`。建议复制
-`docker-compose.postgres.yml` 为 `docker-compose.postgres-migration.yml`，把 PostgreSQL
+`docker-compose.build.yml` 为 `docker-compose.postgres-migration.yml`，把 PostgreSQL
 数据挂载改为独立目录：
 
 ```yaml
@@ -365,7 +385,7 @@ docker compose -f docker-compose.mongodb.yml up -d --build gemsnote
 包含有效数据的目录。
 
 ```bash
-docker compose -f docker-compose.mongodb.yml up -d mongodb
+docker compose -f docker-compose.mongodb-1.0.0.yml up -d mongodb
 docker compose -f docker-compose.postgres-migration.yml up -d postgres
 ./bin/gemsnote-migrate -direction mongo_to_pg \
   -mongo-url 'mongodb://127.0.0.1:27017/leanote' \
@@ -374,7 +394,7 @@ docker compose -f docker-compose.postgres-migration.yml up -d --build gemsnote
 ```
 
 迁移命令中的密码必须与目标 PostgreSQL 实际密码一致，并与迁移 Compose 中的
-`POSTGRES_PASSWORD`、`conf/app.docker-postgres.conf` 的 `db.password` 对应。
+`POSTGRES_PASSWORD`、`conf/app.conf-docker` 的 `db.password` 对应。
 等待目标 PostgreSQL 可连接后再执行迁移；迁移失败不要启动应用。迁移后可重新注释 PostgreSQL 端口发布。
 
 迁移完成后继续使用该迁移 Compose 文件及其 `data-pg-migration` 挂载。
@@ -384,7 +404,7 @@ docker compose -f docker-compose.postgres-migration.yml up -d --build gemsnote
 
 若已将数据迁移到宿主机或其他机器上的 PostgreSQL，可复制默认 Compose 为外部库
 专用文件，移除其中的 `postgres` 服务以及 `gemsnote.depends_on`，保留 GHCR 应用镜像和
-文件挂载。在挂载的 `conf/app.docker-postgres.conf` 中设置 `db.type=postgresql` 和指向
+文件挂载。在挂载的 `conf/app.conf-docker` 中设置 `db.type=postgresql` 和指向
 已迁移库的 `db.url`（主机、端口、库名、账号及 TLS 参数按实际环境填写），使用
 `docker compose -f <外部库专用文件> up -d` 启动。容器内的 `127.0.0.1` 不是宿主机；
 连接宿主机可按前文设置 `host.docker.internal:host-gateway`，同时确保 PostgreSQL
@@ -533,7 +553,7 @@ docker compose --profile mail up -d
 这会增加 `redis` 和 `gemsnote-worker` 两个服务。`gemsnote` 和 `gemsnote-worker` 使用同一个 `ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION}` 镜像，分别运行在独立容器中。默认入口 `/opt/gemsnote/docker-entry-server.sh` 启动 Go 服务端；worker 通过 Compose 覆盖入口为 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`，以非 root 用户启动 Asynq。两个容器都通过 `redis://redis:6379/0` 连接邮件队列。新版本发布前，本地测试使用源码 Compose：
 
 ```bash
-docker compose -f docker-compose.postgres.yml --profile mail up -d --build
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 源码 MongoDB Compose 使用同样的 `--profile mail` 参数。Redis 不发布宿主机端口，任务队列使用独立的 `mail-redis-data` 卷持久化。排查发送失败：
@@ -614,8 +634,8 @@ Asynq 与 Celery 的任务协议不兼容。先暂停创建账号、发送验证
 切换时停止旧 Compose 项目，避免旧 `mail-redis` 与新 `redis` 同时使用同一个数据卷。以下以源码 PostgreSQL 部署为例：
 
 ```bash
-docker compose -f docker-compose.postgres.yml --profile mail down --remove-orphans
-docker compose -f docker-compose.postgres.yml --profile mail up -d --build
+docker compose -f docker-compose.build.yml down --remove-orphans
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 GHCR 部署使用 `docker compose --profile mail down --remove-orphans`，随后 `docker compose --profile mail pull` 和 `docker compose --profile mail up -d`。保持原来的项目名和部署目录，不要使用 `down -v`；服务名改为 `redis`，已有 `mail-redis-data` 卷名保留，避免丢失队列。此操作会短暂停止服务。
@@ -624,9 +644,9 @@ GHCR 部署使用 `docker compose --profile mail down --remove-orphans`，随后
 
 ## 可选 AI Agent（开发中）
 
-AI 尚未发布，不能认为已有的 GHCR `1.1.0` 镜像包含以下实现。当前测试应从包含 AI 实现的源码构建镜像/Release；未来发布版本由维护者指定。普通部署默认关闭 AI，MongoDB 部署不支持本功能。
+AI 计划在 2.x 及以后版本发布，1.x 发布镜像不包含以下功能。当前测试应从包含 AI 实现的源码构建镜像/Release；未来发布版本由维护者指定。发布镜像的普通部署默认关闭 AI；源码构建测试配置默认启用 AI。MongoDB 部署不支持本功能。
 
-Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；独立 `gemsnote-worker -mode ai` 进程负责调用模型、只读工具和生成提案。邮件 worker 仍单独运行。AI worker 不需要挂载笔记文件目录，不读取 `app.conf`；必须通过环境变量提供与 Web 相同的 PostgreSQL DSN、Redis、加密主密钥和模型出站白名单。默认模式仍为 mail，不能只启动邮件 worker 就认为 AI 已就绪。
+Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和 AI 模型任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
 
 开发中的复制/移动业务实现由 Web 执行，当前仍未向客户端开放。文件复制要求 Web 可写 `files`，文件系统允许同目录硬链接发布；不支持时返回复制失败，不覆盖已有文件。多个 Web 副本须共用同一份笔记文件存储。AI worker 不参与文件读写，无需增加文件卷或文件权限。
 
@@ -636,33 +656,42 @@ Web 启动时及之后每分钟检查附件准备记录，每轮最多 100 条�
 
 ### 源码 Docker Compose
 
-在部署目录创建私有 `.env.ai`（限制文件权限），设置：
+本地运行编辑 `conf/app.conf-docker`，或准备独立的私有 `app.conf`。服务端和统一 worker 都读取同一份挂载配置；配置样例：
 
-```dotenv
-GEMSNOTE_AI_IMAGE=gemsnote
-GEMSNOTE_VERSION=1.1.0
-GEMSNOTE_AI_DB_URL=postgres://gemsnote:替换为URL编码后的数据库密码@postgres:5432/gemsnote?sslmode=disable
-GEMSNOTE_AI_ACTIVE_KEY=v1
-GEMSNOTE_AI_KEYS={"v1":"替换为随机32字节的标准base64编码"}
-GEMSNOTE_AI_ORIGINS=https://api.openai.com
-GEMSNOTE_AI_LIMITS={"dailyRuns":30,"activeRuns":1}
+```ini
+db.type=postgresql
+db.url=postgres://gemsnote:gemsnote@postgres:5432/gemsnote?sslmode=disable
+mail.redis_url=redis://redis:6379/0
+ai.enabled=true
+ai.active_key=v1
+ai.keys={"v1":"替换为随机32字节的标准base64编码"}
+ai.origins=https://api.openai.com
+ai.private_origins=
+ai.attachment_origins=
+ai.limits={"dailyRuns":30,"activeRuns":1}
 ```
 
-此处 `GEMSNOTE_VERSION` 用来选择本地镜像，与源代码版本一致，不表示要重新发布已有标签。`GEMSNOTE_AI_DB_URL` 会同时提供给 Web 和 AI worker，必须指向同一个业务库，并与 PostgreSQL 容器实际密码一致。需要其他模型时修改精确 origin 白名单；私网模型使用单独的 `GEMSNOTE_AI_PRIVATE_ORIGINS`，容器内 localhost 指该容器自身。
+`db.url` 可省略，服务端和 worker 此时都使用同文件中的 `db.host`、`db.port`、`db.dbname`、`db.username`、`db.password`。显式 URL 中的凭据须 URL 编码。修改数据库密码时还须同步 PostgreSQL 实际角色密码。私网模型使用 `ai.private_origins`，容器内 localhost 指该容器自身。
 
 ```bash
-chmod 600 .env.ai
-docker compose --env-file .env.ai -f docker-compose.postgres.yml -f docker-compose.ai.yml --profile ai --profile mail up -d --build
-docker compose --env-file .env.ai -f docker-compose.postgres.yml -f docker-compose.ai.yml --profile ai --profile mail logs --tail=100 gemsnote-ai-worker gemsnote
+# 构建始终使用仓库默认模板，不带入运行时私有配置。
+docker compose -f docker-compose.build.yml build
+# 运行时可覆盖配置挂载路径，两个进程使用同一文件。
+GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.build.yml up -d
+GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.build.yml logs --tail=100 gemsnote-worker gemsnote
 ```
 
-`docker-compose.ai.yml` 是叠加配置，不可单独运行。它启用 Redis、共享 AI 环境和独立 AI worker；`--profile mail` 同时启用邮件 worker，如不需要邮件可省略该参数。多套部署不要复用同一个 Redis 数据库。自定义 Redis 时使用 `GEMSNOTE_MAIL_REDIS_URL`，叠加配置会将它同步到 Web、邮件和 AI worker。
+未设置 `GEMSNOTE_CONFIG` 时挂载 `conf/app.conf-docker`。它只影响运行时挂载，不是 Docker 构建参数；构建仍从 `app.conf-default` 生成镜像内配置。配置文件只读挂载、必须事先存在，并允许容器 worker 用户（UID 10001）读取；入口脚本不会更改宿主机配置文件的权限。修改后重新创建/重启服务端和 worker。
 
-未来发布包含 AI 的 GHCR 镜像后，使用同版本的基础 `docker-compose.yml` 和叠加文件，将 `GEMSNOTE_AI_IMAGE` 改为 `ghcr.io/gemsnote/gemsnote`、`GEMSNOTE_VERSION` 改为实际发布版本，执行同一命令但省略 `--build` 并将第一个 `-f` 改为 `docker-compose.yml`。
+`docker-compose.build.yml` 默认启动 PostgreSQL、Redis、服务端和统一 `gemsnote-worker`，不使用 profile。worker 使用 `-config conf/app.conf -mode all -concurrency 2`，邮件和 AI 各有独立队列及 2 个处理槽。终止时等待两类任务收尾；任一处理器失败会取消另一处理器并退出，供容器重启。worker 只解析配置，不执行 Web 启动或数据库迁移。
+
+本地镜像标签由 `GEMSNOTE_VERSION` 指定，默认 `1.1.0`，应与 `app/version/VERSION` 一致；镜像版本标签也使用同一值。AI 仍计划从 2.x 开始发布，当前源码构建并不表示已发布的 1.x 镜像支持 AI。现有环境变量覆盖仍为原生部署和测试保留，本地 Compose 无需传递应用配置环境变量。
+
+构建测试会自动执行数据库迁移，即使 AI 关闭也可能新增 AI 表与迁移记录。请在独立目录使用独立数据库和文件存储测试；不要让旧发布实例与新版构建共用 `./data`。关闭 AI 不会撤销迁移。AI 将在 2.x 及以后版本发布，当前 1.x GHCR 部署文件不提供 AI 服务。
 
 ### Release / 原生进程
 
-从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_AI_LIMITS`、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 叠加文件中的变量 `GEMSNOTE_AI_DB_URL`。
+从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_AI_LIMITS`、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 构建文件中的变量 `GEMSNOTE_AI_DB_URL`。
 
 Linux/macOS 在解压目录运行 `./bin/gemsnote-worker -mode ai -concurrency 2`，Windows 运行 `.\bin\gemsnote-worker.exe -mode ai -concurrency 2`。使用系统服务分别管理 Web、邮件和 AI worker，主密钥文件只允许运行账户读取。worker 心跳可用后，客户端 capabilities 才报告任务可执行；这不会自动调用或测试付费模型。
 

@@ -3,14 +3,12 @@ package db
 import (
 	"fmt"
 	"github.com/revel/revel"
-	"gopkg.in/mgo.v2"
+
 	"gopkg.in/mgo.v2/bson"
 )
 
 var globalDatabase Database
 var dbType string
-
-var Session *mgo.Session
 
 var Notebooks, Notes, NoteContents interface{}
 var NoteContentHistories, ShareNotes, ShareNotebooks interface{}
@@ -28,7 +26,7 @@ func Init(url, dbname string) {
 	var err error
 	switch dbType {
 	case "mongodb":
-		globalDatabase, err = newMongoDB()
+		panic("MongoDB is supported only by tag 1.0.0; migrate to PostgreSQL before running this version")
 	case "postgresql":
 		globalDatabase, err = newPostgresDB()
 	default:
@@ -300,5 +298,5 @@ func getDBType() string {
 			return t
 		}
 	}
-	return "mongodb"
+	return "postgresql"
 }

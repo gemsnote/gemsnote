@@ -20,12 +20,6 @@ type imageUploadStore interface {
 	checkedImageFiles(bson.M) ([]info.File, error)
 }
 
-func (m *MongoDatabase) checkedImageFiles(query bson.M) ([]info.File, error) {
-	var files []info.File
-	err := m.db.C("files").Find(query).All(&files)
-	return files, err
-}
-
 func (p *PostgresDatabase) checkedImageFiles(query bson.M) ([]info.File, error) {
 	where, args := buildPostgresWhere("files", query, 1)
 	typ := reflect.TypeOf(info.File{})
@@ -150,9 +144,7 @@ func protectImageReferences(database Database, collection, data interface{}) boo
 }
 
 func imageCollection(database Database) interface{} {
-	if mongo, ok := database.(*MongoDatabase); ok {
-		return mongo.db.C("files")
-	}
+
 	return "files"
 }
 

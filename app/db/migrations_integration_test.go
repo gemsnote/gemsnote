@@ -5,23 +5,6 @@ import (
 	"testing"
 )
 
-func TestMongoMigrationVersionPersistence(t *testing.T) {
-	url := os.Getenv("GEMSNOTE_INTEGRATION_MONGO_URL")
-	if url == "" {
-		t.Skip("set GEMSNOTE_INTEGRATION_MONGO_URL to run MongoDB migration tests")
-	}
-	previousURL, previousDB := initURL, initDBName
-	initURL, initDBName = url, ""
-	defer func() { initURL, initDBName = previousURL, previousDB }()
-
-	mongo := &MongoDatabase{}
-	if err := mongo.Initialize(); err != nil {
-		t.Fatal(err)
-	}
-	defer mongo.Close()
-	assertMigrationVersion(t, mongo)
-}
-
 func TestPostgresMigrationVersionPersistence(t *testing.T) {
 	url := os.Getenv("GEMSNOTE_INTEGRATION_POSTGRES_URL")
 	if url == "" {

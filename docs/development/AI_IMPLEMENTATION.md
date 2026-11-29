@@ -27,7 +27,7 @@
 - `internal/ai/limits.go`：部署者可配置会话数、滚动任务数、并发、轮数、任务时长及输入/输出预算；模型请求前保守检查剩余额度，不将缺失用量当作零。
 - `ai-event-cleanup` 迁移及 SQL 删除 outbox：清空会话时原子记录待删除事件，worker 可重试清理 Redis；删除标记阻止迟到的输出重建流。
 - SSE 独立于 Revel 缓冲压缩，持续检查原始令牌和笔记访问权；AI 始终拒绝 URL token，跨实例限制每账户 8 个订阅，慢连接受写超时控制。
-- 已补 [AI OpenAPI](AI_OPENAPI.yaml)、[部署说明](../DEPLOYMENT.md#可选-ai-agent开发中) 和 `docker-compose.ai.yml` 叠加配置；Release 包带基础/AI Compose 文件，CI 和新发布提交接入隔离 HTTP 测试。
+- 已补 [AI OpenAPI](AI_OPENAPI.yaml)、[部署说明](../DEPLOYMENT.md#可选-ai-agent开发中) 和 `docker-compose.build.yml` 独立源码构建配置；Release 包仅带发布镜像基础 Compose 文件，CI 和新发布提交接入隔离 HTTP 测试。
 - `ai-context-scope` 迁移、`internal/ai/scope.go` 与 `context_tools.go`：会话固定本人笔记本授权，默认仅当前笔记；新增完整分页笔记本列表、授权搜索（多标签 AND）、只读分段读取，正文权限单独控制。引用首次 USN 固定，分段、下一次模型请求、结果及批准不能混用变化后的版本。
 - 三端新增显式授权选择（最多 10 个本人服务端笔记本，不自动包含子级），变更范围创建新会话；Desktop bridge/Flutter 路径白名单同步接入，未上传内容不冒充服务端搜索结果。工具执行状态采用当前界面语言显示。
 - Session 列表标识活动任务并优先返回待确认会话。三端重开后恢复原模型/原授权范围，显示正文权限，不自动启动请求；已有待确认提案时，新任务在付费请求前被拒绝，防止遗留提案被隐藏。
@@ -43,7 +43,7 @@
 - 共享权限、分组成员、原作者状态及已引用版本在工具、模型循环、结果、恢复和批准时复核；撤销后隐藏旧派生任务/历史并阻止批准，来源版本变化则拒绝混用。该扩展使用已有 JSON scope 和共享写入保护，不修改 Legacy 请求或响应，也不升级发布版本。
 - `Conversation` 在当前执行租约的事务内读取历史，并将采用回答的来源引用绑定到新任务。本人或共享来源变化时返回 aiContextChanged，不再把旧派生回答送入新一轮模型；执行期间变化仍由 aiNoteChanged 拦截。继承引用遵守 maxReadNotes，超限回滚。
 - Web/共享桌面前端的助手、配置视图固定发起时凭据；关闭视图中止等待，取消使用原凭据，账号变化后拒绝迟到响应和事件。批准与结果刷新采用同一绑定请求。测试覆盖无浏览器 token 的 bridge 迟到 NOTLOGIN 不误退新会话。未配置模型时增加账号设置入口。
-- AI 复制支持当前站点、配置站点及显式历史 origin 的绝对附件链接，并转成新附件的站内相对链接；未知外站和嵌套 URL 不改写。历史 origin 不产生网络请求，AI Compose 叠加文件提供对应变量。
+- AI 复制支持当前站点、配置站点及显式历史 origin 的绝对附件链接，并转成新附件的站内相对链接；未知外站和嵌套 URL 不改写。历史 origin 不产生网络请求，Compose 构建文件提供对应变量。
 - Web/共享桌面图片签名按完整 URL 和当前站点校验，不向外站同名端点或嵌套路径发送访问凭据；图片能力缓存按站点及浏览器凭据隔离，切换账号后的迟到能力响应不入缓存。
 - `internal/ai/selection.go` 增加固定 USN/正文摘要/Unicode 码点范围的选区。只作参考时禁止正文提案，Markdown 替换由服务端保留选区外内容并合成完整候选；创建、执行、完成和批准均检查范围及版本。原始快照 helper 仅供所有者界面，不是模型工具；全文开关不能绕过选区。
 - 三端提供原始正文选区对话框、参考/替换模式和活动范围恢复。Web 处理 textarea 的 UTF-16 位置与 CRLF 规范化；Flutter 拒绝拆分 emoji。富文本只提供 HTML 源文本参考。此扩展使用已有 JSON scope，无需新增数据库迁移或改动 Legacy API。
@@ -88,7 +88,7 @@ PostgreSQL 集成测试仅接受隔离 DSN：`GEMSNOTE_AI_TEST_POSTGRES=postgres
 
 额外验证令牌注销会停止已经打开的 SSE，且 AI 不受 `api2.allow.query.token=true` 的旧客户端兼容选项影响。同一 HTTP 脚本设置 `GEMSNOTE_AI_TEST_IMAGE=gemsnote:ai-development` 后，可验证镜像内 Web 入口、非 root AI worker、授权跨笔记工具链及活动会话恢复字段。没有重启现有部署、推送镜像或更新发布标签。
 
-本轮 PostgreSQL/Redis 竞态与集成测试通过：`go test -race ./internal/ai ./internal/notefiles ./app/db ./app/service`（设置前述隔离 DSN）。覆盖图片保留回滚、正在清理的图片拒绝采用、旧标签 tombstone、幂等重试不被预算阻断及真实 worker 提案流程。Compose 叠加配置分别与 GHCR 基础文件、源码 PostgreSQL 基础文件合并检查通过；OpenAPI 随新增接口更新，见下方本轮检查记录。
+本轮 PostgreSQL/Redis 竞态与集成测试通过：`go test -race ./internal/ai ./internal/notefiles ./app/db ./app/service`（设置前述隔离 DSN）。覆盖图片保留回滚、正在清理的图片拒绝采用、旧标签 tombstone、幂等重试不被预算阻断及真实 worker 提案流程。此前叠加配置的检查记录适用于旧文件结构，现已合并为独立的 `docker-compose.build.yml`；OpenAPI 随新增接口更新，见下方本轮检查记录。
 
 授权范围 PostgreSQL 用例还覆盖元数据范围不能搜索正文、其他笔记本/其他账户不可读取、AND 标签查询、稳定分页、8000 字符 Unicode 分段、任务引用预算回滚、固定引用 USN 和变更后禁止批准。真实 HTTP 脚本已执行模型搜索 → 读取 → 生成提案的完整工具循环；Web/Desktop 浏览器及 Flutter widget 测试验证显式选择服务端笔记本后提交正确 scope。
 

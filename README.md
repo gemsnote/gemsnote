@@ -10,10 +10,10 @@ Gemsnote（珠玑笔记）是一套支持私有部署的开源笔记与知识管
 
 Gemsnote 在保留 Leanote 核心功能和客户端兼容性的基础上，主要进行了以下扩展：
 
-- 增加 PostgreSQL 数据库支持，同时保留 MongoDB 支持；
-- 提供 MongoDB 与 PostgreSQL 双向数据迁移工具；
-- 两种数据库统一使用 MongoDB ObjectId 兼容的 24 位十六进制 ID；
-- 抽象数据库访问层，可通过配置选择 MongoDB 或 PostgreSQL；
+- 增加 PostgreSQL 数据库支持；MongoDB 仅支持历史 1.0.0；
+- 提供旧 MongoDB 到 PostgreSQL 的数据迁移工具；
+- 保留 MongoDB ObjectId 兼容的 24 位十六进制 ID；
+- 统一数据库访问层，当前仅支持 PostgreSQL；
 - 项目名称、默认数据库、配置、界面和相关资源更名为 Gemsnote／珠玑笔记；
 - 保留旧 `/api` 兼容层及 MongoDB BSON 数据兼容性；新 Web 和客户端使用 API2。已移除的旧 Web/博客页面不属于兼容承诺。
 
@@ -25,12 +25,12 @@ Gemsnote 在保留 Leanote 核心功能和客户端兼容性的基础上，主�
 - Markdown 编辑器与富文本编辑器；
 - 笔记分享与多人协作；
 - Vue Web、桌面客户端兼容访问；
-- MongoDB 和 PostgreSQL 双数据库后端；
-- MongoDB ↔ PostgreSQL 双向迁移。
+- PostgreSQL 数据库后端；
+- MongoDB 到 PostgreSQL 的数据迁移。
 
 ## 数据库支持
 
-Gemsnote 支持 PostgreSQL 和 MongoDB 两种数据库，数据库访问由抽象层统一处理。具体的数据库配置、全新初始化、从 Leanote 迁移和启动方式请参阅[快速开始](docs/QUICK_START.md)。
+当前及后续版本使用 PostgreSQL；MongoDB 仅支持历史标签 1.0.0，后续版本必须先迁移到 PostgreSQL，且 MongoDB 不支持 AI。AI 功能计划从 2.x 开始发布。具体的数据库配置、全新初始化、从 Leanote 迁移和启动方式请参阅[快速开始](docs/QUICK_START.md)。
 
 ## 文档
 
@@ -51,4 +51,4 @@ Gemsnote 保留 Leanote `/api` 兼容层供旧版 Leanote Electron 客户端连�
 
 ## 参与贡献
 
-欢迎通过 Issue 和 Pull Request 报告问题、提出建议或贡献代码。提交涉及数据库结构、迁移逻辑或 API 的修改时，请同时补充相应测试，并确保 MongoDB、PostgreSQL 和旧客户端兼容性不受影响。
+欢迎通过 Issue 和 Pull Request 报告问题、提出建议或贡献代码。提交涉及数据库结构、迁移逻辑或 API 的修改时，请同时补充相应测试，并验证 PostgreSQL 及适用的客户端兼容性。

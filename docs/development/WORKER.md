@@ -1,6 +1,6 @@
 # gemsnote-worker 开发
 
-`gemsnote-worker` 是独立的 Go/Asynq 后台进程，与 Web 服务端共享模块和发布镜像。默认 `-mode mail` 处理邮件，仅连接 Redis 和 SMTP，不初始化业务数据库或读取 `app.conf`。本地可使用 `go run ./gemsnote-worker -concurrency 2`，需先设置 `GEMSNOTE_MAIL_REDIS_URL`。开发中的 AI 使用另一个进程的 `-mode ai`，连接 PostgreSQL 和 Redis，配置和任务合同见 [AI Agent](AI.md)。两种模式不共用执行槽。运行和配置见[部署指南](../DEPLOYMENT.md#后台任务服务)，打包见[发布指南](RELEASE.md)。
+`gemsnote-worker` 是独立的 Go/Asynq 后台进程，与 Web 共享模块和镜像。支持 `mail`、`ai` 和 `all` 模式；源码 Compose 默认使用 all，在一个进程内运行两类独立队列与并发池。worker 可通过 `-config conf/app.conf -run-mode prod` 读取与 Web 相同的配置，不执行 Web 初始化或数据库迁移；不指定路径时会尝试读取当前目录的 conf/app.conf。原生部署和测试仍可用原有环境变量覆盖。AI 任务合同见 [AI Agent](AI.md)，部署见[部署指南](../DEPLOYMENT.md#后台任务服务)。
 
 | 代码位置 | 职责 |
 | --- | --- |
@@ -46,3 +46,11 @@ MAIL_TEST_IMAGE=gemsnote:mail-test MAIL_TEST_VENV=/tmp/gemsnote-mail-test-venv b
 实现参考：[Asynq 官方仓库](https://github.com/hibiken/asynq)。运行时无需 Python；测试中的 Python 仅用于本地 SMTP fixture。
 
 `scripts/test-email-verification.py` 用于完整账号邀请、改邮箱、重发、验证、密码设置及中英文内容回归。它仅允许连接一次性 `127.0.0.1:19090` 实例，要求 `GEMSNOTE_DISPOSABLE_API2=1` 和本地 SMTP fixture 的 `MAIL_CAPTURE` 文件；需先准备该实例、临时 Redis、worker 与 SMTP。该脚本会修改测试账号及 SMTP 设置，不应连接实际部署。
+
+## 源码构建的统一 worker
+
+`docker-compose.build.yml` 默认启动 Redis、服务端和统一 worker，无需 profile。`gemsnote-worker -mode all -concurrency 2` 在一个进程内运行邮件与 AI，各自保持独立队列和并发池（每类 2 个槽）。任一处理器失败会取消并等待另一个退出，进程统一响应终止信号。`mail` 和 `ai` 单独模式仍可用于独立部署。运行配置要求在挂载的 app.conf 中提供 AI 密钥，AI 功能计划从 2.x 开始发布。
+
+统一本地运行通过 `GEMSNOTE_CONFIG` 覆盖默认的 `conf/app.conf-docker` 挂载路径，服务端和 worker 使用同一文件；构建仍用 `app.conf-default`。worker 使用 `-config <path> -run-mode prod` 解析文件，不启动 Web 或执行迁移。AI 配置为 `ai.enabled/keys/active_key/origins/private_origins/attachment_origins/limits`；连接配置为 `db.url`（或 db.host 等字段）与 `mail.redis_url`。
+
+源码镜像的入口脚本将服务端和 worker 的输出仅追加到日志文件。Compose 使用 `GEMSNOTE_LOGS_DIR` 覆盖运行时宿主机日志目录，默认 `./logs`；目录中分别为 `server/server.log` 和 `worker/worker.log`。没有自动轮转，需在宿主机设置保留和轮转策略。

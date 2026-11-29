@@ -17,9 +17,11 @@ import (
 
 	. "github.com/gemsnote/gemsnote/app/lea"
 	"github.com/revel/revel"
-	"gopkg.in/mgo.v2"
+
 	"gopkg.in/mgo.v2/bson"
 )
+
+var initURL, initDBName string
 
 type PostgresDatabase struct {
 	db *sql.DB
@@ -284,7 +286,7 @@ func findInstallationDatabaseDirFrom(configured, cwd, executable string) (string
 }
 
 func (p *PostgresDatabase) SetupLegacyVariables() {
-	Session = nil
+
 	Notebooks = "notebooks"
 	Notes = "notes"
 	NoteContents = "note_contents"
@@ -383,8 +385,6 @@ func (p *PostgresDatabase) RecordMigration(version string) error {
 
 func getTableName(collection interface{}) string {
 	switch c := collection.(type) {
-	case *mgo.Collection:
-		return c.Name
 	case string:
 		return c
 	default:
