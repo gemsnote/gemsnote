@@ -1,16 +1,14 @@
 # 开发文档
 
-本目录集中维护 Gemsnote 的开发、架构、接口、迁移、UI 和构建发布文档。面向需要修改代码、扩展数据库后端、开发客户端或维护发布流程的贡献者。
+本目录集中维护 Gemsnote 的开发、架构、接口、UI 和构建发布文档。面向需要修改代码、开发客户端或维护发布流程的贡献者。
 
-## 数据库与迁移
+## 数据库
 
-- [数据库抽象指南](DATABASE_ABSTRACTION_README.md)：数据库后端选择、统一 ID、查询兼容层、版本迁移和集成测试。
-- [数据库迁移指南](MIGRATION_GUIDE.md)：MongoDB 与 PostgreSQL 之间的数据迁移、备份、校验及附件迁移。
+- [数据库访问指南](DATABASE_ABSTRACTION_README.md)：PostgreSQL 数据访问、标识、版本迁移和集成测试。
 
 ## 接口与客户端
 
 - [API2 新接口](API2.md)：Web 和新客户端使用的 `/api2` 接口规范，分别列出当前开发中的 1.1.0 新增合同与 1.0.0 原有接口。
-- [Legacy API 兼容说明](LEGACY_API.md)：旧 `/api` 接口、Leanote 客户端兼容范围及限制。
 
 ## Web 与 UI
 

@@ -4,7 +4,7 @@ Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本�
 
 开发中的 AI 扩展尚未发布，独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展不属于已经发布的 1.1.0 接口清单，发布版本由维护者指定。
 
-该开发扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。旧 /api JSON 保持不变，详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
+该开发扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
 
 `POST /api2/save` 接受可选布尔字段 `blockExternalMedia`。客户端 Agent 保存时传 true，创建或更新笔记均启用资源保护，后续普通保存传 false 或省略该字段会保留已启用的保护。
 
@@ -17,7 +17,7 @@ Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本�
 | 当前版本 | `1.1.0`；`1.0.0` 为首个定稿版本 |
 | 版本来源 | [app/version/VERSION](../../app/version/VERSION) 与 [app/version/API_VERSION](../../app/version/API_VERSION)，分别用于服务端发布版本与 API2 响应；数据库迁移使用独立标识 |
 | 路由与编码 | [conf/routes](../../conf/routes)、[Web 请求实现](../../frontend/src/api.ts)及对应控制器 |
-| Legacy 接口 | 旧 `/api` 继续保留，详见 [LEGACY_API.md](LEGACY_API.md) |
+| 接口范围 | 服务端仅提供 `/api2`；`/api` 已移除 |
 
 本文按 1.1.0 增加的部分、1.0.0 原来的部分介绍接口。
 1.1.0 是当前正式版本；后续由维护者明确指定下一个发布版本，功能与数据库调整不自动提升发布版本号。`min_version` 仍为空。
@@ -30,7 +30,7 @@ API2 只开放路由表明确声明的动作和 HTTP 方法，不通过旧通配
 
 客户端先调用 `GET /api2/note/getSyncNotes?afterUsn=<USN>&maxEntry=500`，每批读取最多 500 条元数据；按本地 USN 筛选新增、变化或正文未缓存的笔记，再调用 `POST /api2/note/getNoteContents`。重新同步下载全部正文，普通完全同步跳过 USN 相同且正文已缓存的笔记。
 
-正文接口使用 JSON `{"noteIds":["<服务端笔记 ID>"]}`，每批 1–20 个互不重复的有效 ID；必须全部属于当前用户，否则返回 `Ok:false`。成功返回按请求 ID 排列的笔记数组，每项包含完整元数据、对应的 `Usn` 和真实 `Content`（允许空字符串），支持 gzip。该接口仅存在于 API2，不改变旧 `/api`。
+正文接口使用 JSON `{"noteIds":["<服务端笔记 ID>"]}`，每批 1–20 个互不重复的有效 ID；必须全部属于当前用户，否则返回 `Ok:false`。成功返回按请求 ID 排列的笔记数组，每项包含完整元数据、对应的 `Usn` 和真实 `Content`（允许空字符串），支持 gzip。
 
 多篇正文的未压缩 JSON 总量限制为 8 MiB，超过时返回 HTTP 413、`Msg:noteBatchTooLarge`；单篇超大正文允许单独读取。客户端遇到 413 或传输超时会拆小批次；单篇请求仍保留正文专用超时与取消能力。正文暂不可读取时返回 HTTP 503、`Msg:noteContentUnavailable`，不得把缺失正文视为空笔记。
 
@@ -158,12 +158,11 @@ API2 只开放路由表明确声明的动作和 HTTP 方法，不通过旧通配
 ### 数据库升级与部署
 
 PostgreSQL 1.1.0 迁移新增上传状态、目标笔记、摘要、上传键和部分唯一索引；
-MongoDB 使用稀疏唯一上传键索引，旧文档不回填、不纳入清理。部署时先停掉旧
-服务端进程，再升级并恢复写入；不得让缺少引用保护的旧进程同时写入同一数据库。
+部署时先停掉旧服务端进程，再升级并恢复写入；不得让缺少引用保护的旧进程同时写入同一数据库。
 
 ### 笔记本顺序
 
-`POST /api2/notebook/reorder` 接受 JSON `{"notebookIds":["同级笔记本ID1","同级笔记本ID2"]}`，按数组顺序保存 `Seq`，返回 `true` 或 `{"Ok":false,"Msg":"错误码"}`。仅允许当前账号的未删除同级笔记本，拒绝重复 ID 和跨父级请求；不修改标题或父级，每个变更会推进 USN。客户端需发送该父级下完整的同级顺序。旧 `/api` 不变。
+`POST /api2/notebook/reorder` 接受 JSON `{"notebookIds":["同级笔记本ID1","同级笔记本ID2"]}`，按数组顺序保存 `Seq`，返回 `true` 或 `{"Ok":false,"Msg":"错误码"}`。仅允许当前账号的未删除同级笔记本，拒绝重复 ID 和跨父级请求；不修改标题或父级，每个变更会推进 USN。客户端需发送该父级下完整的同级顺序。
 
 ## 1.0.0 原来的部分
 
@@ -201,7 +200,6 @@ Web 和新客户端均使用 `POST /api2/auth/login`，推荐 `application/json`
 `POST /api2/auth/session` 仍保留浏览器会话登录动作（`email`、`pwd`、可选 `captcha`），
 但它不能代替受保护 API2 所需的 Bearer 认证。Web 实现仍发送
 `X-Requested-With: XMLHttpRequest`，该请求头也不能代替身份凭据。
-`/api/doLogin` 仅供旧 Leanote 兼容客户端使用。
 
 ### Web 核心接口
 
@@ -302,7 +300,7 @@ API2 并非所有接口均接受 JSON。例如 `/api2/user/updatePwd`、
 
 ### 版本策略
 
-`/api` 是 legacy 接口，当前版本不会移除。API2 `1.0.0` 已定稿，后续合同变更须升级版本。
+API2 `1.0.0` 已定稿，后续合同变更须升级版本。
 新客户端通过 `/api2/system/version` 获取 `{"server":"gemsnote","version":"1.1.0","min_version":""}`，
 或使用登录响应的 `Server` 字段（注意两者字段大小写不同）。当未来设置 `min_version`
-后，低于该版本的客户端需提示升级；空值表示保留旧 Leanote 客户端兼容性。
+后，低于该版本的客户端需提示升级；空值表示当前没有指定最低客户端版本。

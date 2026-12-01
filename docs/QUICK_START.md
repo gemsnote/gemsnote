@@ -1,33 +1,8 @@
 # 快速开始
 
-当前版本仅支持 PostgreSQL。MongoDB 仅支持历史标签 1.0.0，升级必须先迁移到 PostgreSQL（见下节）。正式部署前应修改 `app.secret`、数据库密码和站点地址。
+当前服务端使用 PostgreSQL。正式部署前应修改 `app.secret`、数据库密码和站点地址。
 
-## 一、从 Leanote 迁移
-
-迁移前停止旧 Leanote 写入，并备份 MongoDB 业务库和 `files/`。只导出 Leanote 业务库即可，不需要迁移 `admin`、`config`、`local` 数据库。
-
-### Release 包中的迁移工具
-
-Release 包包含编译好的 `bin/gemsnote-migrate`（Windows 为 `.exe`）。先准备空的 PostgreSQL 数据库，然后执行：
-
-```bash
-bin/gemsnote-migrate \
-  -direction mongo_to_pg \
-  -mongo-url 'mongodb://127.0.0.1:27017/leanote' \
-  -postgres-url 'host=127.0.0.1 port=5432 user=gemsnote password=请替换为强密码 dbname=gemsnote sslmode=disable'
-```
-
-迁移及校验成功后，将附件和图片文件复制到 Gemsnote 的 `files/`、`public/upload/`。
-使用 Release 部署时，将 `conf/app.conf` 指向本次迁移的目标 PostgreSQL，不要另建业务库。
-完整参数、校验及失败处理见[数据库迁移指南](development/MIGRATION_GUIDE.md)。
-
-下面的默认 Docker 快速启动流程用于全新安装：它会启动自己的 PostgreSQL，应用连接
-`postgres` 容器，不会自动使用上面 `127.0.0.1:5432` 的已迁移数据库。需要 Docker 部署
-迁移数据时，应按[部署指南中的 Docker 迁移流程](DEPLOYMENT.md#docker-环境迁移-mongodb-到-postgresql)
-准备容器目标库并向其中迁移，不要直接执行默认 `docker compose up -d`。
-若已迁移到外部 PostgreSQL 并打算继续使用它，按同节的外部库说明调整配置。
-
-## 二、使用 Release 包启动
+## 一、使用 Release 包启动
 
 下载与系统和 CPU 架构匹配的服务端 Release 包并解压。创建持久化目录：
 
@@ -55,7 +30,7 @@ app.secret=请替换为随机长字符串
 site.url=http://127.0.0.1:9000
 ```
 
-PostgreSQL 空数据库会在首次启动时自动执行 schema 和 seed。历史 MongoDB 部署请使用 1.0.0 源码及专用 Compose，不能将当前服务端直接连接旧 MongoDB。
+PostgreSQL 空数据库会在首次启动时自动执行 schema 和 seed。
 
 启动服务：
 
@@ -68,7 +43,7 @@ Windows 执行 `run.bat`。本机可访问 <http://127.0.0.1:9000>，但 Release
 仅本机试用或使用同机反向代理时，将 `conf/app.conf` 的 `http.addr` 改为 `127.0.0.1`。
 需要远程访问时配合防火墙及 HTTPS 反向代理限制暴露范围；`site.url` 不控制监听地址。
 
-## 三、使用 GHCR Docker 镜像启动
+## 二、使用 GHCR Docker 镜像启动
 
 需要 Docker Engine 和 Compose 插件，不需要 Go 或 Node.js。从对应版本 GitHub Release 下载 **Source code** 压缩包并解压，进入包含 `docker-compose.yml` 的目录（这里只使用部署文件，不编译源码）。至少保留 `docker-compose.yml`、`conf/app.conf-docker`、`database/schema.sql` 和 `database/seed.sql`。
 
@@ -88,11 +63,11 @@ docker compose up -d
 docker compose logs -f gemsnote
 ```
 
-首次初始化时 PostgreSQL 自动执行 schema 和 seed。默认 Compose 直接使用 GHCR 镜像，没有 `build` 配置，无需手工重命名镜像。MongoDB 和迁移部署见[详细部署指南](DEPLOYMENT.md)。
+首次初始化时 PostgreSQL 自动执行 schema 和 seed。默认 Compose 直接使用 GHCR 镜像，没有 `build` 配置，无需手工重命名镜像。详细配置见[部署指南](DEPLOYMENT.md)。
 
 Compose 会挂载 PostgreSQL 配置、初始化 SQL、`files/` 和 `public/upload/`，数据库持久化在 `data/`。启动前确认配置和 SQL 已存在且是普通文件。端口仅绑定宿主机 `127.0.0.1:9000`；远程访问应配置 HTTPS 反向代理。
 
-## 四、启用 gemsnote-worker 邮件任务
+## 三、启用 gemsnote-worker 邮件任务
 
 创建新用户、验证或修改邮箱、找回密码需要 `gemsnote-worker`、Redis 和 SMTP。仅试用笔记功能时可暂不启用。
 
@@ -126,7 +101,7 @@ docker compose --profile mail logs --tail=100 gemsnote-worker redis
 
 ## Web 使用
 
-访问 <http://127.0.0.1:9000>，全新内置数据的默认账号为 `admin`，默认密码为 `gemsnote`。迁移或直接连接旧库时保留原账号密码。首次登录后立即修改默认密码。服务版本可通过以下接口检查：
+访问 <http://127.0.0.1:9000>，全新内置数据的默认账号为 `admin`，默认密码为 `gemsnote`。首次登录后立即修改默认密码。服务版本可通过以下接口检查：
 
 ```bash
 curl http://127.0.0.1:9000/api2/system/version
@@ -154,9 +129,9 @@ curl http://127.0.0.1:9000/api2/system/version
 
 点击目标笔记本右侧的三点菜单，选择“导入笔记/笔记本”：
 
-- 选择 `.md` 或 `.markdown` 文件，将它导入所选的个人笔记本，文件名作为笔记标题。
+- 选择 `.md` 或 `.markdown` 文件，将它导入所选的个人笔记本。含 Hugo front matter 时使用其中的标题、时间和标签；否则以文件名为标题。
 - 选择 `.rtf` 或 `.docx` 文件，转换为富文本笔记；导入前显示转换注意事项。
-- 选择 `.zip` 文件，在该笔记本下创建一个新子笔记本。可修改名称和父级；ZIP 内的目录按原层级创建子笔记本，MD、RTF、DOCX 文件导入对应目录。
+- 选择 `.zip` 文件，根目录中的笔记导入当前笔记本；ZIP 内的目录按原层级创建子笔记本，MD、RTF、DOCX 文件导入对应目录。
 
 确认预览中的数量后点击“开始导入”。进度窗口支持暂停；出错后可在同一窗口点击
 “继续导入”，保留已创建内容并避免重复创建。关闭窗口或刷新页面后不再保留本次进度；

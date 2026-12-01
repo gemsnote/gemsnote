@@ -24,7 +24,7 @@ Web 面板改为分隔线和 X、回车发送、Alt+回车换行，模型与三�
 - `internal/ai/config.go`：校验版本化的主密钥配置，不在错误中暴露配置内容。
 - `internal/ai/outbound.go`：部署者控制精确 origin 白名单；私网模型单独授权；连接前校验 DNS 全部结果并直连已校验 IP；禁止重定向及继承系统代理。
 - `internal/ai/profiles.go`：PostgreSQL 模型配置存储、所有者过滤、版本检查、默认配置唯一性和事务更新；公开 DTO 不包含凭据。
-- `app/db/migrations.go`：新增独立的 ai-profiles 迁移，不修改发布版本。AI 存储依赖 PostgreSQL；MongoDB 实例继续原有笔记功能，不启用 AI。
+- `app/db/migrations.go`：新增独立的 ai-profiles 迁移，不修改发布版本。AI 存储依赖 PostgreSQL。
 
 - `app/controllers/Api2AIController.go`、`app/service/AIService.go`：Bearer 鉴权下的配置 CRUD、显式测试连接、Redis 共享测试冷却期；bootstrap 增加 AI 配置/执行能力状态。
 - `internal/ai/chat.go`、`anthropic.go`、`anthropic_stream.go`：Chat Completions 与 Anthropic Messages 原生工具调用适配，共用受控出站传输，固定 profile 版本、检查账户可用状态、限制请求/响应、映射脱敏供应商错误，不自动重试。
@@ -62,10 +62,10 @@ Web 面板改为分隔线和 X、回车发送、Alt+回车换行，模型与三�
 - AI 复制支持当前站点、配置站点及显式历史 origin 的绝对附件链接，并转成新附件的站内相对链接；未知外站和嵌套 URL 不改写。历史 origin 不产生网络请求，Compose 构建文件提供对应变量。
 - Web/共享桌面图片签名按完整 URL 和当前站点校验，不向外站同名端点或嵌套路径发送访问凭据；图片能力缓存按站点及浏览器凭据隔离，切换账号后的迟到能力响应不入缓存。
 - `internal/ai/selection.go` 增加固定 USN/正文摘要/Unicode 码点范围的选区。只作参考时禁止正文提案，Markdown 替换由服务端保留选区外内容并合成完整候选；创建、执行、完成和批准均检查范围及版本。原始快照 helper 仅供所有者界面，不是模型工具；全文开关不能绕过选区。
-- 三端提供原始正文选区对话框、参考/替换模式和活动范围恢复。Web 处理 textarea 的 UTF-16 位置与 CRLF 规范化；Flutter 拒绝拆分 emoji。富文本只提供 HTML 源文本参考。此扩展使用已有 JSON scope，无需新增数据库迁移或改动 Legacy API。
-- AI 正文批准在事务内开启持久 BlockExternalMedia；新增 ai-note-media-policy 迁移，普通/AI 复制继承、普通保存/历史恢复保留。API2 专用 DTO 返回状态，Legacy JSON 不增加字段。Web/Desktop 默认在签名和 DOM 插入前过滤外部加载入口，按次允许只放行外部图片，展示目标站点并在刷新后重置；带保护富文本用源码编辑，不把过滤结果存回正文。
+- 三端提供原始正文选区对话框、参考/替换模式和活动范围恢复。Web 处理 textarea 的 UTF-16 位置与 CRLF 规范化；Flutter 拒绝拆分 emoji。富文本只提供 HTML 源文本参考。此扩展使用已有 JSON scope，无需新增数据库迁移。
+- AI 正文批准在事务内开启持久 BlockExternalMedia；新增 ai-note-media-policy 迁移，普通/AI 复制继承、普通保存/历史恢复保留。API2 DTO 返回状态。Web/Desktop 默认在签名和 DOM 插入前过滤外部加载入口，按次允许只放行外部图片，展示目标站点并在刷新后重置；带保护富文本用源码编辑，不把过滤结果存回正文。
 - Desktop 内部缓存 schema 7、Flutter schema 24 保存保护标记，旧响应不得关闭；复制/冲突副本及上传继承。移动端禁止外站自动加载，新增逐张确认的临时栅格图片下载，不携带账号凭据、不跟随重定向；具体实现与验证在移动端文档记录。应用/API 发布版本未变。
-- `app/db/note_content.go` 为 PostgreSQL 普通正文保存增加事务内版本/正文快照检查、最终 USN、历史和图片索引共同提交；`note_history.go` 与 AI writer 共用历史及图片保留逻辑，事务采用一致的账户锁顺序。Web、客户端上传及历史恢复传递元数据阶段的实际版本，后续正文冲突不能盲写。Legacy/API2 上传返回最终 USN，正文失败不再被元数据成功掩盖；multipart 仅允许自身附件计数/时间变化，其他正文或元数据改变返回冲突。没有修改 Legacy 请求编码或 JSON 字段。
+- `app/db/note_content.go` 为 PostgreSQL 普通正文保存增加事务内版本/正文快照检查、最终 USN、历史和图片索引共同提交；`note_history.go` 与 AI writer 共用历史及图片保留逻辑，事务采用一致的账户锁顺序。Web、客户端上传及历史恢复传递元数据阶段的实际版本，后续正文冲突不能盲写。API2 上传返回最终 USN，正文失败不再被元数据成功掩盖；multipart 仅允许自身附件计数/时间变化，其他正文或元数据改变返回冲突。
 
 Desktop/Mobile 的当前笔记流程、本人及共享只读上下文与确认复制/移动已接入；隔离真实服务端、实际缓存及 UI 联调已有验证，完整原生应用与设备回归、其他供应商、完整模型能力及全量安全/故障验收仍未完成。主动测试连接会调用实际配置的模型；不自动进行连接测试。Available 根据 AI 配置和 worker 心跳报告，不代表全部规划功能完成。
 
@@ -84,7 +84,7 @@ Desktop/Mobile 的当前笔记流程、本人及共享只读上下文与确认�
 8. 基础 API2/OpenAPI、部署和打包说明已补，开发镜像、Desktop 共享前端及 Android 调试包已构建；完整 Release 产物与原生应用仍需验收。未发布 AI，也未修改版本或标签。
 9. 当前笔记的整篇开关和显式选区已接入；参考与替换边界、版本变化终止、全文绕过拒绝及 Unicode/换行位置已有测试。移动端已有断网禁用及显式重连提示；继续补完整三端原生应用验收，受限富文本结构化编辑的验证见末尾。
 10. 相对链接、当前站点绝对链接和显式历史域名链接已通过实际复制与下载验证；删除来源附件后，副本正文中的这些链接仍能读取独立文件。其他实际部署域名及完整客户端仍需回归。完整多实例部署与附件组合故障仍列为验收项，不将独立数据库连接测试扩大解释为全部多实例链路已验证。
-11. AI 正文的持久保护标记、三端默认阻止外站与按次许可已实现；Web/Desktop 真实网络验收覆盖接受后重新打开及未知站内接口禁止加载，移动端证据单独在客户端仓库记录。完整原生客户端与设备验收仍待完成。Legacy 客户端不识别该标记，相关限制已说明。规则见设计 10.12，选区规则见 10.13。
+11. AI 正文的持久保护标记、三端默认阻止外站与按次许可已实现；Web/Desktop 真实网络验收覆盖接受后重新打开及未知站内接口禁止加载，移动端证据单独在客户端仓库记录。完整原生客户端与设备验收仍待完成。规则见设计 10.12，选区规则见 10.13。
 
 ## 测试
 
@@ -136,11 +136,11 @@ Web 90 项单元测试和类型/生产构建通过；Web/Desktop 浏览器测试
 
 正文资源保护阶段的开发镜像为 `sha256:0e119831534a4d578d225ff4c3413c27246fbb234b67acf0503b142936e989f9`。启用 GEMSNOTE_AI_TEST_SCHEMA、GEMSNOTE_AI_TEST_BROWSER 及显式 UID/GID 10001 后，同一真实 HTTP/worker/Web 验收通过：批准产生持久保护标记，API2 单篇/批量读取可见，普通复制、普通编辑及按稳定历史 ID 恢复后仍保持保护。真实页面接受含外部图片和 CSS 的模型提案，默认没有外站请求；明确允许后只请求图片，重新加载再次阻止。独立 ai-media.mjs 还覆盖 Web/Desktop 两种模式的 Markdown/HTML、受管理图片、未知站内端点和富文本源码编辑。
 
-本阶段固定隔离 PostgreSQL/Redis 下的相关 Go 竞态测试通过；桌面全仓库 Go 测试及共享前端实际构建通过，仍不等于完整原生应用联调。Flutter 的缓存、账号绑定及临时图片许可验证在移动端文档记录。未测试 MongoDB，未调用实际付费供应商，未更改部署中的数据库、应用版本、发布标签或设备数据。
+本阶段固定隔离 PostgreSQL/Redis 下的相关 Go 竞态测试通过；桌面全仓库 Go 测试及共享前端实际构建通过，仍不等于完整原生应用联调。Flutter 的缓存、账号绑定及临时图片许可验证在移动端文档记录。未调用实际付费供应商，未更改部署中的数据库、应用版本、发布标签或设备数据。
 
-普通保存并发修复另通过独立 PostgreSQL 连接验证：普通正文先提交、AI 批准先提交及同时竞争时只有一方成功，另一方收到版本冲突；注入正文写入失败后，正文、最终 USN、历史和图片保留状态共同回滚。另覆盖导入笔记 USN=0 的合法保存及禁用账户拒绝写入。最终固定隔离 DSN 下的 `go test -race -count=1 ./internal/ai ./internal/notefiles ./app/db ./app/service ./app/controllers/...` 通过，数据库用例实际执行，未测试 MongoDB。
+普通保存并发修复另通过独立 PostgreSQL 连接验证：普通正文先提交、AI 批准先提交及同时竞争时只有一方成功，另一方收到版本冲突；注入正文写入失败后，正文、最终 USN、历史和图片保留状态共同回滚。另覆盖导入笔记 USN=0 的合法保存及禁用账户拒绝写入。最终固定隔离 DSN 下的 `go test -race -count=1 ./internal/ai ./internal/notefiles ./app/db ./app/service ./app/controllers/...` 通过，数据库用例实际执行。
 
-包含该修复的开发镜像为 `sha256:870c3ac43c40f9b649cd12dd60a3cc20f3d526c7d746cd4d0f095ad8882e3dcf`。源码及此镜像的真实 HTTP/worker/Web/OpenAPI 验收通过，容器显式使用 UID/GID 10001。HTTP 用例还执行原 Leanote `/api/auth/login`、form `/api/note/updateNote` 及 `/api2/client/note/update`，验证富文本、仅正文更新、最终 USN、旧版本拒绝和正文数据库失败不误报成功；Legacy JSON 不增加保护标记。上述证据尚不替代完整多 Web 实例或原版客户端 GUI 回归。
+包含该修复的开发镜像为 `sha256:870c3ac43c40f9b649cd12dd60a3cc20f3d526c7d746cd4d0f095ad8882e3dcf`。源码及此镜像的真实 HTTP/worker/Web/OpenAPI 验收通过，容器显式使用 UID/GID 10001。HTTP 用例覆盖 `/api2/client/note/update`，验证富文本、仅正文更新、最终 USN、旧版本拒绝和正文数据库失败不误报成功。上述证据尚不替代完整多 Web 实例或客户端 GUI 回归。
 
 普通编辑请求的元数据阶段和正文阶段仍分开提交；本次保证的是后续正文事务不盲写、不误报成功，并非整个普通请求全部回滚。正文阶段失败时，之前成功的元数据或附件操作可能仍保留，需要保留草稿、刷新版本后处理。AI 批准本身仍使用原有完整业务事务。继续验收时须覆盖这一差异及相应客户端恢复行为，不能将正文事务测试称为整个上传请求原子性已验证。
 
@@ -154,7 +154,7 @@ Web 90 项单元测试和类型/生产构建通过；Web/Desktop 浏览器测试
 
 模型能力改为服务端维护的精确 ID 候选规则。OpenAI 的 default 与显式 none 分开；GPT-5.4 及已核对快照支持 none/low/medium/high/xhigh 原生参数，未收录模型拒绝这些覆盖值。Messages 自适应思考已在后续阶段补齐。三端配置界面读取模型规则，未知模型恢复协议默认；不自动探测密钥访问权限或测试连接。相关 Go 竞态测试和实际 PostgreSQL 保存/拒绝用例通过，源码 HTTP/worker/Web 验收确认 low 实际传到模拟模型，不仅检查配置字段。该阶段尚未实现摘要接续及富文本结构化编辑，现已在后续阶段补齐；实时模型发现仍未开放。
 
-模型等级阶段的开发镜像为 `sha256:79dc342a89e9222df6bf4f732418ac2c1a29aa410c372fe53309f94c7b5fd40d`。显式 UID/GID 10001 的镜像已通过两种协议的默认模式 HTTP/OpenAPI/worker 回归；`GEMSNOTE_AI_TEST_REASONING=low` 另通过 Web/Desktop/Mobile 联合验收，三端各自使用绑定的模型 ID 与等级，模拟供应商断言收到原生 low 字段。完整 Go 数据库竞态回归、前端 100 项及类型/生产构建、配置浏览器回归通过；客户端具体结果见各自文档。未调用付费模型、测试 MongoDB、安装设备、修改版本或发布。
+模型等级阶段的开发镜像为 `sha256:79dc342a89e9222df6bf4f732418ac2c1a29aa410c372fe53309f94c7b5fd40d`。显式 UID/GID 10001 的镜像已通过两种协议的默认模式 HTTP/OpenAPI/worker 回归；`GEMSNOTE_AI_TEST_REASONING=low` 另通过 Web/Desktop/Mobile 联合验收，三端各自使用绑定的模型 ID 与等级，模拟供应商断言收到原生 low 字段。完整 Go 数据库竞态回归、前端 100 项及类型/生产构建、配置浏览器回归通过；客户端具体结果见各自文档。未调用付费模型、安装设备、修改版本或发布。
 
 Anthropic 原生自适应思考已接入：按 Sonnet 5/Opus 5.5 的精确模型能力映射 default/low/medium/high/xhigh/max，强制思考模型拒绝 off。显示设为 omitted；thinking、redacted_thinking 和签名仅保留于当前 worker 任务，绑定账户/任务、配置版本、模型/端点/等级、凭据及可见消息，并密封原生内容。私有状态在中性 JSON 中不可序列化，不能跨任务、配置或供应商使用，也计入上下文与缺省用量预算。Go 竞态回归覆盖完整 JSON/SSE 回传、Unicode/换行与未知原生字段保留、字段不完整/截断拒绝及各项绑定变化前置拒绝。真实源码 HTTP/worker/PostgreSQL/Redis/Web 验收另验证签名跨工具轮次接续、API 响应和数据库/事件不残留私有标记。仅使用本机模拟模型，非付费供应商验收。
 
@@ -171,7 +171,7 @@ Anthropic 原生自适应思考已接入：按 Sonnet 5/Opus 5.5 的精确模型
 本轮最终相关 PostgreSQL/Redis Go 竞态回归、Desktop 完整 Go 回归、共享前端类型及生产构建通过；Flutter 静态分析无问题，完整测试 920 项通过、12 项按条件跳过，新增富文本差异 widget 测试通过。条件跳过不计作真实联调，独立 live 用例已由隔离脚本实际运行。Android arm64 调试 APK 已编译，未安装设备。
 
 
-本阶段开发镜像为 `sha256:9f03773c232533ad4c06aaa03c51ea33ac68c9ba0b7fd119280f25aefd7afd34`。该镜像在显式 UID/GID 10001 下通过 Messages 自适应 low 模式的真实 HTTP/OpenAPI/独立 worker/Web/Desktop/Mobile 联合验收；源码模式的 OpenAI 默认流程也通过。模拟供应商断言实际收到结构化工具及有效锚点，服务端检查完整候选及确认前不变；保持原生私有思考不进入 API/SQL/Redis 的检查。未调用付费模型、测试 MongoDB、修改应用版本、提交、推送或发布。
+本阶段开发镜像为 `sha256:9f03773c232533ad4c06aaa03c51ea33ac68c9ba0b7fd119280f25aefd7afd34`。该镜像在显式 UID/GID 10001 下通过 Messages 自适应 low 模式的真实 HTTP/OpenAPI/独立 worker/Web/Desktop/Mobile 联合验收；源码模式的 OpenAI 默认流程也通过。模拟供应商断言实际收到结构化工具及有效锚点，服务端检查完整候选及确认前不变；保持原生私有思考不进入 API/SQL/Redis 的检查。未调用付费模型、修改应用版本、提交、推送或发布。
 
 
 ## 用户确认的跨模型摘要接续
@@ -207,7 +207,7 @@ Web/Desktop 与 Flutter 已接入换模型后的摘要窗口、手工编辑、�
 | 外部资源保护 | 持久标记、三端拦截、按次图片许可；实际网络及缓存测试 | 原生 WebKit/WebView 和设备 |
 | 文档与构建 | API/OpenAPI、AI 部署、Compose 独立队列、CI；开发镜像、Linux 二进制和 Android APK 已构建 | 完整 Release 安装包及真实反向代理部署 |
 
-普通编辑的元数据与正文仍分阶段提交，正文失败不意味着整个普通请求回滚；AI 批准使用完整事务。三端组合故障验收仍需验证本地草稿恢复和迟到结果。压力测试及运维用量观察也仍在后续清单中。未调用实际付费模型、测试 MongoDB、提交、推送、修改版本或发布。
+普通编辑的元数据与正文仍分阶段提交，正文失败不意味着整个普通请求回滚；AI 批准使用完整事务。三端组合故障验收仍需验证本地草稿恢复和迟到结果。压力测试及运维用量观察也仍在后续清单中。未调用实际付费模型、提交、推送、修改版本或发布。
 
 
 ## 多进程故障与 Linux 原生窗口验收
@@ -218,7 +218,7 @@ Worker 在模型请求中被强制终止，替代进程不会重放付费调用�
 
 Linux 实际 Wails/WebKit 窗口暴露出自定义协议 SSE 缓冲问题，已改为 Go 读取同一 Bearer API2 SSE、Wails 事件通知前端；Web 仍用原有 fetch/SSE。原生桥接捕获账户，账号切换、退出、视图关闭可取消，不传递模型密钥或 URL token。OpenAI 默认和 Messages low 两种协议分别在独立 D-Bus/Xvfb、临时 XDG 和新建测试账号下，实际 UI 登录、初次同步、任务尚未完成时显示部分回答、显式批准以及服务端 USN/真实 SQLite 刷新通过；不再把 Chromium 测试视为原生窗口证明。富文本、选区、摘要和外部资源在原生窗口中的完整交互仍未验收。
 
-另修正面板布局：回答区域保留可见高度，表单可滚动，深色标题栏上的控件保持可读；Web/桌面模式 Chromium 交互测试核对回答区高度和控件前景/背景。仍未调用真实付费模型、修改版本、测试 MongoDB、安装到用户设备、创建 commit、推送或发布。
+另修正面板布局：回答区域保留可见高度，表单可滚动，深色标题栏上的控件保持可读；Web/桌面模式 Chromium 交互测试核对回答区高度和控件前景/背景。仍未调用真实付费模型、修改版本、安装到用户设备、创建 commit、推送或发布。
 
 本轮最终回归：Desktop 完整 `go test -race ./...` 通过，前端 104 项单元测试通过，Web 与桌面模式 Chromium 面板交互通过。两种协议的原生验收均完整退出成功。移动端此次补充不完整供应商响应的本地化映射，定向本地化 10 项及静态分析通过；最终重新执行完整测试，924 项通过、12 项按条件跳过。条件跳过不计作真实联调，先前的隔离 live 验收证据另列。
 

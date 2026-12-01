@@ -11,7 +11,7 @@
 5. 生成 Revel 服务端入口并编译；
 6. 构建包含服务端与 `gemsnote-worker` 的 Docker 镜像。
 
-其余数据库集成测试仍需显式提供临时 MongoDB/PostgreSQL，未配置数据库时按测试代码约定跳过。AI HTTP 脚本自行创建和清理测试数据库，当前不测试 MongoDB。
+数据库集成测试需显式提供临时 PostgreSQL，未配置数据库时按测试代码约定跳过。AI HTTP 脚本自行创建和清理测试数据库。
 
 ## 正式发布
 
@@ -40,7 +40,7 @@ GHCR 的 Gemsnote 镜像同时包含服务端与 Asynq 邮件 worker，分别使
 新标签应指向包含此工作流的发布提交。旧 `v` 前缀标签不会触发当前发布流程，
 无需删除或移动它们。构建产物文件名仍保留 `-v<version>`，与 Git/GHCR 标签是两回事。
 
-每个发布包都包含服务端、原生 `gemsnote-worker` 邮件程序、Vue `frontend/dist`、MongoDB/PostgreSQL 迁移工具、配置、页面资源、数据库 Schema、初始数据和文档；运行发布包不需要安装 Node.js。
+每个发布包都包含服务端、原生 `gemsnote-worker` 邮件程序、Vue `frontend/dist`、配置、页面资源、数据库 Schema、初始数据和文档；运行发布包不需要安装 Node.js。
 
 ## gemsnote-worker 发布要求
 
@@ -91,7 +91,7 @@ scripts/build-release.sh <goos> <goarch> <绝对输出目录>
 
 发布包包含服务端、迁移工具、`gemsnote-worker`、`frontend/dist`、配置、数据库 Schema、初始数据和文档，运行时不需要 Node.js。包内通过 `run.sh`（Linux/macOS）或 `run.bat`（Windows）启动。发布前应检查包内 `conf`，不要带入本地密码、`.env` 或运行时数据；`files/` 不会打包，`public/upload` 为空目录。
 
-启动前编辑 `conf/app.conf`，配置数据库连接并修改 `app.secret`。全新 PostgreSQL 数据库按部署方式执行 Schema 和 seed；MongoDB 不会自动导入 BSON，需要先按 [部署、测试与交付](../DEPLOYMENT.md) 恢复或连接数据库。已有数据库不会因重新构建 Release 而重置 seed 或密码。
+启动前编辑 `conf/app.conf`，配置数据库连接并修改 `app.secret`。全新 PostgreSQL 数据库按部署方式执行 Schema 和 seed。已有数据库不会因重新构建 Release 而重置 seed 或密码。
 
 ## 相关文档
 

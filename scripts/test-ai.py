@@ -591,39 +591,39 @@ def main():
             cloned_restored = api("/api2/document", {"noteId":cloned}, token)
             assert cloned_restored["BlockExternalMedia"] is True
             assert cloned_restored["Content"] == cloned_before["Content"]
-            # Real client transports, including the original Leanote form API,
-            # must return the body's committed USN, not its earlier metadata USN.
+            # API2 writes must return the committed body USN. Removed API
+            # endpoints must not be reachable by either method.
             compat_note = secrets.token_hex(12)
             compat = api("/api2/save", {"noteId":compat_note,"notebookId":books[0]["NotebookId"],"isNew":True,"isMarkdown":True,"title":"Transport fixture","content":"Initial body","tags":""}, token)
-            legacy_token = api("/api/auth/login", {"email":"admin","pwd":"gemsnote"}, form=True)["Token"]
-            for path in ["/api2/client/note/update", "/api/note/updateNote"]:
-                legacy = path.startswith("/api/")
-                for with_title in [True, False]:
-                    old_usn = compat["Note"]["Usn"]
-                    fields = {"NoteId":compat_note,"Content":f"Body {path} title={with_title}","Usn":old_usn}
-                    if with_title:
-                        fields["Title"] = "Edited transport title"
-                        fields["IsMarkdown"] = "false"
-                    if legacy:
-                        fields["token"] = legacy_token
-                    updated = api(path, fields, "" if legacy else token, form=True)
-                    compat = api("/api2/document", {"noteId":compat_note}, token)
-                    assert updated["Usn"] == compat["Note"]["Usn"] > old_usn
-                    assert compat["Content"] == fields["Content"]
-                    assert compat["Note"]["IsMarkdown"] is False
-                    assert ("BlockExternalMedia" in updated) is not legacy
-                    stale_status, stale = request(path, {**fields,"Content":"Must not overwrite"}, "" if legacy else token, form=True)
-                    assert stale_status == 200 and stale["Ok"] is False and stale["Msg"] == "conflict"
-                    assert api("/api2/document", {"noteId":compat_note}, token)["Content"] == fields["Content"]
-                command(["docker", "exec", pg, "psql", "-U", "ai_test", "-d", "ai_test", "-v", "ON_ERROR_STOP=1", "-c", f"CREATE OR REPLACE FUNCTION reject_fixture_body() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture body write failed'; END $$; CREATE TRIGGER reject_fixture_body BEFORE UPDATE ON note_contents FOR EACH ROW WHEN (NEW.id='{compat_note}' AND NEW.content='fixture write failure') EXECUTE FUNCTION reject_fixture_body();"])
-                failed_fields = {"NoteId":compat_note,"Usn":compat["Note"]["Usn"],"Title":"Before failed body","Content":"fixture write failure"}
-                if legacy:
-                    failed_fields["token"] = legacy_token
-                failed_status, failed = request(path, failed_fields, "" if legacy else token, form=True)
-                assert failed_status == 200 and failed["Ok"] is False and failed["Msg"] == "saveFailed"
-                assert api("/api2/document", {"noteId":compat_note}, token)["Content"] == compat["Content"]
-                command(["docker", "exec", pg, "psql", "-U", "ai_test", "-d", "ai_test", "-v", "ON_ERROR_STOP=1", "-c", "DROP TRIGGER reject_fixture_body ON note_contents"])
+            path = "/api2/client/note/update"
+            for with_title in [True, False]:
+                old_usn = compat["Note"]["Usn"]
+                fields = {"NoteId":compat_note,"Content":f"Body {path} title={with_title}","Usn":old_usn}
+                if with_title:
+                    fields["Title"] = "Edited transport title"
+                    fields["IsMarkdown"] = "false"
+                updated = api(path, fields, token, form=True)
                 compat = api("/api2/document", {"noteId":compat_note}, token)
+                assert updated["Usn"] == compat["Note"]["Usn"] > old_usn
+                assert compat["Content"] == fields["Content"]
+                assert compat["Note"]["IsMarkdown"] is False
+                assert "BlockExternalMedia" in updated
+                stale_status, stale = request(path, {**fields,"Content":"Must not overwrite"}, token, form=True)
+                assert stale_status == 200 and stale["Ok"] is False and stale["Msg"] == "conflict"
+                assert api("/api2/document", {"noteId":compat_note}, token)["Content"] == fields["Content"]
+            command(["docker", "exec", pg, "psql", "-U", "ai_test", "-d", "ai_test", "-v", "ON_ERROR_STOP=1", "-c", f"CREATE OR REPLACE FUNCTION reject_fixture_body() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture body write failed'; END $$; CREATE TRIGGER reject_fixture_body BEFORE UPDATE ON note_contents FOR EACH ROW WHEN (NEW.id='{compat_note}' AND NEW.content='fixture write failure') EXECUTE FUNCTION reject_fixture_body();"])
+            failed_fields = {"NoteId":compat_note,"Usn":compat["Note"]["Usn"],"Title":"Before failed body","Content":"fixture write failure"}
+            failed_status, failed = request(path, failed_fields, token, form=True)
+            assert failed_status == 200 and failed["Ok"] is False and failed["Msg"] == "saveFailed"
+            assert api("/api2/document", {"noteId":compat_note}, token)["Content"] == compat["Content"]
+            command(["docker", "exec", pg, "psql", "-U", "ai_test", "-d", "ai_test", "-v", "ON_ERROR_STOP=1", "-c", "DROP TRIGGER reject_fixture_body ON note_contents"])
+            compat = api("/api2/document", {"noteId":compat_note}, token)
+            for removed in ("/api", "/api/auth/login", "/api/note/updateNote", "/api/system/version"):
+                try:
+                    opener.open(urllib.request.Request(base + removed), timeout=30)
+                    raise AssertionError(f"removed API route still reachable: {removed}")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 404, (removed, error.code)
             assert saved["Note"]["CreatedTime"] == document["Note"]["CreatedTime"]
             history = api("/api2/noteContentHistory/listHistories", {"noteId": note}, token)
             assert history, "pre-edit history missing"

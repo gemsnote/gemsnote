@@ -21,21 +21,20 @@ type ApiBaseContrller struct {
 	controllers.BaseController // 不能用*BaseController
 }
 
-// 得到token, 这个token是在AuthInterceptor设到Session中的
+// API2 authentication is set by AuthInterceptor for each request.
 func (c ApiBaseContrller) getToken() string {
 	if token, ok := c.ViewArgs["Api2Token"].(string); ok {
 		return token
 	}
-	return c.GetSession("_token")
+	return ""
 }
 
 // userId
-// _userId是在AuthInterceptor设置的
 func (c ApiBaseContrller) getUserId() string {
 	if userID, ok := c.ViewArgs["Api2UserId"].(string); ok {
 		return userID
 	}
-	return c.GetSession("_userId")
+	return ""
 }
 
 // 得到用户信息

@@ -68,75 +68,21 @@ func needValidate(controller, method string) bool {
 	}
 }
 
-// 这里得到token, 若不是login, logout等公用操作, 必须验证是否已登录
+// API2 handlers share one bearer-token authentication gate.
 func AuthInterceptor(c *revel.Controller) revel.Result {
-	if c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/api2/") {
-		userID, token := controllers.AuthenticateAPI2(c, sessionService)
-		c.ViewArgs["Api2Token"] = token
-		c.ViewArgs["Api2UserId"] = userID
-		var controller = strings.Title(c.Name)
-		var method = strings.Title(c.MethodName)
-		if !needValidate(controller, method) || userID != "" {
-			return nil
-		}
-		c.Response.Status = 401
-		return c.RenderJSON(info.ApiRe{Ok: false, Msg: "NOTLOGIN"})
+	if c.Request == nil || c.Request.URL == nil || !strings.HasPrefix(c.Request.URL.Path, "/api2/") {
+		return c.NotFound("No matching API2 route")
 	}
-	// 得到token /api/user/info?userId=xxx&token=xxxxx
-	token := c.Params.Values.Get("token")
-	noToken := false
-	if token == "" {
-		// 若无, 则取sessionId
-		token = c.Session.ID()
-		noToken = true
-	}
-	c.Session["_token"] = token
-
-	// 全部变成首字大写
-	var controller = strings.Title(c.Name)
-	var method = strings.Title(c.MethodName)
-
-	// 验证是否已登录
-	// 通过sessionService判断该token下是否有userId, 并返回userId
-	userId := sessionService.FindUserId(token)
-	if noToken && userId == "" {
-		// 从session中获取, api/file/getImage, api/file/getAttach, api/file/getAllAttach
-		// 客户端
-		userIdI, _ := c.Session["UserId"]
-		if userIdI != nil {
-			cookieUserId, ok := userIdI.(string)
-			if ok && sessionService.ValidateUserSession(c.Session.ID(), cookieUserId) {
-				userId = cookieUserId
-			}
-		}
-	}
-	c.Session["_userId"] = userId
-
-	// 是否需要验证?
-	if !needValidate(controller, method) {
+	userID, token := controllers.AuthenticateAPI2(c, sessionService)
+	c.ViewArgs["Api2Token"] = token
+	c.ViewArgs["Api2UserId"] = userID
+	controller := strings.Title(c.Name)
+	method := strings.Title(c.MethodName)
+	if !needValidate(controller, method) || userID != "" {
 		return nil
 	}
-
-	if userId != "" {
-		// Legacy token clients keep their existing methods. Cookie-only calls
-		// must not let a cross-site GET/form mutate the authenticated account.
-		if noToken && !legacyCookieReadAction(controller, method) {
-			if c.Request.Method != "POST" {
-				c.Response.Status = 405
-				return c.RenderJSON(info.ApiRe{Ok: false, Msg: "methodNotAllowed"})
-			}
-			if c.Request.Header.Get("X-Requested-With") != "XMLHttpRequest" {
-				c.Response.Status = 403
-				return c.RenderJSON(info.ApiRe{Ok: false, Msg: "invalidRequest"})
-			}
-		}
-		return nil
-	}
-
-	// 没有登录, 返回错误的信息, 需要登录
-	re := info.NewApiRe()
-	re.Msg = "NOTLOGIN"
-	return c.RenderJSON(re)
+	c.Response.Status = 401
+	return c.RenderJSON(info.ApiRe{Ok: false, Msg: "NOTLOGIN"})
 }
 
 func init() {
@@ -173,15 +119,4 @@ func InitService() {
 	configService = service.ConfigS
 	emailService = service.EmailS
 	sessionService = service.SessionS
-}
-
-func legacyCookieReadAction(controller, method string) bool {
-	reads := map[string]map[string]bool{
-		"ApiUser":     {"Info": true, "GetSyncState": true},
-		"ApiNote":     {"GetSyncNotes": true, "GetSyncNotesWithContent": true, "GetNotes": true, "GetTrashNotes": true, "GetNote": true, "GetNoteAndContent": true, "GetNoteContent": true, "GetHistories": true, "GetHistoryContent": true, "ExportPdf": true},
-		"ApiNotebook": {"GetSyncNotebooks": true, "GetNotebooks": true},
-		"ApiTag":      {"GetSyncTags": true},
-		"ApiShared":   {"Capabilities": true, "SnapshotItems": true, "NoteContent": true, "NoteFile": true},
-	}
-	return reads[controller][method]
 }

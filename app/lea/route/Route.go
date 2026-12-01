@@ -9,7 +9,6 @@ import (
 )
 
 // overwite revel RouterFilter
-// /api/user/Info => ApiUser.Info()
 var staticPrefix = []string{"/public", "/favicon.ico", "/css", "/js", "/images", "/tinymce", "/upload", "/fonts"}
 
 func RouterFilter(c *revel.Controller, fc []revel.Filter) {
@@ -17,6 +16,10 @@ func RouterFilter(c *revel.Controller, fc []revel.Filter) {
 	path := c.Request.URL.Path
 	// Public publishing has been retired, including old controller aliases.
 	lowerPath := strings.ToLower(path)
+	if removedAPIPath(lowerPath) {
+		c.Result = c.NotFound("No matching API route")
+		return
+	}
 	if removedWebPath(lowerPath) {
 		c.Response.Status = 410
 		c.Result = c.RenderJSON(map[string]interface{}{"Ok": false, "Msg": "featureRemoved"})
@@ -65,23 +68,7 @@ func RouterFilter(c *revel.Controller, fc []revel.Filter) {
 		// 检查数据库连接是否丢失
 		db.CheckConnection()
 
-		// /api/file/getImage -> App\file (/api/file/getImage)
-		// App\auth
-		// App\note
-		// static\static
-		//
-		// Log("---------" + route.ControllerName + "  " + path)
-
-		// api设置
-		// gemsnote.com/api/user/get => ApiUser::Get
-		//*       /api/login               ApiAuth.Login,  这里的设置, 其实已经转成了ApiAuth了
-		// Only the original /api/ namespace uses the Leanote controller-name
-		// rewrite. /api2/ has explicit routes, and rewriting it would send
-		// Note.DeleteNote to the unrelated ApiNote controller (404).
-		if isLegacyAPIPath(path) && !strings.HasPrefix(route.ControllerName, "App\\api") {
-			route.ControllerName = "App\\api" + strings.Split(route.ControllerName, "\\")[1]
-			// route.ControllerName = "App\\apifile"
-		} else if strings.HasPrefix(path, "/member/") && !strings.HasSuffix(strings.ToLower(route.ControllerName), "\\web") && !strings.HasSuffix(strings.ToLower(route.ControllerName), "\\deprecated") && !strings.HasPrefix(route.ControllerName, "App\\member") {
+		if strings.HasPrefix(path, "/member/") && !strings.HasSuffix(strings.ToLower(route.ControllerName), "\\web") && !strings.HasSuffix(strings.ToLower(route.ControllerName), "\\deprecated") && !strings.HasPrefix(route.ControllerName, "App\\member") {
 			// member设置
 			// route.ControllerName = "App\\Member" + route.ControllerName
 			route.ControllerName = "App\\member" + strings.Split(route.ControllerName, "\\")[1]
@@ -116,8 +103,9 @@ func RouterFilter(c *revel.Controller, fc []revel.Filter) {
 	fc[0](c, fc[1:])
 }
 
-func isLegacyAPIPath(path string) bool {
-	return strings.HasPrefix(path, "/api/")
+func removedAPIPath(path string) bool {
+	path = strings.ToLower(path)
+	return path == "/api" || strings.HasPrefix(path, "/api/")
 }
 
 func removedWebPath(path string) bool {

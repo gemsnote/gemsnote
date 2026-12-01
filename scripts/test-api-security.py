@@ -68,15 +68,14 @@ token = other["Token"]
 user = other["User"]["UserId"]
 assert request("/api2/admin/data", {}, token)[0] == 403
 
-# A valid browser admin cookie must not override a different account's token.
+# The removed API namespace must not accept cookies or bearer tokens.
 assert api("/doLogin", {"email": "admin", "pwd": "gemsnote"}, form=True)["Ok"]
-identity = api("/api/user/info?" + urllib.parse.urlencode({"token": token}))
-assert identity["UserId"] == user, "legacy token/cookie identity confusion"
-assert request("/api/user/updateUsername?username=csrf-changed")[0] == 405
+assert request("/api/user/info?" + urllib.parse.urlencode({"token": token}))[0] == 404
+assert request("/api/user/updateUsername?username=csrf-changed")[0] == 404
 assert request("/web/adminSettings?siteUrl=http://changed.invalid")[0] == 405
 assert request("/adminsetting/doSiteUrl?siteUrl=http://changed.invalid")[0] == 405
 invalid_token = secrets.token_hex(32)
-assert not api("/api/user/info?token=" + invalid_token)["Ok"]
+assert request("/api/user/info?token=" + invalid_token)[0] == 404
 assert sql(f"SELECT count(*) FROM sessions WHERE session_id='{invalid_token}'") == "0"
 assert request("/api2/Save", {})[0] in (401, 404), "wildcard API2 alias bypass"
 
@@ -86,7 +85,7 @@ note = secrets.token_hex(12)
 doc = api("/api2/save", {"noteId": note, "notebookId": book, "title": "../../security-overwrite", "content": "private-original", "isNew": True, "isMarkdown": True}, admin_token)
 assert doc["Content"] == "private-original"
 assert request("/api2/document", {"noteId": note}, token)[0] == 403
-assert not api("/api/note/getNote?" + urllib.parse.urlencode({"noteId": note, "token": token})).get("NoteId")
+assert request("/api/note/getNote?" + urllib.parse.urlencode({"noteId": note, "token": token}))[0] == 404
 
 png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
 image = upload("/api2/file/pasteImage", png, admin_token, noteId=note)
@@ -118,10 +117,7 @@ assert status == 200 and "../" not in headers.get("Content-Disposition", "")
 with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
     assert tar.getnames() == ["test.png"]
     assert tar.extractfile("test.png").read() == b"attachment bytes"
-status, archive, _ = request("/api/file/getAllAttachs?" + urllib.parse.urlencode({"noteId": note, "token": admin_token}))
-assert status == 200
-with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-    assert tar.extractfile("test.png").read() == b"attachment bytes"
+assert request("/api/file/getAllAttachs?" + urllib.parse.urlencode({"noteId": note, "token": admin_token}))[0] == 404
 
 # The public file aliases must resolve Bearer identity and never use stale cookies.
 assert request("/api2/file/getImage?fileId=" + image_id)[1] != png
@@ -146,4 +142,4 @@ assert api("/api2/auth/password/reset", {"token": recovery, "pwd": pwd + "new"})
 assert request("/api2/user/info", token=token)[0] == 401
 assert request("/file/outputImage?fileId="+user_image["Id"])[1] != png, "revoked cookie still reads files"
 assert api("/api2/auth/login", {"email": email, "pwd": pwd + "new"})["Ok"]
-print("API/API2 security regression passed: identities, ownership, CSRF, uploads, archives, SSRF and reset-token scope")
+print("API2 security regression passed: removed API, identities, ownership, CSRF, uploads, archives, SSRF and reset-token scope")

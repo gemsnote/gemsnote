@@ -29,7 +29,13 @@ def request(path, data=None, token=None, form=False, opener=None):
     except urllib.error.HTTPError as error:
         response = error
     with response:
-        return response.status, json.load(response)
+        body = response.read()
+        try:
+            return response.status, json.loads(body)
+        except ValueError:
+            if response.status == 404:
+                return response.status, None
+            raise
 
 def login(name, password='Flag-test-123!'):
     return request('/api2/auth/login', {'email': name, 'pwd': password})[1]
@@ -59,7 +65,7 @@ users = request('/api2/admin/data', {}, admin)[1]['Users']
 assert next(user for user in users if user['UserId'] == user_id)['Flag'] == 'A'
 assert change(other, admin_id, 'D')[0] == 403
 assert change(None, user_id, 'D')[0] == 401
-legacy = request('/api/auth/login?' + urllib.parse.urlencode({'email': name, 'pwd': 'Flag-test-123!'}))[1]['Token']
+assert request('/api/auth/login?' + urllib.parse.urlencode({'email': name, 'pwd': 'Flag-test-123!'}))[0] == 404
 cookie = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 assert request('/doLogin', {'email': name, 'pwd': 'Flag-test-123!'}, form=True, opener=cookie)[1]['Ok']
 assert request('/web/bootstrap', opener=cookie)[1]['User']
@@ -68,11 +74,11 @@ sql(f"INSERT INTO tokens(id,email,token,type) VALUES ('{user_id}','disabled-targ
 assert change(admin, user_id, 'D')[1]['Ok']
 assert not bootstrap(other)['User']
 assert request('/api2/user/info', token=other)[0] == 401
-assert not request('/api/user/info?token=' + urllib.parse.quote(legacy))[1]['Ok']
+assert request('/api/user/info?token=' + urllib.parse.quote(other))[0] == 404
 assert not request('/web/bootstrap', opener=cookie)[1]['User']
 assert login(name)['Msg'] == 'userDisabled'
 assert login(name, 'wrong-password')['Msg'] != 'userDisabled'
-assert not request('/api/auth/login', {'email': name, 'pwd': 'Flag-test-123!'}, form=True)[1]['Ok']
+assert request('/api/auth/login', {'email': name, 'pwd': 'Flag-test-123!'}, form=True)[0] == 404
 assert not request('/doLogin', {'email': name, 'pwd': 'Flag-test-123!'}, form=True, opener=cookie)[1]['Ok']
 assert sql(f"SELECT count(*) FROM sessions WHERE user_id='{user_id}';") == '0'
 assert sql(f"SELECT count(*) FROM tokens WHERE id='{user_id}';") == '0'
@@ -85,7 +91,7 @@ assert not request('/api2/web/verifyEmail', {'token':'flag-fixture-orphan-link',
 assert change(admin, user_id, 'A')[1]['Ok']
 assert not request('/api2/web/verifyEmail', {'token':'flag-fixture-orphan-link','change':'true'}, form=True)[1]['Ok']
 assert not request('/api2/web/verifyEmail', {'token':'flag-fixture-verification','change':'true'}, form=True)[1]['Ok']
-for token in (other, legacy, 'flag-fixture-orphan'):
+for token in (other, 'flag-fixture-orphan'):
     assert not bootstrap(token)['User']
 assert not request('/web/bootstrap', opener=cookie)[1]['User']
 other = login(name)['Token']

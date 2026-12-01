@@ -47,9 +47,7 @@ GET     /admin/*path                             Web.Page
 # Vue build output
 GET     /assets/*filepath                        Static.Serve("frontend/dist/assets")
 GET     /web/bootstrap                          Web.Bootstrap
-# Versioned API namespace.  During the first migration phase these routes
-# expose the same business operations under /api2; the legacy /api namespace
-# remains unchanged for existing clients.
+# Versioned API namespace used by Web and native clients.
 POST    /api2/logout                            Api2.Logout
 POST    /api2/auth/session                      Api2.Login
 POST    /api2/auth/password/request             Api2.RequestPasswordReset
@@ -147,7 +145,7 @@ POST    /api2/share/listShareNotes              Share.ListShareNotes
 POST    /api2/share/addShareNote                Share.AddShareNote
 POST    /api2/share/deleteShareNote             Share.DeleteShareNote
 POST    /api2/share/deleteShareNoteBySharedUser Share.DeleteShareNoteBySharedUser
-# API2 sync/client contract (legacy response models under the new namespace).
+# API2 sync/client contract.
 POST    /api2/auth/login                        Api2.TokenLogin
 POST    /api2/auth/logout                       ApiAuth.Logout
 GET     /api2/user/getSyncState                 ApiUser.GetSyncState
@@ -177,17 +175,8 @@ POST    /api2/client/note/update                ApiNote.UpdateNote
 POST    /api2/client/note/deleteTrash           ApiNote.DeleteTrash
 POST    /api2/client/tag/add                   ApiTag.AddTag
 POST    /api2/client/tag/delete                ApiTag.DeleteTag
-GET     /api/shared/capabilities                ApiShared.Capabilities
-GET     /api/system/version                     ApiSystem.Version
-POST    /api/shared/snapshots                   ApiShared.CreateSnapshot
-GET     /api/shared/snapshots/:snapshotId/items ApiShared.SnapshotItems
-GET     /api/shared/notes/:noteId/content       ApiShared.NoteContent
-GET     /api/shared/notes/:noteId/files/:fileId ApiShared.NoteFile
 POST    /web/notes                              Web.Notes
 POST    /web/star                               Web.Star
-# Note content history (explicit routes preserve the legacy query-parameter API).
-GET     /api/note/getHistories                  ApiNote.GetHistories
-GET     /api/note/getHistoryContent             ApiNote.GetHistoryContent
 POST    /web/document                           Web.Document
 POST    /web/save                               Web.Save
 POST    /web/restore                            Web.Restore
@@ -236,7 +225,6 @@ GET     /upload/*filepath                       Static.Serve("public/upload")
 
 # common
 *       /:controller/:action                    :controller.:action
-*       /api/:controller/:action                :controller.:action
 *       /member/:controller/:action             :controller.:action
 
 POST /api2/note/restoreHistory ApiNote.RestoreHistory
