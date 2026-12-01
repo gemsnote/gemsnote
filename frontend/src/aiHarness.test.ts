@@ -68,6 +68,30 @@ function fixture() {
   };
 }
 describe("client agent harness", () => {
+  it("asks separately for private metadata and every private body read even in full mode", async () => {
+    const f = fixture();
+    f.stored.AIPrivate = true;
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await agent.run("read", { id, version: 1 }, new AbortController().signal, {
+      id, private: true,
+    });
+    expect(f.ui.authorize).toHaveBeenCalledWith(`private:${id}`, true);
+    expect((f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.filter(c => c[0] === `private:${id}`).length).toBeGreaterThanOrEqual(2);
+    const first = (f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.length;
+    await agent.run("again", { id, version: 1 }, new AbortController().signal, {
+      id, private: true,
+    });
+    expect((f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(first);
+  });
+  it("does not call the model if private access is denied", async () => {
+    const f = fixture();
+    f.ui.authorize = vi.fn(async () => false);
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await expect(agent.run("read", { id, version: 1 }, new AbortController().signal, {
+      id, private: true,
+    })).rejects.toThrow("permissionDenied");
+    expect(f.request).not.toHaveBeenCalled();
+  });
   it("replays a sent user turn without retaining later tool results or stale reads", async () => {
     const f = fixture();
     const agent = new AIHarness(f.request, id, f.ui, () => "full");

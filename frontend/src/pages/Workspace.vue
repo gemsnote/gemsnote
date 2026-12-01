@@ -16,6 +16,7 @@ import ShareRecipientInput from '../components/ShareRecipientInput.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import AIAssistant from '../components/AIAssistant.vue'
 import WebAIAssistant from '../components/WebAIAssistant.vue'
+import UiIcon from '../components/UiIcon.vue'
 import type {AIRun,AIRequest} from '../ai'
 import type {ImportJob} from '../importJob'
 import NoteBatchDialog from '../components/NoteBatchDialog.vue'
@@ -223,7 +224,7 @@ function scheduleSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(runSe
 async function setStar(n:any){if(sharedOwner.value||n.IsShared)return;try{const next=!n.IsStar;await request('/web/star',{noteId:n.NoteId,starred:next});n.IsStar=next;boot.value.TotalStarred=Math.max(0,Number(boot.value.TotalStarred||0)+(next?1:-1));if(boot.value.Desktop)boot.value.PendingChanges=true;if(starred.value)await load()}catch(e){error.value=errorMessage(e)}}
 async function attachmentsFor(noteId:string){try{const r:any=await request('/attach/getAttachs',{noteId});if(current.value?.Note.NoteId===noteId)attachments.value=r.List||[]}catch(e){if(current.value?.Note.NoteId===noteId){attachments.value=[];error.value=errorMessage(e)}}}
 async function refreshDocument(){if(!current.value)return;current.value=await request('/web/document',{noteId:current.value.Note.NoteId})}
-async function open(id:string){if(!await flush())return;noteSelection.value={ids:new Set([id]),anchor:id};selectionMenu.value=null;const token=++loadId;try{const doc=await request('/web/document',{noteId:id});if(token!==loadId)return;preview.value=true;current.value=doc;mobileNotesVisible.value=false;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;panel.value='';await attachmentsFor(id);await router.replace(`/note/${id}`)}catch(e){error.value=errorMessage(e)}}
+async function open(id:string){if(!await flush())return;noteSelection.value={ids:new Set([id]),anchor:id};selectionMenu.value=null;const token=++loadId;try{const doc=await request('/web/document',{noteId:id});if(token!==loadId)return;preview.value=true;current.value=doc;mobileNotesVisible.value=false;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;panel.value='';if(boot.value.Desktop&&(doc.AIPrivate||privateNote(doc.Note))&&boot.value.AI?.ProbeSupported&&!boot.value.AI?.Configured)void probeAI().catch(()=>{});await attachmentsFor(id);await router.replace(`/note/${id}`)}catch(e){error.value=errorMessage(e)}}
 async function select(id='',owner='',isTrash=false,isStar=false,recipient=''){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value=id;sharedOwner.value=owner;sharingRecipient.value=recipient;trash.value=isTrash;starred.value=isStar;search.value='';tagFilter.value='';bookMenu.value='';await load();sidebar.value=false}
 async function selectTag(tag:string){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value='';sharedOwner.value='';sharingRecipient.value='';trash.value=false;starred.value=false;search.value='';tagFilter.value=tag;await load();sidebar.value=false}
 function hasChildren(n:any){return Array.isArray(n.Subs)&&n.Subs.length>0}
@@ -260,6 +261,11 @@ async function prepareAI(){
  }finally{aiApplying.value=false}}
  return {noteId:id,usn:current.value.Note.Usn}
 }
+async function prepareHarnessAI(){
+ const id=current.value?.Note.NoteId
+ if(!id||!own.value||trash.value||!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
+ return {noteId:id,usn:current.value.Note.Usn}
+}
 async function probeAI(){
  if(!boot.value.Desktop)return
  const user=boot.value.User?.UserId,host=boot.value.Host
@@ -284,7 +290,7 @@ async function harnessChanged(id:string){
  await load()
 }
 async function harnessSave(payload:import('../api').Params,signal:AbortSignal,saveRequest:AIRequest){
- await prepareAI()
+ await prepareHarnessAI()
  signal.throwIfAborted()
  if(payload.noteId===current.value?.Note.NoteId&&payload.usn!==current.value.Note.Usn)throw new Error('aiNoteChanged')
  aiApplying.value=true
@@ -310,6 +316,20 @@ async function applyAI(run:AIRun,aiRequest:AIRequest):Promise<AIRun>{
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
 async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('删除此笔记本？子笔记本需先移动或删除。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
+function privateBook(id:string){
+ const seen=new Set<string>()
+ while(id&&!seen.has(id)){
+  seen.add(id)
+  const book=notebooks.value.find(n=>n.NotebookId===id)
+  if(!book)return true
+  if(book.IsPrivate)return true
+  id=book.ParentNotebookId||''
+ }
+ return !!id
+}
+function privateNote(note:any){return !!note?.IsPrivate||(!note?.IsShared&&!!note?.NotebookId&&privateBook(note.NotebookId))}
+async function setBookPrivate(book:any){bookMenu.value='';try{await request('/notebook/private',{notebookId:book.NotebookId,private:!book.IsPrivate,usn:book.Usn});await bootstrap();await load();if(current.value?.Note)await refreshDocument()}catch(e){error.value=errorMessage(e)}}
+async function setNotePrivate(){if(!current.value||!await flush())return;const note=current.value.Note;try{await request('/note/private',{noteId:note.NoteId,private:!note.IsPrivate,usn:note.Usn});await refreshDocument();await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 async function remove(){if(!current.value||!await confirmAction(t(own.value?(trash.value?'永久删除这篇笔记？此操作不可撤销。':'将笔记放入回收站？'):'从共享列表移除这篇笔记？')))return;try{if(own.value&&trash.value)await request('/note/deleteTrash',{noteId:current.value.Note.NoteId});else if(own.value)await request('/note/deleteNote',{noteIds:[current.value.Note.NoteId],isShared:false});else await request('/share/deleteShareNoteBySharedUser',{noteId:current.value.Note.NoteId,fromUserId:current.value.Note.UserId});dirty.value=false;current.value=null;await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 async function restore(){if(!notebooks.value.some(n=>n.NotebookId===current.value.Note.NotebookId)){destination.value='';panel.value='restore';return}try{await request('/web/restore',{noteId:current.value.Note.NoteId});current.value=null;await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 async function move(copy=false){if(!await flush()||!destination.value)return;const restoring=panel.value==='restore';try{const noteId=current.value.Note.NoteId;if(copy&&isSharedNote.value)await request('/note/copySharedNote',{noteIds:[noteId],notebookId:destination.value,fromUserId:current.value.Note.UserId});else if(isSharedNote.value)await request('/shared/move',{noteId,notebookId:destination.value});else await request(copy?'/note/copyNote':'/note/moveNote',{noteIds:[noteId],notebookId:destination.value});panel.value='';await bootstrap();await load();if(restoring){current.value=null;return}await open(noteId)}catch(e){error.value=errorMessage(e)}}
@@ -439,12 +459,13 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button :class="{selected:!notebook&&!trash&&!starred&&!sharedOwner&&!sharingRecipient}" @click="select()">{{t('所有笔记')}} <small>{{totalNotes}}</small></button>
 <button :class="{selected:starred}" @click="select('','',false,true)">★ {{t('已加星')}} <small>{{boot.TotalStarred||0}}</small></button>
 <div v-for="n in filteredBooks" :key="n.NotebookId" class="notebook-row" :class="{selected:notebook===n.NotebookId,'notebook-drop-target':dropBook===n.NotebookId,'notebook-drop-after':dropAfter}" :draggable="!bookOrderBusy" @dragstart="draggingBook=n.NotebookId;$event.dataTransfer?.setData('text/plain',n.NotebookId)" @dragend="draggingBook='';dropBook=''" @dragover="dragOverBook(n,$event)" @drop.prevent="reorderBook(n)" :style="{paddingLeft:4+n.depth*16+'px'}">
-<button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true">{{hasChildren(n)?(expandedNotebooks.has(n.NotebookId)?'▾':'▸'):'▱'}}</span> <span :title="n.Title">{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
+<button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true">{{hasChildren(n)?(expandedNotebooks.has(n.NotebookId)?'▾':'▸'):'▱'}}</span> <span class="private-title" :title="n.Title"><UiIcon v-if="privateBook(n.NotebookId)" name="lock"/>{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
 <button class="notebook-more" aria-haspopup="menu" :aria-expanded="bookMenu===n.NotebookId" :aria-label="t('{name} 菜单',{name:n.Title})" @pointerdown.stop @click.stop="bookMenu=bookMenu===n.NotebookId?'':n.NotebookId">⋯</button>
 <div v-if="bookMenu===n.NotebookId" class="notebook-menu" role="menu" @pointerdown.stop>
 <button role="menuitem" :aria-label="t('新增子笔记本')" @click="addBook(n.NotebookId)">{{t('新增')}}</button>
 <button role="menuitem" @click="bookAction(n.NotebookId)">{{t('重命名')}}</button>
 <button role="menuitem" @click="showBookMove(n.NotebookId)">{{t('移动')}}</button>
+<button role="menuitem" @click="setBookPrivate(n)">{{t(n.IsPrivate?'取消私有':'设为私有')}}</button>
 <button role="menuitem" @click="bookAction(n.NotebookId,true)">{{t('删除')}}</button>
 <hr role="separator">
 <button role="menuitem" :aria-label="t('导入笔记/笔记本')" @click="showImport(n.NotebookId)">{{t('导入')}}</button>
@@ -507,7 +528,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <div class="note-row">
 <button v-if="!sharedOwner&&!trash&&!n.IsShared" class="star-button" :aria-label="t(n.IsStar?'取消加星':'加星')" @click="setStar(n)">{{n.IsStar?'★':'☆'}}</button>
 <button class="note-item" :class="{selected:noteSelection.ids.has(n.NoteId),current:current?.Note.NoteId===n.NoteId}" :aria-pressed="noteSelection.ids.has(n.NoteId)" :aria-current="current?.Note.NoteId===n.NoteId?'true':undefined" @mousedown="($event.ctrlKey||$event.metaKey||$event.shiftKey)&&$event.preventDefault()" @click="selectNoteRow(n,$event)" @contextmenu.prevent="noteContextMenu(n,$event)">
-<strong :title="n.Title||t('未命名')"><span v-if="n.IsDirty" class="note-pending-dot" :aria-label="t('有未同步的更改')"></span>{{n.Title||t('未命名')}}</strong>
+<strong :title="n.Title||t('未命名')"><UiIcon v-if="privateNote(n)" name="lock" class="private-lock"/><span v-if="n.IsDirty" class="note-pending-dot" :aria-label="t('有未同步的更改')"></span>{{n.Title||t('未命名')}}</strong>
 <p>{{n.Desc||t('暂无摘要')}}</p>
 <small><span class="note-format">{{n.IsMarkdown?'MD':'RT'}}</span> {{formatDate(n.UpdatedTime)}} {{n.Perm===0?t('· 只读'):''}}</small>
 </button>
@@ -523,20 +544,21 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </p>
 <template v-if="current">
 <header class="toolbar">
-<input class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')">
+<div class="toolbar-title-wrap"><UiIcon v-if="current.AIPrivate||privateNote(current.Note)" name="lock" class="private-lock"/><input class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')"></div>
 <span v-if="isSharedNote" class="shared-cache-label">{{sharedCacheLabel}}</span>
 <div class="toolbar-actions">
-<button v-if="writable" @click="preview=!preview">{{t(preview?'编辑':'预览')}}</button>
-<button v-if="writable&&!trash" @click="chooseImage">{{t('图片')}}</button>
-<button v-if="writable&&!trash" @click="panel='attachments'">{{t('附件')}}{{attachments.length?` (${attachments.length})`:''}}</button>
-<button v-else-if="attachments.length" @click="panel='attachments'">{{t('附件')}}{{` (${attachments.length})`}}</button>
-<button v-if="own&&!trash" @click="panel='move'">{{t('移动/复制')}}</button>
-<button v-else-if="isSharedNote" @click="destination='';panel='move'">{{t('移动/复制')}}</button>
-<button v-if="own&&!trash" @click="showShare">{{t('共享')}}</button>
-<button v-if="own" @click="history">{{t('历史')}}</button>
-<button :disabled="exporting" @click="download">{{t('导出')}}</button>
-<button v-if="trash&&own" @click="restore">{{t('恢复')}}</button>
-<button v-if="own||writable" @click="remove">{{t('删除')}}</button>
+<button v-if="writable" class="title-icon-button" :title="t(preview?'编辑':'预览')" :aria-label="t(preview?'编辑':'预览')" @click="preview=!preview"><UiIcon :name="preview?'edit':'preview'"/></button>
+<button v-if="writable&&!trash" class="title-icon-button" :title="t('图片')" :aria-label="t('图片')" @click="chooseImage"><UiIcon name="image"/></button>
+<button v-if="writable&&!trash" class="title-icon-button" :title="t('附件')+(attachments.length?` (${attachments.length})`:'')" :aria-label="t('附件')" @click="panel='attachments'"><UiIcon name="attachment"/></button>
+<button v-else-if="attachments.length" class="title-icon-button" :title="t('附件')+` (${attachments.length})`" :aria-label="t('附件')" @click="panel='attachments'"><UiIcon name="attachment"/></button>
+<button v-if="own&&!trash" class="title-icon-button" :title="t('移动/复制')" :aria-label="t('移动/复制')" @click="panel='move'"><UiIcon name="move"/></button>
+<button v-else-if="isSharedNote" class="title-icon-button" :title="t('移动/复制')" :aria-label="t('移动/复制')" @click="destination='';panel='move'"><UiIcon name="move"/></button>
+<button v-if="own&&!trash" class="title-icon-button" :title="t('共享')" :aria-label="t('共享')" @click="showShare"><UiIcon name="share"/></button>
+<button v-if="own&&!trash" class="title-icon-button" :title="t(current.Note.IsPrivate?'取消私有':'设为私有')" :aria-label="t(current.Note.IsPrivate?'取消私有':'设为私有')" @click="setNotePrivate"><UiIcon :name="current.Note.IsPrivate?'lock':'unlock'"/></button>
+<button v-if="own" class="title-icon-button" :title="t('历史')" :aria-label="t('历史')" @click="history"><UiIcon name="history"/></button>
+<button class="title-icon-button" :disabled="exporting" :title="t('导出')" :aria-label="t('导出')" @click="download"><UiIcon name="export"/></button>
+<button v-if="trash&&own" class="title-icon-button" :title="t('恢复')" :aria-label="t('恢复')" @click="restore"><UiIcon name="restore"/></button>
+<button v-if="own||writable" class="title-icon-button" :title="t('删除')" :aria-label="t('删除')" @click="remove"><UiIcon name="delete"/></button>
 </div>
 <input ref="imageInput" class="visually-hidden" type="file" accept="image/*" :aria-label="t('选择图片')" @change="uploadImage">
 <input ref="attachInput" class="visually-hidden" type="file" :aria-label="t('选择附件')" @change="uploadAttach">
@@ -555,8 +577,8 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
-<WebAIAssistant v-if="!boot.Desktop&&boot.AI?.Configured&&own&&!trash" :key="`web:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="boot.User.UserId" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown}" :prepare="prepareAI" :changed="harnessChanged" :save="harnessSave"/>
-<AIAssistant v-if="boot.Desktop&&(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
+<WebAIAssistant v-if="boot.AI?.Configured&&own&&!trash&&(!boot.Desktop||current.AIPrivate||privateNote(current.Note))" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
+<AIAssistant v-if="boot.Desktop&&!(current.AIPrivate||privateNote(current.Note))&&(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>

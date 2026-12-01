@@ -137,6 +137,7 @@ func (c Web) Document(noteId string) revel.Result {
 		c.Response.Status = 403
 		return c.RenderJSON(info.Re{Ok: false, Msg: "noAuth"})
 	}
+	aiPrivate := noteService.AIPrivate(note)
 	if isAPI2Request(c.Controller) && note.UserId.Hex() != c.GetUserId() {
 		placements, err := db.SharedPlacements(c.GetUserId())
 		if err != nil {
@@ -148,11 +149,12 @@ func (c Web) Document(noteId string) revel.Result {
 				note.NotebookId = book.NotebookId
 			}
 		}
-		return c.RenderJSON(map[string]interface{}{"Note": service.PlacedSharedNote{Note: note, IsShared: true}, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": false, "BlockExternalMedia": note.BlockExternalMedia})
+		return c.RenderJSON(map[string]interface{}{"Note": service.PlacedSharedNote{Note: note, IsShared: true}, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": false, "BlockExternalMedia": note.BlockExternalMedia, "AIPrivate": aiPrivate})
 	}
 	document := map[string]interface{}{"Note": note, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": !note.IsTrash && note.UserId.Hex() == c.GetUserId()}
 	if isAPI2Request(c.Controller) {
 		document["BlockExternalMedia"] = note.BlockExternalMedia
+		document["AIPrivate"] = aiPrivate
 	}
 	return c.RenderJSON(document)
 }

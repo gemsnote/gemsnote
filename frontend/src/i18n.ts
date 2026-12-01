@@ -330,6 +330,7 @@ const translations: Record<string, string> = {
   '笔记本：': 'Notebook:', '创建：': 'Created:', '修改：': 'Modified:', '格式：': 'Format:',
   '预览': 'Preview', '编辑': 'Edit', '移动/复制': 'Move / copy', '共享': 'Share',
   '历史': 'History', '导出': 'Export', '恢复': 'Restore',
+  '设为私有': 'Make private', '取消私有': 'Remove privacy',
   '笔记基本信息': 'Note details', '笔记标签': 'Note tags', '标签，以逗号分隔': 'Tags, separated by commas',
   '移动或复制笔记': 'Move or copy note', '选择笔记本': 'Select notebook',
   '移动': 'Move', '复制': 'Copy', '对方邮箱': 'Recipient email',

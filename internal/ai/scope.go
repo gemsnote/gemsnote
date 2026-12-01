@@ -71,14 +71,15 @@ func (s Scope) normalized() (Scope, error) {
 
 // The s alias is the current session. Every history/snapshot/stream read checks
 // both its notebook scope and all notes that contributed derived information.
-var authorizedScopeSQL = ` NOT EXISTS (
+var authorizedScopeSQL = ` EXISTS(SELECT 1 FROM notes anchor WHERE anchor.id=s.note_id AND anchor.user_id=s.user_id AND ` + nonPrivateNoteSQL("anchor") + `)
+ AND NOT EXISTS (
  SELECT 1 FROM jsonb_array_elements_text(COALESCE(s.scope->'notebookIds','[]'::jsonb)) scoped(id)
  LEFT JOIN notebooks scoped_book ON scoped_book.id=scoped.id AND scoped_book.user_id=s.user_id
- WHERE scoped_book.id IS NULL OR scoped_book.is_deleted OR scoped_book.is_trash)
+ WHERE scoped_book.id IS NULL OR scoped_book.is_deleted OR scoped_book.is_trash OR NOT (` + nonPrivateNotebookSQL("scoped_book") + `))
  AND NOT EXISTS (
  SELECT 1 FROM jsonb_array_elements_text(COALESCE(s.scope->'sharedNoteIds','[]'::jsonb)) chosen(id)
  LEFT JOIN notes n ON n.id=chosen.id
- WHERE n.id IS NULL OR n.user_id=s.user_id OR n.is_deleted OR n.is_trash OR NOT ` + sharedNoteAccessSQL("n", "s.user_id") + `)
+ WHERE n.id IS NULL OR n.user_id=s.user_id OR n.is_deleted OR n.is_trash OR NOT ` + sharedNoteAccessSQL("n", "s.user_id") + ` OR NOT (` + nonPrivateNoteSQL("n") + `))
  AND NOT EXISTS (
  SELECT 1 FROM (SELECT session_id,note_id FROM ai_context_references UNION SELECT session_id,note_id FROM ai_handoff_references) ref LEFT JOIN notes n ON n.id=ref.note_id
  WHERE ref.session_id=s.id AND (n.id IS NULL OR n.is_deleted OR n.is_trash
@@ -101,7 +102,7 @@ func (s Tasks) AvailableNotebooks(ctx context.Context, owner, cursor string) (No
 	if !validIDs(owner) || cursor != "" && !validIDs(cursor) {
 		return page, ErrTask
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.title,COALESCE(n.parent_notebook_id::text,'') FROM notebooks n JOIN users u ON u.id=n.user_id WHERE n.user_id=$1 AND u.flag='A' AND NOT n.is_deleted AND NOT n.is_trash AND ($2='' OR n.id>$2) ORDER BY n.id LIMIT 101`, owner, cursor)
+	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.title,COALESCE(n.parent_notebook_id::text,'') FROM notebooks n JOIN users u ON u.id=n.user_id WHERE n.user_id=$1 AND u.flag='A' AND NOT n.is_deleted AND NOT n.is_trash AND `+nonPrivateNotebookSQL("n")+` AND ($2='' OR n.id>$2) ORDER BY n.id LIMIT 101`, owner, cursor)
 	if err != nil {
 		return page, err
 	}

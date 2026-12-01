@@ -174,7 +174,7 @@ func (s Tasks) NewSession(ctx context.Context, owner, noteID, profileID string, 
 	}
 	defer tx.Rollback()
 	var exists bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notes n JOIN ai_profiles p ON p.user_id=n.user_id WHERE n.id=$1 AND n.user_id=$2 AND NOT n.is_deleted AND NOT n.is_trash AND p.id=$3 AND p.version=$4)`, noteID, owner, profileID, version).Scan(&exists)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notes n JOIN ai_profiles p ON p.user_id=n.user_id WHERE n.id=$1 AND n.user_id=$2 AND NOT n.is_deleted AND NOT n.is_trash AND `+nonPrivateNoteSQL("n")+` AND p.id=$3 AND p.version=$4)`, noteID, owner, profileID, version).Scan(&exists)
 	if err != nil {
 		return Session{}, err
 	}

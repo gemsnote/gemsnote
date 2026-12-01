@@ -49,7 +49,9 @@ func ParseAndSortNotebooks(userNotebooks []info.Notebook, noParentDelete, needSo
 		newNotebooks.UserId = each.UserId
 		newNotebooks.ParentNotebookId = each.ParentNotebookId
 		newNotebooks.NumberNotes = each.NumberNotes
+		newNotebooks.Usn = each.Usn
 		newNotebooks.IsTrash = each.IsTrash
+		newNotebooks.IsPrivate = each.IsPrivate
 		newNotebooks.IsBlog = each.IsBlog
 
 		// 存地址
@@ -278,6 +280,17 @@ func (this *NotebookService) UpdateNotebook(userId, notebookId string, needUpdat
 	needUpdate["UpdatedTime"] = time.Now()
 	needUpdate["Usn"] = userService.IncrUsn(userId)
 	return db.UpdateByIdAndUserIdMap(db.Notebooks, notebookId, userId, needUpdate)
+}
+
+func (this *NotebookService) SetPrivate(userId, notebookId string, private bool, expectedUsn int) bool {
+	notebook := this.GetNotebook(notebookId, userId)
+	if notebook.NotebookId == "" || notebook.IsDeleted || notebook.IsTrash || notebook.Usn != expectedUsn {
+		return false
+	}
+	if notebook.IsPrivate == private {
+		return true
+	}
+	return db.UpdateByQMap(db.Notebooks, bson.M{"_id": notebook.NotebookId, "UserId": notebook.UserId, "Usn": notebook.Usn}, bson.M{"IsPrivate": private, "Usn": userService.IncrUsn(userId)})
 }
 
 // ToBlog or Not

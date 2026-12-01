@@ -20,7 +20,8 @@ type Note struct {
 	ImgSrc string   `ImgSrc` // 图片, 第一张缩略图地址
 	Tags   []string `Tags,omitempty`
 
-	IsTrash bool `IsTrash` // 是否是trash, 默认是false
+	IsTrash   bool `IsTrash` // 是否是trash, 默认是false
+	IsPrivate bool `IsPrivate`
 
 	IsBlog         bool   `IsBlog,omitempty`      // 是否设置成了blog 2013/12/29 新加
 	UrlTitle       string `UrlTitle,omitempty`    // 博客的url标题, 为了更友好的url, 在UserId, UrlName下唯一

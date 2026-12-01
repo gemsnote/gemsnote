@@ -138,6 +138,8 @@ POST    /api2/note/copySharedNote               Note.CopySharedNote
 POST    /api2/notebook/updateNotebookTitle      Notebook.UpdateNotebookTitle
 POST    /api2/notebook/reorder                  Api2.ReorderNotebooks
 POST    /api2/notebook/moveNotebook             Api2.MoveNotebook
+POST    /api2/notebook/private                  Api2.NotebookPrivate
+POST    /api2/note/private                      Api2.NotePrivate
 POST    /api2/user/updateUsername               User.UpdateUsername
 POST    /api2/user/updatePwd                    User.UpdatePwd
 POST    /api2/user/reSendActiveEmail            User.ReSendActiveEmail

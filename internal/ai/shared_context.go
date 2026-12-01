@@ -19,7 +19,21 @@ func sharedNoteAccessSQL(note, viewer string) string {
 // Explicit shared notes never extend a notebook scope or authorize writes.
 const sharedSelectedSQL = `COALESCE(s.scope->'sharedNoteIds' ? n.id::text,false)`
 
-var authorizedContextNoteSQL = `((n.user_id=s.user_id AND s.scope->'notebookIds' ? n.notebook_id::text) OR (` + sharedSelectedSQL + ` AND n.user_id<>s.user_id AND ` + sharedNoteAccessSQL("n", "s.user_id") + `))`
+// The task worker has no per-read confirmation channel. Fail closed for
+// private notes here; the Web client harness requests each read explicitly.
+func nonPrivateNoteSQL(note string) string {
+	return `NOT ` + note + `.is_private AND EXISTS(SELECT 1 FROM notebooks own_book WHERE own_book.id=` + note + `.notebook_id AND own_book.user_id=` + note + `.user_id AND ` + nonPrivateNotebookSQL("own_book") + `)`
+}
+
+func nonPrivateNotebookSQL(book string) string {
+	return `EXISTS (WITH RECURSIVE ancestors AS (
+		SELECT id,parent_notebook_id,is_private,is_deleted,is_trash,user_id FROM notebooks WHERE id=` + book + `.id
+		UNION SELECT b.id,b.parent_notebook_id,b.is_private,b.is_deleted,b.is_trash,b.user_id FROM notebooks b JOIN ancestors a ON b.id=a.parent_notebook_id
+	) SELECT 1 FROM ancestors root WHERE (root.parent_notebook_id IS NULL OR root.parent_notebook_id='')
+	AND NOT EXISTS(SELECT 1 FROM ancestors a WHERE a.is_private OR a.is_deleted OR a.is_trash OR a.user_id<>` + book + `.user_id))`
+}
+
+var authorizedContextNoteSQL = `(((n.user_id=s.user_id AND s.scope->'notebookIds' ? n.notebook_id::text) OR (` + sharedSelectedSQL + ` AND n.user_id<>s.user_id AND ` + sharedNoteAccessSQL("n", "s.user_id") + `)) AND (` + nonPrivateNoteSQL("n") + `))`
 
 type SharedContextNote struct {
 	ID        string `json:"id"`
@@ -41,7 +55,7 @@ func (s Tasks) AvailableSharedNotes(ctx context.Context, owner, cursor string) (
 	if !validIDs(owner) || cursor != "" && !validIDs(cursor) {
 		return page, ErrTask
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.title,n.user_id,author.username FROM notes n JOIN users author ON author.id=n.user_id JOIN users viewer ON viewer.id=$1 WHERE viewer.flag='A' AND n.user_id<>$1 AND NOT n.is_deleted AND NOT n.is_trash AND ($2='' OR n.id>$2) AND `+sharedNoteAccessSQL("n", "$1")+` ORDER BY n.id LIMIT 101`, owner, cursor)
+	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.title,n.user_id,author.username FROM notes n JOIN users author ON author.id=n.user_id JOIN users viewer ON viewer.id=$1 WHERE viewer.flag='A' AND n.user_id<>$1 AND NOT n.is_deleted AND NOT n.is_trash AND ($2='' OR n.id>$2) AND `+sharedNoteAccessSQL("n", "$1")+` AND `+nonPrivateNoteSQL("n")+` ORDER BY n.id LIMIT 101`, owner, cursor)
 	if err != nil {
 		return page, err
 	}

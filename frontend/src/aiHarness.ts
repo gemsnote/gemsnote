@@ -17,6 +17,7 @@ type ToolCall = {
 };
 export type NoteDocument = {
   BlockExternalMedia?: boolean;
+  AIPrivate?: boolean;
   Note: {
     NoteId: string;
     NotebookId: string;
@@ -24,6 +25,7 @@ export type NoteDocument = {
     Tags: string[];
     Usn: number;
     IsMarkdown: boolean;
+    IsPrivate?: boolean;
   };
   Content: string;
   Writable?: boolean;
@@ -75,7 +77,7 @@ const string = { type: "string" };
 export const harnessTools = [
   tool(
     "read_note",
-    "Read authorized note text. start/count are Unicode code points. Current note reads are allowed. Other notes require user authorization.",
+    "Read authorized note text. start/count are Unicode code points. Private notes always require a separate user confirmation for each read, regardless of authorization mode.",
     {
       noteId: string,
       start: { type: "integer", minimum: 0 },
@@ -143,6 +145,8 @@ export class AIHarness {
   readonly conversationId: string;
   readonly messages: HarnessMessage[] = [];
   private readonly read = new Map<string, NoteDocument>();
+  private readonly readIDs = new Set<string>();
+  private readonly privateReadIDs = new Set<string>();
   readonly changes: Change[] = [];
   pendingWrite?: { payload: Params; change: Change; toolCallId?: string };
   private currentToolCallId = "";
@@ -156,19 +160,29 @@ export class AIHarness {
       messages: HarnessMessage[];
       changes?: Change[];
       pendingWrite?: { payload: Params; change: Change; toolCallId?: string };
+      privateReadIDs?: string[];
+      readIDs?: string[];
     },
   ) {
     this.conversationId = state?.conversationId || objectId();
     if (state) {
       this.pendingWrite = state.pendingWrite;
       if (Array.isArray(state.changes)) this.changes.push(...state.changes);
-      this.messages.push(...state.messages);
+      // Older snapshots did not record which notes contributed tool results.
+      // Do not replay unverified content after a note becomes private.
+      const history = state.readIDs || !state.messages.some((m) => m.role === "tool")
+        ? state.messages : [];
+      this.messages.push(...history);
+      for (const id of state.privateReadIDs || [])
+        if (/^[a-f\d]{24}$/.test(id)) this.privateReadIDs.add(id);
+      for (const id of state.readIDs || state.privateReadIDs || [])
+        if (/^[a-f\d]{24}$/.test(id)) this.readIDs.add(id);
       const completed = new Set(
         this.messages
           .filter((m) => m.role === "tool")
           .map((m) => m.tool_call_id),
       );
-      for (const message of state.messages)
+      for (const message of history)
         for (const call of message.tool_calls || [])
           if (!completed.has(call.id))
             this.messages.push({
@@ -186,6 +200,8 @@ export class AIHarness {
       messages: this.messages,
       changes: this.changes,
       pendingWrite: this.pendingWrite,
+      privateReadIDs: [...this.privateReadIDs],
+      readIDs: [...this.readIDs],
     };
   }
   invalidate(noteId: string) {
@@ -205,6 +221,8 @@ export class AIHarness {
     // replaces its conversation branch, and fresh reads must see current data.
     this.messages.splice(index);
     this.read.clear();
+    this.privateReadIDs.clear();
+    this.readIDs.clear();
     this.currentToolCallId = "";
     return true;
   }
@@ -216,6 +234,17 @@ export class AIHarness {
     metadata: unknown,
   ) {
     if (this.pendingWrite) throw new Error("aiWriteUncertain");
+    // Existing tool results are sent again on the next model request.
+    // Confirm every private note before replaying that conversation history.
+    for (const id of this.readIDs) {
+      const latest = await this.request("/web/document", { noteId: id }, { signal }) as NoteDocument;
+      if (latest.AIPrivate && !(await this.ui.authorize(`private:${id}`, true)))
+        throw new Error("permissionDenied");
+    }
+    if ((metadata as { private?: boolean })?.private &&
+        !this.readIDs.has(this.currentId) &&
+        !(await this.ui.authorize(`private:${this.currentId}`, true)))
+      throw new Error("permissionDenied");
     if (!this.messages.length)
       this.messages.push({
         role: "system",
@@ -302,6 +331,12 @@ export class AIHarness {
       { signal },
     )) as NoteDocument;
     if (doc.Note?.NoteId !== id) throw new Error("aiInvalidTask");
+    if (doc.AIPrivate) {
+      if (!(await this.ui.authorize(`private:${id}`, true)))
+        throw new Error("permissionDenied");
+      this.privateReadIDs.add(id);
+    }
+    this.readIDs.add(id);
     doc.Note.Tags = doc.Note.Tags || [];
     doc.Content = doc.Content || "";
     this.read.set(id, doc);
@@ -478,7 +513,12 @@ export class AIHarness {
         throw new Error("permissionDenied");
       signal.throwIfAborted();
       const boot = await this.request("/web/bootstrap", undefined, { signal });
-      if (name === "list_notebooks") return boot.Notebooks;
+      if (name === "list_notebooks") {
+        const visible = (books: any[]): any[] => (books || [])
+          .filter((book: any) => !book.IsPrivate)
+          .map((book: any) => ({ ...book, Subs: visible(book.Subs || []) }));
+        return visible(boot.Notebooks || []);
+      }
       if (
         typeof args.query !== "string" ||
         args.query.length > 200 ||
@@ -491,7 +531,16 @@ export class AIHarness {
         { key: args.query, page: args.page ?? 1, trash: false, sort: "Title" },
         { signal },
       );
-      return notes.map((note: any) => ({
+      const privateBooks = new Set<string>();
+      const visit = (books: any[], inherited = false) => {
+        for (const book of books || []) {
+          const hidden = inherited || !!book.IsPrivate;
+          if (hidden) privateBooks.add(book.NotebookId);
+          visit(book.Subs || [], hidden);
+        }
+      };
+      visit(boot.Notebooks || []);
+      return notes.filter((note: any) => !note.IsPrivate && !privateBooks.has(note.NotebookId)).map((note: any) => ({
         noteId: note.NoteId,
         title: note.Title,
         notebookId: note.NotebookId,

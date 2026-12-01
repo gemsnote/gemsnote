@@ -119,6 +119,14 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "private-notes-and-notebooks", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(`ALTER TABLE notebooks ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;
+				ALTER TABLE notes ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false`)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

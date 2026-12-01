@@ -416,6 +416,7 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 		//		ImgSrc:     noteOrContent.ImgSrc,
 		IsBlog:             noteOrContent.IsBlog,
 		IsStar:             noteOrContent.IsStar,
+		IsPrivate:          noteOrContent.IsPrivate,
 		IsMarkdown:         noteOrContent.IsMarkdown,
 		BlockExternalMedia: c.requestedMediaPolicy(),
 		AttachNum:          attachNum,

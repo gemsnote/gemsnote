@@ -120,6 +120,8 @@ function permissionAnswer(allowed: boolean) {
   permission.value = undefined;
 }
 function permissionLabel(description: string) {
+  if (description.startsWith("private:"))
+    return tr("私有笔记 · 本次读取需单独授权", "Private note · confirm this read separately") + " · " + description.slice(8);
   if (description === "list_notebooks")
     return tr("笔记本列表", "Notebook list");
   if (description === "search_notes")
@@ -504,8 +506,10 @@ onBeforeUnmount(() => {
           <p>
             {{
               tr(
-                permission.always ? "允许执行此操作？" : "允许读取以下内容？",
-                permission.always
+                permission.description.startsWith('private:') ? "允许 AI 本次读取私有笔记？" : permission.always ? "允许执行此操作？" : "允许读取以下内容？",
+                permission.description.startsWith('private:')
+                  ? "Allow AI to read this private note now?"
+                  : permission.always
                   ? "Allow this operation?"
                   : "Allow reading this content?",
               )

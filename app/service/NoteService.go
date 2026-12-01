@@ -279,6 +279,7 @@ func (this *NoteService) ToApiNote(note *info.Note, files []info.NoteFile) info.
 		BlockExternalMedia: note.BlockExternalMedia,
 		IsBlog:             note.IsBlog,
 		IsStar:             note.IsStar,
+		IsPrivate:          note.IsPrivate,
 		IsTrash:            note.IsTrash,
 		IsDeleted:          note.IsDeleted,
 		Usn:                note.Usn,
@@ -853,6 +854,38 @@ func (this *NoteService) UpdateTags(noteId string, userId string, tags []string)
 
 func (this *NoteService) SetStar(userId, noteId string, starred bool) bool {
 	return db.UpdateByIdAndUserIdMap(db.Notes, noteId, userId, bson.M{"IsStar": starred, "Usn": userService.IncrUsn(userId)})
+}
+
+func (this *NoteService) SetPrivate(userId, noteId string, private bool, expectedUsn int) bool {
+	note := this.GetNote(noteId, userId)
+	if note.NoteId == "" || note.IsDeleted || note.IsTrash || note.Usn != expectedUsn {
+		return false
+	}
+	if note.IsPrivate == private {
+		return true
+	}
+	return db.UpdateByQMap(db.Notes, bson.M{"_id": note.NoteId, "UserId": note.UserId, "Usn": note.Usn}, bson.M{"IsPrivate": private, "Usn": userService.IncrUsn(userId)})
+}
+
+// AIPrivate includes the note's containing notebook and every ancestor.
+// Missing or cyclic notebook ancestry is treated as private.
+func (this *NoteService) AIPrivate(note info.Note) bool {
+	if note.IsPrivate {
+		return true
+	}
+	seen := map[bson.ObjectId]bool{}
+	for id := note.NotebookId; id != ""; {
+		if seen[id] {
+			return true
+		}
+		seen[id] = true
+		book := notebookService.GetNotebookById(id.Hex())
+		if book.NotebookId == "" || book.UserId != note.UserId || book.IsDeleted || book.IsPrivate {
+			return true
+		}
+		id = book.ParentNotebookId
+	}
+	return false
 }
 
 func (this *NoteService) ToBlog(userId, noteId string, isBlog, isTop bool) bool {
