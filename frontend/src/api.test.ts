@@ -26,6 +26,18 @@ describe('interface language',()=>{
  })
 })
 describe('API2 adapter',()=>{
+ it.each(['note','notebook'])('sends %s privacy updates as typed JSON',async(kind)=>{
+  const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({Ok:true,Usn:8})});vi.stubGlobal('fetch',fetch)
+  for(const privateValue of [true,false]){
+   const payload={[`${kind}Id`]:'507f1f77bcf86cd799439011',private:privateValue,usn:7}
+   await request(`/${kind}/private`,payload)
+   const [url,options]=fetch.mock.calls.at(-1)!
+   expect(url).toBe(`/api2/${kind}/private`)
+   expect(options.method).toBe('POST')
+   expect(options.headers['Content-Type']).toBe('application/json')
+   expect(JSON.parse(options.body)).toEqual(payload)
+  }
+ })
  it('does not clear a new account token when an old request expires',async()=>{
   let token='old-token';vi.stubGlobal('sessionStorage',{getItem:()=>token,setItem:(_key:string,value:string)=>{token=value},removeItem:()=>{token=''}})
   let resolve!:(value:any)=>void;vi.stubGlobal('fetch',()=>new Promise(r=>{resolve=r}))
