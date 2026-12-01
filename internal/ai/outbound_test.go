@@ -36,6 +36,37 @@ func TestOutboundRejectsPrivateDNSAndMetadata(t *testing.T) {
 	}
 }
 
+func TestTrustedFakeIPModeOnlyForPublicHTTPSOrigins(t *testing.T) {
+	fake := netip.MustParseAddr("198.18.0.163")
+	for _, test := range []struct {
+		name    string
+		policy  OutboundPolicy
+		private bool
+		scheme  string
+		want    bool
+	}{
+		{"default refuses", OutboundPolicy{}, false, "https", false},
+		{"public https opt in", OutboundPolicy{AllowFakeIP: true}, false, "https", true},
+		{"public http refuses", OutboundPolicy{AllowFakeIP: true}, false, "http", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.policy.permittedAddress(fake, test.private, test.scheme); got != test.want {
+				t.Fatalf("got %v want %v", got, test.want)
+			}
+		})
+	}
+	p := OutboundPolicy{AllowFakeIP: true, Origins: []string{"https://api.deepseek.com"}}
+	if _, _, err := p.Validate("https://unlisted.example"); err != ErrEndpoint {
+		t.Fatal("fake-IP mode bypassed origin allowlist")
+	}
+	for _, raw := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.100.100.200"} {
+		ip, err := netip.ParseAddr(raw)
+		if err == nil && p.permittedAddress(ip, false, "https") {
+			t.Fatalf("permitted private address %s", raw)
+		}
+	}
+}
+
 func TestPrivateModelRequiresOperatorOptInAndRejectsRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://169.254.169.254", 302) }))
 	defer server.Close()

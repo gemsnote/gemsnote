@@ -1,0 +1,783 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { RouterLink } from "vue-router";
+import { captureAIClient, type AIRequest } from "../ai";
+import type { Params } from "../api";
+import {
+  AIHarness,
+  type Authorization,
+  type Change,
+  type NoteDocument,
+} from "../aiHarness";
+import { errorMessage } from "../errors";
+import { language } from "../i18n";
+import { confirmAction } from "../dialogs";
+
+const props = defineProps<{
+  noteId: string;
+  accountId: string;
+  metadata: unknown;
+  prepare: () => Promise<unknown>;
+  changed: (id: string) => Promise<void>;
+  save: (
+    payload: Params,
+    signal: AbortSignal,
+    request: AIRequest,
+  ) => Promise<NoteDocument>;
+}>();
+const tr = (zh: string, en: string) => (language.value === "en-US" ? en : zh);
+const client = captureAIClient();
+const expanded = ref(false),
+  busy = ref(false),
+  problem = ref(""),
+  prompt = ref(""),
+  selected = ref(""),
+  mode = ref<Authorization>("ask");
+const profiles = ref<
+  {
+    id: string;
+    label: string;
+    model: string;
+    version: number;
+    default: boolean;
+  }[]
+>([]);
+const messages = ref<{ role: string; text: string }[]>([]),
+  phase = ref(""),
+  diff = ref<Change>(),
+  reviewing = ref(false);
+const editingIndex = ref(-1),
+  editDraft = ref("");
+const permission = ref<{ description: string; always: boolean }>(),
+  remember = ref(false);
+const streaming = ref("");
+const pendingSave = ref(false);
+let disposed = false,
+  controller: AbortController | undefined;
+let answerPermission: ((value: boolean | "session") => void) | undefined,
+  answerReview: ((value: boolean) => void) | undefined;
+const grants = new Set<string>();
+const phaseText = computed(
+  () =>
+    (
+      ({
+        thinking: tr("正在处理…", "Thinking…"),
+        read_note: tr("读取笔记", "Reading note"),
+        search_notes: tr("搜索笔记", "Searching notes"),
+        list_notebooks: tr("读取笔记本列表", "Listing notebooks"),
+        edit_note: tr("编辑笔记", "Editing note"),
+        copy_content: tr("复制内容", "Copying content"),
+        create_note: tr("创建笔记", "Creating note"),
+        move_note: tr("移动笔记", "Moving note"),
+        delete_note: tr("删除笔记", "Deleting note"),
+        share_note: tr("共享笔记", "Sharing note"),
+      }) as Record<string, string>
+    )[phase.value] || "",
+);
+
+function stop() {
+  controller?.abort();
+  answerPermission?.(false);
+  answerPermission = undefined;
+  permission.value = undefined;
+  answerReview?.(false);
+  answerReview = undefined;
+  reviewing.value = false;
+}
+function collapse() {
+  stop();
+  expanded.value = false;
+}
+async function open() {
+  expanded.value = true;
+  problem.value = "";
+  try {
+    const result = await client.request("/ai/profiles");
+    if (disposed) return;
+    profiles.value = result.Profiles;
+    if (!selected.value)
+      selected.value =
+        (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
+    activeProfile = selected.value;
+  } catch (error) {
+    if (!disposed) problem.value = errorMessage(error);
+  }
+}
+function authorize(description: string, always = false): Promise<boolean> {
+  if (!always && grants.has(description)) return Promise.resolve(true);
+  remember.value = false;
+  permission.value = { description, always };
+  return new Promise((resolve) => {
+    answerPermission = (value) => {
+      if (value === "session" && !always) grants.add(description);
+      resolve(!!value);
+    };
+  });
+}
+function permissionAnswer(allowed: boolean) {
+  answerPermission?.(allowed && remember.value ? "session" : allowed);
+  answerPermission = undefined;
+  permission.value = undefined;
+}
+function permissionLabel(description: string) {
+  if (description === "list_notebooks")
+    return tr("笔记本列表", "Notebook list");
+  if (description === "search_notes")
+    return tr("可访问笔记的标题搜索", "Search titles of accessible notes");
+  try {
+    const item = JSON.parse(description);
+    const operation = (
+      {
+        move_note: tr("移动笔记", "Move note"),
+        delete_note: tr("移入回收站", "Move to trash"),
+        share_note: tr("共享笔记", "Share note"),
+      } as Record<string, string>
+    )[item.operation];
+    if (item.operation === "delete_note" && item.noteId === props.noteId)
+      return (
+        operation +
+        " · " +
+        item.note +
+        " · " +
+        tr(
+          "将关闭当前笔记和对话",
+          "This closes the current note and conversation",
+        )
+      );
+    if (operation)
+      return [operation, item.note, item.notebookId, item.username]
+        .filter(Boolean)
+        .join(" · ");
+  } catch {}
+  return tr("笔记 ", "Note ") + description;
+}
+async function review(change: Change) {
+  diff.value = change;
+  await nextTick();
+  if (mode.value === "full") return true;
+  reviewing.value = true;
+  return new Promise<boolean>((resolve) => {
+    answerReview = resolve;
+  });
+}
+function reviewAnswer(allowed: boolean) {
+  answerReview?.(allowed);
+  answerReview = undefined;
+  reviewing.value = false;
+}
+const ui = {
+  authorize,
+  review,
+  beforeWrite: () => props.prepare(),
+  changed: async (id: string) => {
+    await props.changed(id);
+    if (diff.value) diff.value = { ...diff.value };
+  },
+  save: (payload: Params, signal: AbortSignal) =>
+    props.save(payload, signal, client.request),
+  proxy: client.proxy,
+  checkpoint: persist,
+  warning: () => {
+    problem.value = tr(
+      "笔记已保存，界面刷新尚未完成，请重新打开笔记。",
+      "The note was saved. Reopen it to refresh the displayed content.",
+    );
+  },
+  partial: (text: string) => {
+    if (!disposed) streaming.value += text;
+  },
+  status: (text: string) => {
+    if (!disposed) {
+      phase.value = text;
+      if (text === "thinking") streaming.value = "";
+    }
+  },
+  message: (text: string) => {
+    if (!disposed) {
+      streaming.value = "";
+      messages.value.push({ role: "assistant", text });
+    }
+  },
+};
+let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
+let activeProfile = "";
+const cacheKey = `gemsnote:ai-harness:${props.accountId}:${props.noteId}`;
+try {
+  const stored = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
+  if (
+    stored &&
+    /^[a-f\d]{24}$/.test(stored.state?.conversationId) &&
+    Array.isArray(stored.state.messages) &&
+    stored.state.messages.length <= 100 &&
+    Array.isArray(stored.messages)
+  ) {
+    harness = new AIHarness(
+      client.request,
+      props.noteId,
+      ui,
+      () => mode.value,
+      stored.state,
+    );
+    messages.value = stored.messages;
+    diff.value = harness.changes.at(-1);
+    if (harness.pendingWrite) {
+      pendingSave.value = true;
+      diff.value = harness.pendingWrite.change;
+    }
+    selected.value = stored.profile || "";
+  }
+} catch {}
+activeProfile = selected.value;
+async function changeModel() {
+  if (
+    harness.messages.length &&
+    !(await confirmAction(
+      tr(
+        "切换模型会开始新对话，是否继续？",
+        "Switching models starts a new conversation. Continue?",
+      ),
+    ))
+  ) {
+    selected.value = activeProfile;
+    return;
+  }
+  activeProfile = selected.value;
+  clear();
+}
+function persist() {
+  pendingSave.value = !!harness.pendingWrite;
+  try {
+    sessionStorage.setItem(
+      cacheKey,
+      JSON.stringify({
+        state: harness.snapshot(),
+        messages: messages.value,
+        profile: selected.value,
+      }),
+    );
+  } catch {
+    problem.value = tr(
+      "浏览器无法缓存 AI 会话，刷新后可能无法恢复对话。",
+      "The browser could not cache this AI conversation. Reloading may lose the conversation.",
+    );
+  }
+}
+async function runText(text: string, fromIndex = -1) {
+  if (busy.value || pendingSave.value || !text.trim() || !selected.value)
+    return;
+  const profile = profiles.value.find((p) => p.id === selected.value);
+  if (!profile) return;
+  busy.value = true;
+  problem.value = "";
+  controller = new AbortController();
+  try {
+    await props.prepare();
+    controller.signal.throwIfAborted();
+    if (fromIndex >= 0) {
+      const ordinal =
+        messages.value
+          .slice(0, fromIndex + 1)
+          .filter((item) => item.role === "user").length - 1;
+      if (
+        messages.value[fromIndex]?.role !== "user" ||
+        !harness.rewindToUser(ordinal)
+      )
+        throw new Error("aiInvalidTask");
+      messages.value.splice(fromIndex);
+      grants.clear();
+      diff.value = harness.changes.at(-1);
+      editingIndex.value = -1;
+    } else {
+      prompt.value = "";
+    }
+    messages.value.push({ role: "user", text });
+    await harness.run(text, profile, controller.signal, props.metadata);
+  } catch (error) {
+    if (!disposed && !controller.signal.aborted)
+      problem.value =
+        error instanceof Error && error.message === "aiWriteUncertain"
+          ? tr(
+              "保存结果尚未确认，请先核对或重试保存。",
+              "The save result is uncertain. Check the result or retry the save first.",
+            )
+          : errorMessage(error);
+  } finally {
+    persist();
+    busy.value = false;
+    phase.value = "";
+    controller = undefined;
+  }
+}
+function send() {
+  void runText(prompt.value);
+}
+function editMessage(index: number) {
+  if (busy.value || pendingSave.value || messages.value[index]?.role !== "user")
+    return;
+  editingIndex.value = index;
+  editDraft.value = messages.value[index].text;
+}
+function submitEdit(index: number) {
+  if (editingIndex.value !== index) return;
+  void runText(editDraft.value, index);
+}
+function resend(index: number) {
+  const text = messages.value[index]?.text;
+  if (text) void runText(text, index);
+}
+function keydown(event: KeyboardEvent) {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
+    return;
+  event.preventDefault();
+  if (event.altKey) {
+    const input = event.target as HTMLTextAreaElement,
+      start = input.selectionStart,
+      end = input.selectionEnd;
+    prompt.value =
+      prompt.value.slice(0, start) + "\n" + prompt.value.slice(end);
+    void nextTick(() => input.setSelectionRange(start + 1, start + 1));
+    return;
+  }
+  void send();
+}
+function clear() {
+  if (harness.pendingWrite) {
+    problem.value = tr(
+      "请先处理待确认的保存结果。",
+      "Resolve the pending save first.",
+    );
+    return;
+  }
+  stop();
+  messages.value = [];
+  editingIndex.value = -1;
+  streaming.value = "";
+  diff.value = undefined;
+  grants.clear();
+  mode.value = "ask";
+  harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
+  persist();
+}
+async function recoverSave(retry: boolean) {
+  if (busy.value) return;
+  busy.value = true;
+  problem.value = "";
+  controller = new AbortController();
+  try {
+    await harness.recoverWrite(retry, controller.signal);
+    if (diff.value) diff.value = { ...diff.value };
+  } catch (error) {
+    if (!controller.signal.aborted)
+      problem.value =
+        error instanceof Error && error.message === "aiWriteUncertain"
+          ? tr(
+              "尚未确认保存成功，可重试同一保存请求。",
+              "The save is still unconfirmed. You can retry the same save request.",
+            )
+          : errorMessage(error);
+  } finally {
+    persist();
+    busy.value = false;
+    controller = undefined;
+  }
+}
+async function undo() {
+  const change = harness.changes.at(-1);
+  if (!change?.saved || busy.value) return;
+  busy.value = true;
+  problem.value = "";
+  try {
+    await props.prepare();
+    const latest = await client.request("/web/document", {
+      noteId: change.saved.Note.NoteId,
+    });
+    if (latest.Note.Usn !== change.saved.Note.Usn)
+      throw new Error("aiNoteChanged");
+    const before = change.before;
+    await props.save(
+      {
+        noteId: before.Note.NoteId,
+        notebookId: before.Note.NotebookId,
+        title: before.Note.Title,
+        content: before.Content,
+        tags: before.Note.Tags.join(","),
+        isMarkdown: before.Note.IsMarkdown,
+        usn: latest.Note.Usn,
+        blockExternalMedia: true,
+      },
+      new AbortController().signal,
+      client.request,
+    );
+    harness.changes.pop();
+    harness.invalidate(before.Note.NoteId);
+    await props.changed(before.Note.NoteId);
+    diff.value = undefined;
+    persist();
+  } catch (error) {
+    problem.value = errorMessage(error);
+  } finally {
+    busy.value = false;
+  }
+}
+onBeforeUnmount(() => {
+  disposed = true;
+  stop();
+  persist();
+  client.close();
+});
+</script>
+
+<template>
+  <aside class="web-ai" :class="{ expanded }">
+    <button
+      v-if="!expanded"
+      class="ai-toggle"
+      :aria-label="tr('AI 助手', 'AI assistant')"
+      @click="open"
+    >
+      AI
+    </button>
+    <section v-else role="region" :aria-label="tr('AI 助手', 'AI assistant')">
+      <div class="divider">
+        <button
+          class="close"
+          :aria-label="tr('收起', 'Close')"
+          @click="collapse"
+        >
+          ×
+        </button>
+      </div>
+      <div class="conversation" aria-live="polite">
+        <RouterLink v-if="!profiles.length && !busy" to="/user/account">{{
+          tr("前往账号配置 AI 模型", "Configure an AI model in Account")
+        }}</RouterLink>
+        <article
+          v-for="(item, index) in messages"
+          :key="index"
+          :class="item.role"
+        >
+          <div v-if="item.role === 'user'" class="message-actions">
+            <button
+              type="button"
+              :disabled="busy || pendingSave"
+              :aria-label="tr('编辑消息', 'Edit message')"
+              :title="tr('编辑消息', 'Edit message')"
+              @click="editMessage(index)"
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              :disabled="busy || pendingSave"
+              :aria-label="tr('重发消息', 'Resend message')"
+              :title="tr('重发消息', 'Resend message')"
+              @click="resend(index)"
+            >
+              ↻
+            </button>
+          </div>
+          <div v-if="editingIndex === index" class="message-edit">
+            <textarea
+              v-model="editDraft"
+              :aria-label="tr('编辑已发送消息', 'Edit sent message')"
+              maxlength="32000"
+              :disabled="busy"
+            />
+            <div>
+              <button type="button" @click="editingIndex = -1">
+                {{ tr("取消", "Cancel") }}
+              </button>
+              <button
+                type="button"
+                :disabled="busy || !editDraft.trim()"
+                @click="submitEdit(index)"
+              >
+                {{ tr("发送修改", "Send edit") }}
+              </button>
+            </div>
+          </div>
+          <pre v-else>{{ item.text }}</pre>
+        </article>
+        <pre v-if="streaming">{{ streaming }}</pre>
+        <p v-if="phaseText" class="status">{{ phaseText }}</p>
+        <div v-if="permission" class="permission">
+          <p>
+            {{
+              tr(
+                permission.always ? "允许执行此操作？" : "允许读取以下内容？",
+                permission.always
+                  ? "Allow this operation?"
+                  : "Allow reading this content?",
+              )
+            }}
+          </p>
+          <pre>{{ permissionLabel(permission.description) }}</pre>
+          <label v-if="!permission.always"
+            ><input v-model="remember" type="checkbox" />{{
+              tr("本会话允许", "Allow for this conversation")
+            }}</label
+          >
+          <button @click="permissionAnswer(false)">
+            {{ tr("拒绝", "Deny") }}</button
+          ><button @click="permissionAnswer(true)">
+            {{ tr("允许", "Allow") }}
+          </button>
+        </div>
+        <div v-if="diff" class="changes">
+          <strong>{{ tr("修改差异", "Changes") }}</strong>
+          <small v-if="diff.saved">{{ tr("已保存", "Saved") }}</small>
+          <div
+            v-for="field in ['title', 'content', 'tags'] as const"
+            :key="field"
+          >
+            <details
+              v-if="
+                JSON.stringify(
+                  field === 'content'
+                    ? diff.before.Content
+                    : field === 'title'
+                      ? diff.before.Note.Title
+                      : diff.before.Note.Tags,
+                ) !== JSON.stringify(diff.after[field])
+              "
+              open
+            >
+              <summary>
+                {{
+                  field === "title"
+                    ? tr("标题", "Title")
+                    : field === "content"
+                      ? tr("正文", "Content")
+                      : tr("标签", "Tags")
+                }}
+              </summary>
+              <div class="diff">
+                <pre>{{
+                  field === "content"
+                    ? diff.before.Content
+                    : field === "title"
+                      ? diff.before.Note.Title
+                      : diff.before.Note.Tags.join(", ")
+                }}</pre>
+                <pre>{{
+                  Array.isArray(diff.after[field])
+                    ? (diff.after[field] as string[]).join(", ")
+                    : diff.after[field]
+                }}</pre>
+              </div>
+            </details>
+          </div>
+          <div v-if="reviewing">
+            <button @click="reviewAnswer(false)">
+              {{ tr("拒绝", "Reject") }}</button
+            ><button @click="reviewAnswer(true)">
+              {{ tr("接受并保存", "Accept and save") }}
+            </button>
+          </div>
+        </div>
+        <p v-if="problem" role="alert" class="error">{{ problem }}</p>
+        <div v-if="pendingSave && !busy" class="permission">
+          <button @click="recoverSave(false)">
+            {{ tr("核对保存结果", "Check save result") }}
+          </button>
+          <button @click="recoverSave(true)">
+            {{ tr("重试保存", "Retry save") }}
+          </button>
+          <button
+            @click="
+              harness.discardPending();
+              problem = '';
+            "
+          >
+            {{ tr("放弃重试", "Discard retry") }}
+          </button>
+        </div>
+      </div>
+      <form @submit.prevent="send">
+        <textarea
+          v-model="prompt"
+          maxlength="32000"
+          :disabled="busy || !profiles.length || pendingSave"
+          :aria-label="tr('给 AI 的消息', 'Message to AI')"
+          @keydown="keydown"
+        />
+        <div class="options">
+          <select
+            v-model="selected"
+            :disabled="busy || pendingSave"
+            :aria-label="tr('模型', 'Model')"
+            @change="changeModel"
+          >
+            <option
+              v-for="profile in profiles"
+              :key="profile.id"
+              :value="profile.id"
+            >
+              {{ profile.label }} · {{ profile.model }}
+            </option>
+          </select>
+          <select v-model="mode" :aria-label="tr('授权', 'Authorization')">
+            <option value="ask">{{ tr("每次询问", "Ask each time") }}</option>
+            <option value="read">{{ tr("授权只读", "Allow reading") }}</option>
+            <option value="full">{{ tr("完全授权", "Full access") }}</option>
+          </select>
+          <button v-if="busy" type="button" @click="stop">
+            {{ tr("停止", "Stop") }}
+          </button>
+          <button v-else type="button" @click="clear">
+            {{ tr("清空", "Clear") }}
+          </button>
+          <button v-if="diff?.saved && !busy" type="button" @click="undo">
+            {{ tr("撤销修改", "Undo change") }}
+          </button>
+        </div>
+      </form>
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.web-ai {
+  position: absolute;
+  right: 1rem;
+  bottom: 3rem;
+  z-index: 20;
+}
+.ai-toggle {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #193b35;
+  color: white;
+}
+.web-ai.expanded {
+  position: static;
+  flex-shrink: 0;
+  background: white;
+  color: #193b35;
+}
+.web-ai section {
+  display: flex;
+  flex-direction: column;
+  height: 55vh;
+  min-height: 300px;
+  max-height: 85vh;
+  resize: vertical;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.divider {
+  border-top: 1px solid #b7c7c0;
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.close {
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  padding: 0 0.5rem;
+}
+.conversation {
+  flex: 1;
+  min-height: 6rem;
+  overflow: auto;
+  padding: 0.35rem;
+}
+.conversation article {
+  position: relative;
+  margin: 0 0 0.35rem;
+}
+.conversation pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  margin: 0;
+}
+.user {
+  background: #e9eee8;
+  padding: 0.28rem 0.35rem;
+  border-radius: 0.35rem;
+}
+.user > pre {
+  padding-right: 3.2rem;
+  min-height: 1.4rem;
+}
+.message-actions {
+  position: absolute;
+  top: 0.16rem;
+  right: 0.2rem;
+  display: flex;
+  gap: 0.1rem;
+}
+.message-actions button {
+  border: 0;
+  background: transparent;
+  color: #315d50;
+  padding: 0.08rem 0.2rem;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.message-edit textarea {
+  height: 3.2rem;
+}
+.message-edit > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+form {
+  padding: 0.35rem;
+  border-top: 1px solid #ddd;
+}
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: 3.2rem;
+  resize: vertical;
+}
+.options {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.options select {
+  font-size: inherit;
+  max-width: 55%;
+}
+.permission,
+.changes {
+  border: 1px solid #b7c7c0;
+  padding: 0.35rem;
+  margin: 0.35rem 0;
+}
+.permission input {
+  width: auto;
+}
+.diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+}
+.diff pre:first-child {
+  background: #fceeed;
+}
+.diff pre:last-child {
+  background: #e9f4ec;
+}
+.error {
+  color: #b42318;
+}
+.status {
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .diff {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

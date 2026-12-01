@@ -19,7 +19,27 @@ export function captureAIClient(){
   try{const result=await apiRequest(path,params,{...options,authToken:token,signal:pending.signal});if(!current())throw new ApiError('NOTLOGIN');return result}
   finally{lifecycle.signal.removeEventListener('abort',abort);options?.signal?.removeEventListener('abort',abort)}
  }
- return {request,close(){closed=true;lifecycle.abort()},async cancel(id:string){
+ return {request,async proxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal){
+  if(!current())throw new ApiError('NOTLOGIN')
+  const pending=new AbortController(),abort=()=>pending.abort()
+  lifecycle.signal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',abort,{once:true})
+  if(lifecycle.signal.aborted||signal.aborted)abort()
+  try{
+   const response=await fetch('/api2/ai/proxy',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream','Accept-Language':language.value,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(params),signal:pending.signal,credentials:'same-origin'}).catch((error:unknown)=>{if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('networkUnavailable')})
+   if(!response.ok){const data=await response.json().catch(()=>null);throw new ApiError(data?.Msg||'aiProviderUnavailable')}
+   if(!response.body)throw new ApiError('aiEventsUnavailable')
+   let result:any
+   await readAIEvents(response.body,event=>{
+    if(!current())throw new ApiError('NOTLOGIN')
+    if(event.type==='delta')onText(String(event.data.text||''))
+    if(event.type==='error')throw new ApiError(event.data.code||'aiProviderUnavailable')
+    if(event.type==='result')result=event.data
+   },pending.signal).catch((error:unknown)=>{if(error instanceof ApiError||(error instanceof Error&&error.name==='AbortError'))throw error;throw new ApiError('aiEventsUnavailable')})
+   pending.signal.throwIfAborted()
+   if(!result)throw new ApiError('aiEventsUnavailable')
+   return {Result:result}
+  }finally{lifecycle.signal.removeEventListener('abort',abort);signal.removeEventListener('abort',abort)}
+ },close(){closed=true;lifecycle.abort()},async cancel(id:string){
   if(!/^[a-f\d]{24}$/i.test(id))throw new ApiError('aiInvalidTask')
   const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),3000)
   try{await apiRequest(`/ai/runs/${id}/cancel`,{},{authToken:token,signal:timeout.signal})}finally{clearTimeout(timer)}

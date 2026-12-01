@@ -1,0 +1,259 @@
+import { chromium, expect } from "@playwright/test";
+import { preview } from "vite";
+import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+const server = await preview({
+  root: fileURLToPath(new URL("..", import.meta.url)),
+  configFile: false,
+  preview: { host: "127.0.0.1", port: 0 },
+});
+const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+const executablePath = ["/usr/bin/chromium", "/usr/bin/google-chrome"].find(
+  existsSync,
+);
+const browser = await chromium.launch({
+  headless: true,
+  ...(executablePath ? { executablePath } : {}),
+});
+try {
+  const page = await browser.newPage({
+      viewport: { width: 1400, height: 1000 },
+    }),
+    errors = [];
+  await page.addInitScript(() => {
+    localStorage.setItem("gemsnote:language", "zh-CN");
+    sessionStorage.setItem("gemsnote:api2-token", "fixture-token");
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  const owner = "507f1f77bcf86cd799439011",
+    id = "507f1f77bcf86cd799439012",
+    book = "507f1f77bcf86cd799439013",
+    profile = "507f1f77bcf86cd799439014";
+  let doc = {
+      Note: {
+        NoteId: id,
+        UserId: owner,
+        NotebookId: book,
+        Title: "Original",
+        Tags: [],
+        Usn: 1,
+        IsMarkdown: true,
+      },
+      Content: "Original body",
+      Writable: true,
+    },
+    calls = 0,
+    saves = 0,
+    dropNextSave = false;
+  await page.route("**/api2/**", async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    let data = { Ok: true };
+    if (path === "/api2/bootstrap")
+      data = {
+        User: { UserId: owner, Username: "fixture" },
+        AI: { Configured: true, Available: false },
+        Notebooks: [{ NotebookId: book, Title: "Book", NumberNotes: 1 }],
+        Tags: [],
+        SharedNotebooks: {},
+      };
+    else if (path === "/api2/notes") data = [doc.Note];
+    else if (path === "/api2/document") data = doc;
+    else if (path === "/api2/attachments") data = [];
+    else if (path === "/api2/ai/profiles")
+      data = {
+        Ok: true,
+        Profiles: [
+          {
+            id: profile,
+            label: "Model",
+            model: "fixture",
+            version: 1,
+            default: true,
+          },
+        ],
+      };
+    else if (path === "/api2/ai/proxy") {
+      const body = req.postDataJSON();
+      calls++;
+      const step = body.messages.filter((m) => m.role === "tool").length;
+      const tool =
+        step === 0
+          ? { name: "read_note", args: { noteId: id } }
+          : step === 1
+            ? {
+                name: "edit_note",
+                args: {
+                  noteId: id,
+                  oldText: "Original body",
+                  newText: "Updated body",
+                },
+              }
+            : null;
+      data = {
+        Ok: true,
+        Result: {
+          message: {
+            role: "assistant",
+            content: tool ? "" : "Done",
+            ...(tool
+              ? {
+                  tool_calls: [
+                    {
+                      id: "call" + step,
+                      type: "function",
+                      function: {
+                        name: tool.name,
+                        arguments: JSON.stringify(tool.args),
+                      },
+                    },
+                  ],
+                }
+              : {}),
+          },
+          inputTokens: 20,
+          outputTokens: 10,
+        },
+      };
+    } else if (path === "/api2/save") {
+      const body = req.postDataJSON();
+      expect(body.usn).toBe(doc.Note.Usn);
+      saves++;
+      doc = {
+        ...doc,
+        BlockExternalMedia: true,
+        Content: body.content,
+        Note: { ...doc.Note, Title: body.title, Usn: doc.Note.Usn + 1 },
+      };
+      data = doc;
+      if (dropNextSave) {
+        dropNextSave = false;
+        await route.abort("failed");
+        return;
+      }
+    }
+    if (path === "/api2/ai/proxy")
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: "event: result\ndata: " + JSON.stringify(data.Result) + "\n\n",
+      });
+    else await route.fulfill({ json: data });
+  });
+  await page.goto(base + "/note/" + id);
+  await page.getByRole("button", { name: "AI 助手", exact: true }).click();
+  const panel = page.getByRole("region", { name: "AI 助手" });
+  const layout = await page.locator(".editor").evaluate((editor) => ({
+    note: editor.querySelector(".rendered").getBoundingClientRect().bottom,
+    panel: editor.querySelector(".web-ai section").getBoundingClientRect().top,
+  }));
+  expect(layout.note).toBeLessThanOrEqual(layout.panel);
+  const input = panel.getByRole("textbox", { name: "给 AI 的消息" });
+  await input.fill("line one");
+  await input.press("Alt+Enter");
+  await input.press("a");
+  await expect(input).toHaveValue("line one\na");
+  expect(calls).toBe(0);
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  expect(calls).toBe(0);
+  await input.press("Enter");
+  await expect(
+    panel.getByRole("button", { name: "接受并保存", exact: true }),
+  ).toBeVisible();
+  expect(saves).toBe(0);
+  expect(calls).toBe(2);
+  await panel.getByRole("button", { name: "接受并保存", exact: true }).click();
+  await expect(panel.getByText("Done", { exact: true })).toBeVisible();
+  expect(saves).toBe(1);
+  await panel.getByRole("button", { name: "撤销修改", exact: true }).click();
+  await expect.poll(() => doc.Content).toBe("Original body");
+  expect(saves).toBe(2);
+  await panel.getByRole("button", { name: "收起", exact: true }).click();
+  await page.getByRole("button", { name: "AI 助手", exact: true }).click();
+  await expect(panel.getByText("Done", { exact: true })).toBeVisible();
+  expect(calls).toBe(3);
+  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await panel
+    .getByRole("combobox", { name: "授权", exact: true })
+    .selectOption("full");
+  await input.fill("Edit with full access");
+  await input.press("Enter");
+  await expect(panel.getByText("Done", { exact: true })).toBeVisible();
+  expect(saves).toBe(3);
+  await expect(panel.locator(".changes")).toContainText("Original body");
+  await expect(panel.locator(".changes")).toContainText("Updated body");
+  await expect(
+    panel.getByRole("button", { name: "接受并保存", exact: true }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "撤销修改", exact: true }).click();
+  await expect.poll(() => doc.Content).toBe("Original body");
+  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await panel
+    .getByRole("combobox", { name: "授权", exact: true })
+    .selectOption("read");
+  await input.fill("Read-only authorization still asks before editing");
+  await input.press("Enter");
+  await expect(
+    panel.getByRole("button", { name: "接受并保存", exact: true }),
+  ).toBeVisible();
+  expect(saves).toBe(4);
+  await panel.getByRole("button", { name: "拒绝", exact: true }).click();
+  await expect(panel.getByText("Done", { exact: true })).toBeVisible();
+  expect(saves).toBe(4);
+  expect(errors).toEqual([]);
+  const beforeLostResponse = calls;
+  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await panel
+    .getByRole("combobox", { name: "授权", exact: true })
+    .selectOption("full");
+  dropNextSave = true;
+  await input.fill("Save with a lost response");
+  await input.press("Enter");
+  await expect(
+    panel.getByRole("button", { name: "核对保存结果", exact: true }),
+  ).toBeVisible();
+  expect(calls).toBe(beforeLostResponse + 2);
+  expect(doc.Content).toBe("Updated body");
+  const writesBeforeRecovery = saves;
+  await page.reload();
+  await page.getByRole("button", { name: "AI 助手", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "核对保存结果", exact: true })
+    .click();
+  await expect(
+    panel.getByRole("button", { name: "核对保存结果", exact: true }),
+  ).toHaveCount(0);
+  expect(saves).toBe(writesBeforeRecovery);
+  expect(calls).toBe(beforeLostResponse + 2);
+  await expect(input).toBeEnabled();
+  const lastUser = panel.locator("article.user").last();
+  await lastUser.getByRole("button", { name: "编辑消息" }).click();
+  await lastUser
+    .getByRole("textbox", { name: "编辑已发送消息" })
+    .fill("Edited message");
+  await lastUser.getByRole("button", { name: "取消" }).click();
+  await expect(lastUser).toContainText("Save with a lost response");
+  await lastUser.getByRole("button", { name: "编辑消息" }).click();
+  await lastUser
+    .getByRole("textbox", { name: "编辑已发送消息" })
+    .fill("Edited message");
+  const beforeEdit = calls;
+  await lastUser.getByRole("button", { name: "发送修改" }).click();
+  await expect(panel.locator("article.user").last()).toContainText(
+    "Edited message",
+  );
+  await expect.poll(() => calls).toBeGreaterThan(beforeEdit);
+  const beforeResend = calls;
+  await panel
+    .locator("article.user")
+    .last()
+    .getByRole("button", { name: "重发消息" })
+    .click();
+  await expect.poll(() => calls).toBeGreaterThan(beforeResend);
+  expect(errors).toEqual([]);
+  console.log(
+    "Web harness UI: Enter/Alt+Enter/composition, diff approval, undo, close/restore and no worker dependency passed",
+  );
+} finally {
+  await browser.close();
+  await server.close();
+}

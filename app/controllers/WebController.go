@@ -161,7 +161,8 @@ func (c Web) Save(noteId, notebookId, ownerId, title, content, tags string, isNe
 	return c.save(noteId, notebookId, ownerId, title, content, tags, isNew, isMarkdown, usn, time.Time{}, time.Time{})
 }
 
-func (c Web) save(noteId, notebookId, ownerId, title, content, tags string, isNew, isMarkdown bool, usn int, createdTime, updatedTime time.Time) revel.Result {
+func (c Web) save(noteId, notebookId, ownerId, title, content, tags string, isNew, isMarkdown bool, usn int, createdTime, updatedTime time.Time, mediaPolicy ...bool) revel.Result {
+	blockExternalMedia := len(mediaPolicy) > 0 && mediaPolicy[0]
 	unlock := service.BeginNoteContentMutation()
 	defer unlock()
 	if !bson.IsObjectIdHex(noteId) || (isNew && !bson.IsObjectIdHex(notebookId)) {
@@ -185,7 +186,7 @@ func (c Web) save(noteId, notebookId, ownerId, title, content, tags string, isNe
 		if noteService.GetNoteById(noteId).NoteId != "" {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "conflict"})
 		}
-		note := info.Note{NoteId: bson.ObjectIdHex(noteId), NotebookId: bson.ObjectIdHex(notebookId), UserId: bson.ObjectIdHex(ownerId), Title: title, Tags: tagList, IsMarkdown: isMarkdown}
+		note := info.Note{NoteId: bson.ObjectIdHex(noteId), NotebookId: bson.ObjectIdHex(notebookId), UserId: bson.ObjectIdHex(ownerId), Title: title, Tags: tagList, IsMarkdown: isMarkdown, BlockExternalMedia: blockExternalMedia}
 		// Import times represent instants, including their original precision.
 		note.CreatedTime, note.UpdatedTime = createdTime.In(time.Local), updatedTime.In(time.Local)
 		preserveTimes := !createdTime.IsZero() || !updatedTime.IsZero()
@@ -212,7 +213,7 @@ func (c Web) save(noteId, notebookId, ownerId, title, content, tags string, isNe
 		if !noteContentHistoryService.SnapshotCurrent(noteId, c.GetUserId()) {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "historySaveFailed"})
 		}
-		ok, msg, metadataUSN := noteService.UpdateNoteByUsn(c.GetUserId(), noteId, title, tagList, usn, isMarkdown)
+		ok, msg, metadataUSN := noteService.UpdateNoteByUsnWithPolicy(c.GetUserId(), noteId, title, tagList, usn, isMarkdown, blockExternalMedia)
 		if !ok {
 			return c.RenderJSON(info.Re{Ok: false, Msg: msg})
 		}

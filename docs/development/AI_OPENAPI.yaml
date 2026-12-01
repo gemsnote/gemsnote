@@ -12,6 +12,61 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /ai/proxy:
+    post:
+      operationId: aiProxy
+      description: One model round for a client-owned agent. Executes no note tools. Returns text, tool calls and encrypted private-protocol continuation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profileId, profileVersion, conversationId, messages, tools]
+              properties:
+                profileId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+                profileVersion: {type: integer, minimum: 1}
+                conversationId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: {type: string, enum: [system, user, assistant, tool]}
+                      content: {type: string}
+                      tool_calls: {type: array, items: {type: object}}
+                      tool_call_id: {type: string}
+                      state: {type: string}
+                tools: {type: array, maxItems: 16, items: {type: object}}
+      responses:
+        '200':
+          description: Client authorizes and executes returned tools through ordinary API2.
+          content:
+            text/event-stream:
+              schema: {type: string, description: 'Accept text/event-stream enables delta text events, a final result with the neutral message and encrypted continuation, or an error event. Partial tool arguments are never executed.'}
+            application/json:
+              schema:
+                type: object
+                required: [Ok, Result]
+                properties:
+                  Ok: {type: boolean, enum: [true]}
+                  Result:
+                    type: object
+                    required: [message, inputTokens, outputTokens]
+                    properties:
+                      message: {type: object}
+                      inputTokens: {type: integer}
+                      outputTokens: {type: integer}
+        '400': {description: Invalid profile or request}
+        '401': {description: Authentication required}
+        '409': {description: Profile or continuation changed}
+        '429': {description: Concurrency or daily quota reached}
+        '502': {description: Provider failure}
+        '503': {description: AI configuration or Redis unavailable}
+        '504': {description: Timeout}
   /ai/capabilities:
     get:
       operationId: aiCapabilities

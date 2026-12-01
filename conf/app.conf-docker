@@ -30,6 +30,7 @@ ai.keys=
 ai.active_key=
 ai.origins=
 ai.private_origins=
+ai.allow_fake_ip=false
 ai.attachment_origins=
 ai.limits=
 

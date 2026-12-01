@@ -1,5 +1,7 @@
 # AI Agent（开发中）
 
+Web 已切换为浏览器执行的 Agent harness，模型请求通过单轮 LLM 代理。当前 Web 架构、授权规则及工具见 [Web 客户端 AI Agent](AI_CLIENT_HARNESS.md)。下文任务队列与服务端提案接口继续用于尚未切换的 Desktop 和 Mobile。
+
 当前已接入当前笔记对话、确认保存、授权范围内搜索/读取，以及单独授权的本人笔记复制/移动，仍在开发及验收中，尚未发布。架构方案见 [AI 设计](AI_DESIGN.md)，已实现与未完成清单见 [实施进度](AI_IMPLEMENTATION.md)。版本保持 1.1.0；发布版本由维护者指定。
 
 ## 服务端配置
@@ -19,7 +21,7 @@
 
 不要把真实密钥写进仓库、命令日志或文档。主密钥与数据库分开备份。轮换时先在 KEYS 中保留旧版本并加入新版本，然后把 ACTIVE_KEY 切换到新版本；已有配置读取仍依赖旧版本。当前还未提供批量重加密工具，不得直接删除仍有配置引用的旧版本。主密钥丢失后原有模型凭据无法恢复，需要用户替换模型 API 密钥。
 
-profile 的 baseUrl 包含 API 版本路径，例如 https://api.openai.com/v1。只允许白名单 origin；回环地址在 Docker 中指服务端容器。连接固定已验证 DNS 地址，拒绝重定向，不使用环境代理。测试和调用不携带 Gemsnote cookie/token。主密钥配置不完整时，AI 显示未配置，不影响笔记功能。
+profile 的 baseUrl 包含 API 版本路径，例如 https://api.openai.com/v1。只允许白名单 origin；回环地址在 Docker 中指服务端容器。连接固定已验证 DNS 地址，拒绝重定向，不使用环境代理。可信 TUN 代理若使用 `198.18.0.0/15` 合成地址，可由部署管理员启用 `ai.allow_fake_ip=true`；该例外仅限白名单 HTTPS 域名，TLS 域名校验仍然有效。测试和调用不携带 Gemsnote cookie/token。主密钥配置不完整时，AI 显示未配置，不影响笔记功能。
 
 AI 复制改写受管理的相对附件链接，以及匹配站点配置、当前请求主机或 GEMSNOTE_AI_ATTACHMENT_ORIGINS 的绝对链接；匹配后使用新附件 ID 和相对地址，避免继续依赖旧域名和原文件。协议、主机和端口须匹配，外站 URL 和普通 ID 文本保持不变。历史域名只参与文本识别，不发起网络请求，也不赋予模型出站权限。Compose 的 AI 叠加文件已提供此可选变量。
 
@@ -213,7 +215,7 @@ Linux 下构建 `docker build -t gemsnote:ai-development .` 后，可以设置 `
 
 另加 `GEMSNOTE_AI_TEST_GO_RACE=1`，可在同一临时 PostgreSQL/Redis 下执行相关 Go 竞态测试。此模式使用测试保护所需的本机端口 16432 和 16391，若被占用应先结束相冲突的测试，不连接替代生产实例。测试完成或失败都会停止本次创建的进程及容器，清理自建临时目录。只读挂载、非 root 及共享文件目录仅用于这次测试。
 
-CI 和 Release 验证在 `openai-chat:default` 用例启用上述两项，其余三个协议/等级用例运行通常联调，避免重复等待租约。源码模式和本地开发镜像模式均已通过实际多进程故障测试；这不等同于真实代理环境或长期压力验收。原生桌面窗口的独立验证步骤及平台依赖见 [Desktop AI 文档](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/AI.md)。
+CI 和 Release 验证在 `openai-chat:default` 用例启用上述两项，其余三个协议/等级用例运行通常联调，避免重复等待租约。源码模式和本地开发镜像模式均已通过实际多进程故障测试；这不等同于长期压力验收。原生桌面窗口的独立验证步骤及平台依赖见 [Desktop AI 文档](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/AI.md)。
 
 ## 富文本结构化提案
 
@@ -236,4 +238,4 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 
 ## 本地运行配置文件
 
-源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_AI_LIMITS` → `ai.limits`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。
+源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ALLOW_FAKE_IP` → `ai.allow_fake_ip`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_AI_LIMITS` → `ai.limits`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。

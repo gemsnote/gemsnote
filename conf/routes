@@ -57,6 +57,7 @@ POST    /api2/auth/password/reset               Api2.ResetPassword
 GET     /api2/bootstrap                          Api2.Bootstrap
 GET     /api2/ai/profiles                        Api2.AIProfiles
 GET     /api2/ai/capabilities                    Api2.AICapabilities
+POST    /api2/ai/proxy                           Api2.AIProxy
 GET     /api2/ai/notebooks                       Api2.AINotebooks
 GET     /api2/ai/current-note                    Api2.AICurrentNote
 GET     /api2/ai/shared-notes                    Api2.AISharedNotes

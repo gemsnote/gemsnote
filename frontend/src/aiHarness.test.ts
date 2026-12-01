@@ -1,0 +1,211 @@
+import { describe, it, expect, vi } from "vitest";
+import { AIHarness, type HarnessUI, type NoteDocument } from "./aiHarness";
+const id = "507f1f77bcf86cd799439011",
+  other = "507f1f77bcf86cd799439012";
+const doc = (): NoteDocument => ({
+  Note: {
+    NoteId: id,
+    NotebookId: other,
+    Title: "Title",
+    Tags: [],
+    Usn: 1,
+    IsMarkdown: true,
+  },
+  Content: "original",
+  Writable: true,
+});
+function fixture() {
+  let stored = doc(),
+    round = 0;
+  const call = (name: string, args: unknown) => ({
+    id: "tool-" + ++round,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  });
+  const replies = [
+    call("read_note", { noteId: id }),
+    call("edit_note", { noteId: id, oldText: "original", newText: "updated" }),
+  ];
+  const request = vi.fn(async (path: string): Promise<any> => {
+    if (path === "/ai/proxy")
+      return {
+        Result: {
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: replies.length ? [replies.shift()] : [],
+          },
+        },
+      };
+    if (path === "/web/document") return structuredClone(stored);
+    throw new Error(path);
+  });
+  const ui: HarnessUI = {
+    authorize: vi.fn(async () => true),
+    review: vi.fn(async () => true),
+    beforeWrite: vi.fn(async () => {}),
+    changed: vi.fn(async () => {}),
+    status: vi.fn(),
+    message: vi.fn(),
+    save: vi.fn(async (payload) => {
+      stored = {
+        ...stored,
+        BlockExternalMedia: true,
+        Content: String(payload.content),
+        Note: { ...stored.Note, Usn: 2 },
+      };
+      return structuredClone(stored);
+    }),
+  };
+  return {
+    request,
+    ui,
+    replies,
+    call,
+    get stored() {
+      return stored;
+    },
+  };
+}
+describe("client agent harness", () => {
+  it("replays a sent user turn without retaining later tool results or stale reads", async () => {
+    const f = fixture();
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await agent.run("first", { id, version: 1 }, new AbortController().signal, {
+      id,
+    });
+    expect(agent.messages.some((m) => m.role === "tool")).toBe(true);
+    expect(agent.rewindToUser(0)).toBe(true);
+    expect(agent.messages.map((m) => m.role)).toEqual(["system"]);
+    expect(agent.rewindToUser(0)).toBe(false);
+    expect(f.stored.Content).toBe("updated");
+  });
+  it("edits notes whose older metadata contains null tags", async () => {
+    const f = fixture();
+    f.stored.Note.Tags = null as unknown as string[];
+    await new AIHarness(f.request, id, f.ui, () => "full").run(
+      "edit",
+      { id, version: 1 },
+      new AbortController().signal,
+      { id },
+    );
+    expect(f.ui.save).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: "" }),
+      expect.any(AbortSignal),
+    );
+  });
+  it("retries a partial metadata commit only when the original body is unchanged", async () => {
+    const f = fixture(),
+      save = f.ui.save;
+    let attempts = 0;
+    f.ui.save = vi.fn(async (payload, signal) => {
+      if (attempts++ === 0) {
+        f.stored.Note.Usn = 2;
+        f.stored.BlockExternalMedia = true;
+        throw new Error("saveFailed");
+      }
+      expect(payload.usn).toBe(2);
+      return save(payload, signal);
+    });
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await expect(
+      agent.run("edit", { id, version: 1 }, new AbortController().signal, {
+        id,
+      }),
+    ).rejects.toThrow("aiWriteUncertain");
+    await agent.recoverWrite(true, new AbortController().signal);
+    expect(agent.pendingWrite).toBeUndefined();
+    expect(f.stored.Content).toBe("updated");
+  });
+  it("pauses after a lost save response and reconciles without another write or model request", async () => {
+    const f = fixture(),
+      save = f.ui.save;
+    f.ui.save = vi.fn(async (payload, signal) => {
+      await save(payload, signal);
+      throw new Error("networkUnavailable");
+    });
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await expect(
+      agent.run("edit", { id, version: 1 }, new AbortController().signal, {
+        id,
+      }),
+    ).rejects.toThrow("aiWriteUncertain");
+    expect(agent.pendingWrite?.payload.noteId).toBe(id);
+    expect(
+      f.request.mock.calls.filter((call) => call[0] === "/ai/proxy"),
+    ).toHaveLength(2);
+    await agent.recoverWrite(false, new AbortController().signal);
+    expect(agent.pendingWrite).toBeUndefined();
+    expect(f.ui.save).toHaveBeenCalledOnce();
+    expect(agent.changes).toHaveLength(1);
+    expect(agent.messages.at(-1)?.content).toContain('"saved":true');
+  });
+  it("reads current content only through tools, reviews edits and uses the normal save callback", async () => {
+    const f = fixture(),
+      agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await agent.run("edit", { id, version: 1 }, new AbortController().signal, {
+      id,
+      title: "Title",
+    });
+    expect(f.ui.authorize).not.toHaveBeenCalled();
+    expect(f.ui.review).toHaveBeenCalledOnce();
+    expect(f.ui.save).toHaveBeenCalledOnce();
+    expect(f.stored.Content).toBe("updated");
+    expect(agent.changes[0].before.Content).toBe("original");
+    const first = f.request.mock.calls.find((c) => c[0] === "/ai/proxy");
+    expect(first).toBeTruthy();
+  });
+  it("a denied edit never saves and resumes with a valid tool result", async () => {
+    const f = fixture();
+    f.ui.review = vi.fn(async () => false);
+    const agent = new AIHarness(f.request, id, f.ui, () => "ask");
+    await agent.run("edit", { id, version: 1 }, new AbortController().signal, {
+      id,
+    });
+    expect(f.ui.save).not.toHaveBeenCalled();
+    expect(
+      agent.messages.find(
+        (m) => m.role === "tool" && m.content.includes("permissionDenied"),
+      ),
+    ).toBeTruthy();
+  });
+  it("denies other-note reads before requesting their contents", async () => {
+    const f = fixture();
+    f.replies.splice(0, 2, f.call("read_note", { noteId: other }));
+    f.ui.authorize = vi.fn(async () => false);
+    await new AIHarness(f.request, id, f.ui, () => "ask").run(
+      "read",
+      { id, version: 1 },
+      new AbortController().signal,
+      { id },
+    );
+    expect(f.request.mock.calls.some((c) => c[0] === "/web/document")).toBe(
+      false,
+    );
+  });
+  it("always confirms destructive tools even with full access", async () => {
+    const f = fixture();
+    f.replies.splice(0, 2, f.call("delete_note", { noteId: id }));
+    f.ui.authorize = vi.fn(async () => false);
+    await new AIHarness(f.request, id, f.ui, () => "full").run(
+      "delete",
+      { id, version: 1 },
+      new AbortController().signal,
+      { id },
+    );
+    expect(f.ui.authorize).toHaveBeenCalledWith(expect.any(String), true);
+    expect(f.request.mock.calls.some((c) => c[0] === "/note/deleteNote")).toBe(
+      false,
+    );
+  });
+  it("repairs interrupted tool conversations without replaying their operations", () => {
+    const f = fixture(),
+      tool = f.call("create_note", {});
+    const agent = new AIHarness(f.request, id, f.ui, () => "ask", {
+      conversationId: id,
+      messages: [{ role: "assistant", content: "", tool_calls: [tool] }],
+    });
+    expect(agent.messages.at(-1)?.role).toBe("tool");
+    expect(f.ui.save).not.toHaveBeenCalled();
+  });
+});

@@ -644,6 +644,8 @@ GHCR 部署使用 `docker compose --profile mail down --remove-orphans`，随后
 
 ## 可选 AI Agent（开发中）
 
+Web 当前使用客户端 Agent 和服务端 LLM 代理，需要 PostgreSQL、Redis 与下述 AI 加密和模型地址配置。Web 模型代理直接处理请求。AI Worker 继续处理当前 Desktop/Mobile 的旧任务流程，配置和架构见 [客户端 Agent](development/AI_CLIENT_HARNESS.md)。
+
 AI 计划在 2.x 及以后版本发布，1.x 发布镜像不包含以下功能。当前测试应从包含 AI 实现的源码构建镜像/Release；未来发布版本由维护者指定。发布镜像的普通部署默认关闭 AI；源码构建测试配置默认启用 AI。MongoDB 部署不支持本功能。
 
 Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和 AI 模型任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
@@ -667,11 +669,12 @@ ai.active_key=v1
 ai.keys={"v1":"替换为随机32字节的标准base64编码"}
 ai.origins=https://api.openai.com
 ai.private_origins=
+ai.allow_fake_ip=false
 ai.attachment_origins=
 ai.limits={"dailyRuns":30,"activeRuns":1}
 ```
 
-`db.url` 可省略，服务端和 worker 此时都使用同文件中的 `db.host`、`db.port`、`db.dbname`、`db.username`、`db.password`。显式 URL 中的凭据须 URL 编码。修改数据库密码时还须同步 PostgreSQL 实际角色密码。私网模型使用 `ai.private_origins`，容器内 localhost 指该容器自身。
+`db.url` 可省略，服务端和 worker 此时都使用同文件中的 `db.host`、`db.port`、`db.dbname`、`db.username`、`db.password`。显式 URL 中的凭据须 URL 编码。修改数据库密码时还须同步 PostgreSQL 实际角色密码。私网模型使用 `ai.private_origins`，容器内 localhost 指该容器自身。若宿主机的可信 TUN 代理把公网模型域名解析成 `198.18.0.0/15` 合成地址，可设置 `ai.allow_fake_ip=true`；仅对已列入 `ai.origins` 的 HTTPS 目标生效，仍校验目标域名的 TLS 证书并拒绝重定向。默认关闭，无需固定模型服务器 IP。
 
 ```bash
 # 构建始终使用仓库默认模板，不带入运行时私有配置。
@@ -697,10 +700,10 @@ Linux/macOS 在解压目录运行 `./bin/gemsnote-worker -mode ai -concurrency 2
 
 ### 反向代理与验证
 
-`/api2/ai/runs/<id>/events` 使用带 Authorization 请求头的 SSE；禁止在 URL 中传递 token。以 Nginx 为例，在现有代理规则中为事件路径增加：
+`/api2/ai/proxy` 和 `/api2/ai/runs/<id>/events` 使用带 Authorization 请求头的 SSE。以 Nginx 为例，在现有代理规则中为流式路径增加以下配置。
 
 ```nginx
-location ~ ^/api2/ai/runs/[a-f0-9]{24}/events$ {
+location ~ ^/api2/ai/(proxy|runs/[a-f0-9]{24}/events)$ {
     proxy_pass http://127.0.0.1:9000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
@@ -708,7 +711,7 @@ location ~ ^/api2/ai/runs/[a-f0-9]{24}/events$ {
     proxy_buffering off;
     proxy_cache off;
     gzip off;
-    proxy_read_timeout 60s;
+    proxy_read_timeout 300s;
 }
 ```
 

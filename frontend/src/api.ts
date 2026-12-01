@@ -1,7 +1,7 @@
 import {language,t} from './i18n'
 import {ApiError} from './errors'
 
-export type Params = Record<string, string | number | boolean | string[] | undefined | Record<string, unknown>>
+export type Params = Record<string, string | number | boolean | string[] | Record<string, unknown>[] | undefined | Record<string, unknown>>
 // All browser data calls use the versioned API namespace.  The server keeps
 // /api and the historical controller routes for legacy clients, while the
 // Vue application is migrated independently.
@@ -23,7 +23,7 @@ export async function request<T = any>(path: string, params?: Params, options?: 
   const body = new URLSearchParams()
   for (const [key, value] of Object.entries(params || {})) {
     if (value === undefined) continue
-    if (Array.isArray(value)) value.forEach((v, i) => body.append(`${key}[${i}]`, v))
+    if (Array.isArray(value)) value.forEach((v, i) => body.append(`${key}[${i}]`, typeof v==='string'?v:JSON.stringify(v)))
     else body.append(key, String(value))
   }
   const target = api2Path(path)

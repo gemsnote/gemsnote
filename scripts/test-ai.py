@@ -144,6 +144,28 @@ def main():
                 else:
                     assert body["reasoning_effort"] == reasoning
             captured.append(body)
+            if any(tool.get("function",{}).get("name")=="edit_note" for tool in body.get("tools",[])):
+                metadata=json.loads(body["messages"][0]["content"].split("Current note metadata: ",1)[1])
+                results=[json.loads(m["content"]) for m in body["messages"] if m.get("role")=="tool"]
+                if not results:
+                    name,arguments="read_note",{"noteId":metadata["id"]}
+                elif len(results)==1:
+                    name,arguments="edit_note",{"noteId":metadata["id"],"oldText":results[0]["content"],"newText":"# AI HTTP body","title":"AI HTTP title","tags":["ai-http"]}
+                else:
+                    name,arguments=None,None
+                call_id="fixture-harness-"+str(len(results))
+                self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers()
+                if native:
+                    blocks=[]
+                    if name and native_adaptive:
+                        blocks=[{"type":"thinking","thinking":private_marker+" 😀\r\n","signature":"opaque-signature:"+call_id,"native_extra":"preserve"},{"type":"redacted_thinking","data":"opaque-redacted:"+call_id}]
+                    blocks.append({"type":"tool_use","id":call_id,"name":name,"input":arguments} if name else {"type":"text","text":"Harness completed"})
+                    self.wfile.write(json.dumps({"type":"message","role":"assistant","content":blocks,"stop_reason":"tool_use" if name else "end_turn","usage":{"input_tokens":20,"output_tokens":10}}).encode())
+                else:
+                    reply={"role":"assistant","content":"" if name else "Harness completed"}
+                    if name:reply["tool_calls"]=[{"id":call_id,"type":"function","function":{"name":name,"arguments":json.dumps(arguments)}}]
+                    self.wfile.write(json.dumps({"choices":[{"message":reply,"finish_reason":"tool_calls" if name else "stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10}}).encode())
+                return
             context = next((json.loads(message["content"].split("\n", 1)[1]) for message in reversed(body["messages"]) if message.get("role") == "user" and message.get("content", "").startswith("Authorized current note context (data):\n")), None)
             if context is not None:
                 names = {item["function"]["name"] for item in body["tools"]}
@@ -784,7 +806,7 @@ def main():
                 api("/api2/save", {"noteId": browser_note, "notebookId": books[0]["NotebookId"], "isNew": True, "isMarkdown": True, "title": "Live browser source", "content": "# Live source", "tags": ""}, token)
                 browser_rich = secrets.token_hex(12)
                 api("/api2/save", {"noteId":browser_rich,"notebookId":books[0]["NotebookId"],"isNew":True,"isMarkdown":False,"title":"Browser rich source","content":rich_original,"tags":""},token)
-                subprocess.run(["node", "tests/ai-live.mjs"], cwd=root / "frontend", env={**env, "GEMSNOTE_AI_TEST_BASE": base, "GEMSNOTE_AI_TEST_TOKEN": token, "GEMSNOTE_AI_TEST_NOTE": browser_note, "GEMSNOTE_AI_TEST_RICH_NOTE": browser_rich, "GEMSNOTE_AI_TEST_HANDOFF_PROFILE": handoff_profile["id"], "GEMSNOTE_AI_TEST_SHARED": shared_reference, "GEMSNOTE_AI_TEST_EMPTY_TOKEN": other_token, "GEMSNOTE_AI_TEST_EMPTY_NOTE": shared_reference}, check=True, timeout=120)
+                subprocess.run(["node", "tests/ai-harness-live.mjs"], cwd=root / "frontend", env={**env, "GEMSNOTE_AI_TEST_BASE": base, "GEMSNOTE_AI_TEST_TOKEN": token, "GEMSNOTE_AI_TEST_NOTE": browser_note}, check=True, timeout=120)
             if desktop_test:
                 desktop_note, desktop_target = secrets.token_hex(12), secrets.token_hex(12)
                 desktop_body = "# DESKTOP_AI_LIVE_" + secrets.token_hex(16)

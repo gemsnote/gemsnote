@@ -19,7 +19,10 @@ var ErrEndpoint = errors.New("aiEndpointNotAllowed")
 type OutboundPolicy struct {
 	Origins        []string
 	PrivateOrigins []string
-	Lookup         func(context.Context, string) ([]netip.Addr, error)
+	// AllowFakeIP permits the proxy's benchmark-range DNS answers for public
+	// HTTPS origins. Keep disabled unless a trusted local TUN proxy is in use.
+	AllowFakeIP bool
+	Lookup      func(context.Context, string) ([]netip.Addr, error)
 }
 
 func origin(raw string) (string, *url.URL, error) {
@@ -80,6 +83,16 @@ func publicAddress(ip netip.Addr) bool {
 	return true
 }
 
+func (p OutboundPolicy) permittedAddress(ip netip.Addr, private bool, scheme string) bool {
+	if !ip.IsValid() || ip.Zone() != "" || ip.Unmap().IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap().String() == "100.100.100.200" || ip.String() == "fd00:ec2::254" {
+		return false
+	}
+	if private || publicAddress(ip) {
+		return true
+	}
+	return p.AllowFakeIP && scheme == "https" && netip.MustParsePrefix("198.18.0.0/15").Contains(ip.Unmap())
+}
+
 func (p OutboundPolicy) Client(endpoint string) (*http.Client, error) {
 	u, allowPrivate, err := p.Validate(endpoint)
 	if err != nil {
@@ -117,7 +130,7 @@ func (p OutboundPolicy) Client(endpoint string) (*http.Client, error) {
 		// Check every DNS answer, then connect to the checked literal IP. This
 		// prevents DNS rebinding between validation and connection establishment.
 		for _, ip := range ips {
-			if !ip.IsValid() || ip.Zone() != "" || ip.Unmap().IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap().String() == "100.100.100.200" || ip.String() == "fd00:ec2::254" || (!allowPrivate && !publicAddress(ip)) {
+			if !p.permittedAddress(ip, allowPrivate, u.Scheme) {
 				return nil, ErrEndpoint
 			}
 		}

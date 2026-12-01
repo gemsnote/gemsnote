@@ -3,6 +3,35 @@ import {readAIEvents,aiScopeKey,captureAIClient,aiSourceRange,subscribeAIRun} fr
 
 afterEach(()=>vi.unstubAllGlobals())
 
+describe('client harness proxy stream',()=>{
+ it('localizes a connection lost while reading the provider stream',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=> ''})
+  const body=new ReadableStream<Uint8Array>({start(controller){controller.error(new TypeError('private browser network message'))}})
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(body)))
+  const client=captureAIClient()
+  await expect(client.proxy({},()=>{},new AbortController().signal)).rejects.toMatchObject({code:'aiEventsUnavailable'})
+  client.close()
+ })
+ it('reads text and the final neutral result through the captured account',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=> 'proxy-token'})
+  const fetch=vi.fn().mockResolvedValue(new Response('event: delta\ndata: {"text":"partial"}\n\nevent: result\ndata: {"message":{"role":"assistant","content":"partial"}}\n\n',{headers:{'Content-Type':'text/event-stream'}}))
+  vi.stubGlobal('fetch',fetch)
+  const client=captureAIClient(),text:string[]=[]
+  const result=await client.proxy({profileId:'profile'},part=>text.push(part),new AbortController().signal)
+  expect(text).toEqual(['partial']);expect(result.Result.message.content).toBe('partial')
+  expect(fetch.mock.calls[0][0]).toBe('/api2/ai/proxy');expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer proxy-token')
+  client.close()
+ })
+ it('refuses incomplete streams without replaying a request',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=> ''})
+  const fetch=vi.fn().mockResolvedValue(new Response('event: delta\ndata: {"text":"incomplete"}\n\n'))
+  vi.stubGlobal('fetch',fetch)
+  const client=captureAIClient()
+  await expect(client.proxy({},()=>{},new AbortController().signal)).rejects.toThrow()
+  expect(fetch).toHaveBeenCalledOnce();client.close()
+ })
+})
+
 describe('AI browser account binding',()=>{
  it('discards old results and cancels using the original token after an account switch',async()=>{
   let token='old-account-token',complete:(value:any)=>void=()=>{}

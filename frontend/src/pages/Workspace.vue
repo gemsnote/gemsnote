@@ -15,6 +15,7 @@ import TagInput from '../components/TagInput.vue'
 import ShareRecipientInput from '../components/ShareRecipientInput.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import AIAssistant from '../components/AIAssistant.vue'
+import WebAIAssistant from '../components/WebAIAssistant.vue'
 import type {AIRun,AIRequest} from '../ai'
 import type {ImportJob} from '../importJob'
 import NoteBatchDialog from '../components/NoteBatchDialog.vue'
@@ -264,6 +265,34 @@ async function probeAI(){
  const user=boot.value.User?.UserId,host=boot.value.Host
  try{const result=await request('/ai/capabilities');if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...result.AI,ProbeSupported:true}}
  catch(e){if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...boot.value.AI,Available:false};throw e}
+}
+async function harnessChanged(id:string){
+ if(current.value?.Note.NoteId===id&&!dirty.value){
+  const doc=await request('/web/document',{noteId:id})
+  if(current.value?.Note.NoteId===id&&!dirty.value){
+   if(doc.Note.IsTrash||doc.Note.IsDeleted){
+    current.value=null
+   }else{
+    current.value=doc
+    title.value=doc.Note.Title
+    content.value=doc.Content||''
+    tags.value=(doc.Note.Tags||[]).join(',')
+   }
+  }
+ }
+ await bootstrap()
+ await load()
+}
+async function harnessSave(payload:import('../api').Params,signal:AbortSignal,saveRequest:AIRequest){
+ await prepareAI()
+ signal.throwIfAborted()
+ if(payload.noteId===current.value?.Note.NoteId&&payload.usn!==current.value.Note.Usn)throw new Error('aiNoteChanged')
+ aiApplying.value=true
+ try{
+  return await saveRequest('/web/save',payload,{signal})
+ }finally{
+  aiApplying.value=false
+ }
 }
 async function applyAI(run:AIRun,aiRequest:AIRequest):Promise<AIRun>{
  if(aiApplying.value||!current.value||(!boot.value.Desktop&&current.value.Note.NoteId!==run.noteId))throw new Error('aiNoteChanged')
@@ -526,7 +555,8 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
-<AIAssistant v-if="(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
+<WebAIAssistant v-if="!boot.Desktop&&boot.AI?.Configured&&own&&!trash" :key="`web:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="boot.User.UserId" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown}" :prepare="prepareAI" :changed="harnessChanged" :save="harnessSave"/>
+<AIAssistant v-if="boot.Desktop&&(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>

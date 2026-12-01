@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"strings"
 
 	"gopkg.in/mgo.v2/bson"
@@ -95,18 +96,7 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 	if p.APIStyle == "anthropic-messages" {
 		return anthropicChat(ctx, policy, p, key, messages, tools, outputLimit, emit)
 	}
-	requestBody := map[string]interface{}{"model": p.Model, "messages": messages, "max_completion_tokens": outputLimit, "stream": false, "store": false}
-	if p.Reasoning != "default" {
-		requestBody["reasoning_effort"] = p.Reasoning
-	}
-	if emit != nil {
-		requestBody["stream"] = true
-		requestBody["stream_options"] = map[string]bool{"include_usage": true}
-	}
-	if len(tools) > 0 {
-		requestBody["tools"] = tools
-		requestBody["parallel_tool_calls"] = false
-	}
+	requestBody := openAIChatBody(p, messages, tools, outputLimit, emit != nil)
 	body, err := json.Marshal(requestBody)
 	if err != nil || len(body) > min(p.ContextLimit, 200000)*3 {
 		return ChatResult{}, ErrProfile
@@ -177,4 +167,30 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 		}
 	}
 	return ChatResult{Message: choice.Message, InputTokens: result.Usage.Prompt, OutputTokens: result.Usage.Completion}, nil
+}
+
+func openAIChatBody(p Profile, messages []ChatMessage, tools []ToolDefinition, outputLimit int, streaming bool) map[string]interface{} {
+	requestBody := map[string]interface{}{"model": p.Model, "messages": messages, "max_completion_tokens": outputLimit, "stream": streaming, "store": false}
+	// DeepSeek implements Chat Completions with its own parameter set. Its
+	// default thinking mode requires private reasoning_content in later tool
+	// rounds, so use non-thinking mode for this neutral client-tool protocol.
+	if endpoint, err := url.Parse(p.BaseURL); err == nil && endpoint.Scheme == "https" && endpoint.Hostname() == "api.deepseek.com" && endpoint.Port() == "" {
+		delete(requestBody, "max_completion_tokens")
+		delete(requestBody, "store")
+		requestBody["max_tokens"] = outputLimit
+		requestBody["thinking"] = map[string]string{"type": "disabled"}
+	}
+	if p.Reasoning != "default" {
+		requestBody["reasoning_effort"] = p.Reasoning
+	}
+	if streaming {
+		requestBody["stream_options"] = map[string]bool{"include_usage": true}
+	}
+	if len(tools) > 0 {
+		requestBody["tools"] = tools
+		if _, deepseek := requestBody["thinking"]; !deepseek {
+			requestBody["parallel_tool_calls"] = false
+		}
+	}
+	return requestBody
 }

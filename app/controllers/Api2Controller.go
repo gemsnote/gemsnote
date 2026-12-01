@@ -306,6 +306,7 @@ func (c Api2) Save() revel.Result {
 		IsNew                                             bool  `json:"isNew"`
 		IsMarkdown                                        *bool `json:"isMarkdown"`
 		Usn                                               int   `json:"usn"`
+		BlockExternalMedia                                bool  `json:"blockExternalMedia"`
 		CreatedTime, UpdatedTime                          time.Time
 	}
 	if err := c.body(&p); err != nil {
@@ -319,7 +320,7 @@ func (c Api2) Save() revel.Result {
 		// Explicit false still allows restoring a rich-text history version.
 		isMarkdown = noteService.GetNote(p.NoteID, c.GetUserId()).IsMarkdown
 	}
-	return (Web{c.BaseController}).save(p.NoteID, p.NotebookID, p.OwnerID, p.Title, p.Content, p.Tags, p.IsNew, isMarkdown, p.Usn, p.CreatedTime, p.UpdatedTime)
+	return (Web{c.BaseController}).save(p.NoteID, p.NotebookID, p.OwnerID, p.Title, p.Content, p.Tags, p.IsNew, isMarkdown, p.Usn, p.CreatedTime, p.UpdatedTime, p.BlockExternalMedia)
 }
 
 func (c Api2) Restore() revel.Result {

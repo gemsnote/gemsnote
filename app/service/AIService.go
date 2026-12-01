@@ -14,6 +14,7 @@ import (
 	"github.com/gemsnote/gemsnote/internal/ai"
 	"github.com/gemsnote/gemsnote/internal/mailqueue"
 	"github.com/revel/revel"
+	"gopkg.in/mgo.v2/bson"
 )
 
 var ErrAIUnavailable = errors.New("aiUnavailable")
@@ -60,6 +61,32 @@ func ReserveAITest(owner string) (bool, error) {
 	return value == "OK", nil
 }
 
+func ReserveAIProxy(owner string, limits ai.Limits) (func(), error) {
+	c, err := mailConnect()
+	if err != nil {
+		return nil, ErrAIUnavailable
+	}
+	defer c.Close()
+	lease := bson.NewObjectId().Hex()
+	active := "gemsnote:ai:proxy:active:" + owner
+	daily := "gemsnote:ai:proxy:daily:" + owner + ":" + time.Now().UTC().Format("20060102")
+	script := `redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[1]); if redis.call('ZCARD',KEYS[1])>=tonumber(ARGV[3]) or tonumber(redis.call('GET',KEYS[2]) or '0')>=tonumber(ARGV[4]) then return 0 end; redis.call('ZADD',KEYS[1],ARGV[2],ARGV[5]); redis.call('EXPIRE',KEYS[1],300); redis.call('INCR',KEYS[2]); redis.call('EXPIRE',KEYS[2],172800); return 1`
+	allowed, err := redis.Int(c.Do("EVAL", script, 2, active, daily, time.Now().Unix(), time.Now().Add(time.Duration(limits.TaskTimeoutSeconds+15)*time.Second).Unix(), limits.ActiveRuns, limits.DailyRuns*limits.MaxRounds, lease))
+	if err != nil {
+		return nil, ErrAIUnavailable
+	}
+	if allowed != 1 {
+		return nil, ai.ErrTaskLimit
+	}
+	return func() {
+		connection, err := mailConnect()
+		if err == nil {
+			defer connection.Close()
+			connection.Do("ZREM", active, lease)
+		}
+	}, nil
+}
+
 func AIProfiles() (ai.Profiles, error) {
 	if runtimeconfig.Value("GEMSNOTE_AI_ENABLED") != "true" {
 		return ai.Profiles{}, ErrAIUnavailable
@@ -68,7 +95,7 @@ func AIProfiles() (ai.Profiles, error) {
 	if err != nil {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS"))}
+	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS")), AllowFakeIP: runtimeconfig.Value("GEMSNOTE_AI_ALLOW_FAKE_IP") == "true"}
 	profiles, ok := db.AIProfiles(keys, policy)
 	if !ok {
 		return ai.Profiles{}, ErrAIUnavailable

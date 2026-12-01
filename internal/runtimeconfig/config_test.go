@@ -16,7 +16,7 @@ func TestMountedConfigSectionAndWorkerConnection(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	p := filepath.Join(t.TempDir(), "app.conf")
-	err := os.WriteFile(p, []byte("db.host=postgres\ndb.port=5432\ndb.dbname=gemsnote\ndb.username=user\ndb.password=p@ss#word\nmail.redis_url=redis://redis:6379/0\nai.keys={\"v1\":\"fixture\"}\n[prod]\nai.active_key=v1\n"), 0600)
+	err := os.WriteFile(p, []byte("db.host=postgres\ndb.port=5432\ndb.dbname=gemsnote\ndb.username=user\ndb.password=p@ss#word\nmail.redis_url=redis://redis:6379/0\nai.keys={\"v1\":\"fixture\"}\nai.allow_fake_ip=true\n[prod]\nai.active_key=v1\n"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +29,9 @@ func TestMountedConfigSectionAndWorkerConnection(t *testing.T) {
 	revel.Config.SetSection("prod")
 	if Value("GEMSNOTE_AI_KEYS") != `{"v1":"fixture"}` || Value("GEMSNOTE_AI_ACTIVE_KEY") != "v1" || Value("GEMSNOTE_MAIL_REDIS_URL") != "redis://redis:6379/0" {
 		t.Fatal("config keys or section fallback not read")
+	}
+	if Value("GEMSNOTE_AI_ALLOW_FAKE_IP") != "true" {
+		t.Fatal("fake-IP opt-in not read from mounted config")
 	}
 	u, err := url.Parse(PostgresURL())
 	if err != nil {

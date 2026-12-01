@@ -30,6 +30,14 @@ type NoteService struct {
 // swap. This prevents a concurrent desktop client or another server instance
 // from silently overwriting a note after the caller read an older USN.
 func (this *NoteService) UpdateNoteByUsn(updatedUserId, noteId, title string, tags []string, expectedUsn int, editorFormat ...bool) (bool, string, int) {
+	return this.updateNoteByUsn(updatedUserId, noteId, title, tags, expectedUsn, editorFormat, false)
+}
+
+func (this *NoteService) UpdateNoteByUsnWithPolicy(updatedUserId, noteId, title string, tags []string, expectedUsn int, isMarkdown, blockExternalMedia bool) (bool, string, int) {
+	return this.updateNoteByUsn(updatedUserId, noteId, title, tags, expectedUsn, []bool{isMarkdown}, blockExternalMedia)
+}
+
+func (this *NoteService) updateNoteByUsn(updatedUserId, noteId, title string, tags []string, expectedUsn int, editorFormat []bool, blockExternalMedia bool) (bool, string, int) {
 	note := this.GetNoteById(noteId)
 	if note.NoteId == "" {
 		return false, "notExists", 0
@@ -48,6 +56,9 @@ func (this *NoteService) UpdateNoteByUsn(updatedUserId, noteId, title string, ta
 	}
 	if len(editorFormat) > 0 {
 		update["IsMarkdown"] = editorFormat[0]
+	}
+	if blockExternalMedia {
+		update["BlockExternalMedia"] = true
 	}
 	query := bson.M{
 		"_id": note.NoteId, "UserId": note.UserId, "Usn": expectedUsn,

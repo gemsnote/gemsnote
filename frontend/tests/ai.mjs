@@ -3,6 +3,9 @@ import {preview} from 'vite'
 import {fileURLToPath} from 'node:url'
 import {existsSync} from 'node:fs'
 
+if(process.env.GEMSNOTE_AI_TEST_DESKTOP!=='true'){
+ await import('./ai-harness.mjs')
+}else{
 const server=await preview({root:fileURLToPath(new URL('..',import.meta.url)),configFile:false,preview:{host:'127.0.0.1',port:0}})
 const base=`http://127.0.0.1:${server.httpServer.address().port}`
 const executablePath=['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
@@ -28,6 +31,7 @@ try{
   let data={Ok:true}
   if(path==='/api2/bootstrap')data={User:{UserId:owner},Host:desktop?'https://remote.example':undefined,Desktop:desktop,Notebooks:[{NotebookId:book,Title:'Book'}],SharedNotebooks:{},Tags:[],TotalNotes:1,AI:desktop?{Configured:false,Available:false,ProbeSupported:true}:capabilities}
   else if(path==='/api2/notes')data=[doc.Note]
+  else if(path==='/api2/web/downloadStatus')data={Running:false}
   else if(path==='/api2/document')data=doc
   else if(path==='/api2/attachments')data={List:[]}
   else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:hasProfile?[{id:profileId,label:'Fixture model',model:'fixture',version:1,default:true,baseUrl:'https://model.example/v1'}]:[]}
@@ -151,3 +155,4 @@ try{
  await page.close()
  console.log(`AI ${desktop?'Desktop':'Web'}: authenticated stream, server ID mapping, edit conflict and scoped copy confirmation/refresh verified`)
 }finally{await browser?.close();await server.close()}
+}

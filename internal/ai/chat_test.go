@@ -56,3 +56,27 @@ func TestChatRedactsProviderErrorsAndRejectsTruncation(t *testing.T) {
 		})
 	}
 }
+
+func TestDeepSeekChatUsesDocumentedParameters(t *testing.T) {
+	tool := ToolDefinition{Type: "function"}
+	tool.Function.Name = "read_note"
+	tool.Function.Parameters = json.RawMessage(`{"type":"object"}`)
+	profile := Profile{Model: "deepseek-flash", APIStyle: "openai-chat", BaseURL: "https://api.deepseek.com", Reasoning: "default"}
+	for _, streaming := range []bool{false, true} {
+		body := openAIChatBody(profile, []ChatMessage{{Role: "user", Content: "hello"}}, []ToolDefinition{tool}, 2048, streaming)
+		if body["max_tokens"] != 2048 || body["max_completion_tokens"] != nil || body["store"] != nil || body["parallel_tool_calls"] != nil {
+			t.Fatalf("unsupported DeepSeek parameters: %+v", body)
+		}
+		if thinking, ok := body["thinking"].(map[string]string); !ok || thinking["type"] != "disabled" {
+			t.Fatal("DeepSeek thinking must be disabled until private reasoning continuation is supported")
+		}
+		if body["stream"] != streaming {
+			t.Fatal("stream option changed")
+		}
+	}
+	profile.BaseURL = "https://api.deepseek.com.evil.example"
+	body := openAIChatBody(profile, nil, []ToolDefinition{tool}, 2048, false)
+	if body["max_completion_tokens"] != 2048 || body["thinking"] != nil || body["parallel_tool_calls"] != false {
+		t.Fatal("non-DeepSeek origin inherited provider-specific parameters")
+	}
+}
