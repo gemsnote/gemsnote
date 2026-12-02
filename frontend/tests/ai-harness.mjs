@@ -8,6 +8,7 @@ const server = await preview({
   preview: { host: "127.0.0.1", port: 0 },
 });
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+const desktop = process.env.GEMSNOTE_AI_TEST_DESKTOP === 'true';
 const executablePath = ["/usr/bin/chromium", "/usr/bin/google-chrome"].find(
   existsSync,
 );
@@ -51,8 +52,10 @@ try {
     let data = { Ok: true };
     if (path === "/api2/bootstrap")
       data = {
+        Desktop: desktop,
+        Host: desktop ? 'https://fixture.example' : '',
         User: { UserId: owner, Username: "fixture" },
-        AI: { Configured: true, Available: false },
+        AI: { Configured: !desktop, Available: false, ProbeSupported: desktop },
         Notebooks: [{ NotebookId: book, Title: "Book", NumberNotes: 1 }],
         Tags: [],
         SharedNotebooks: {},
@@ -118,6 +121,9 @@ try {
     } else if (path === "/api2/save") {
       const body = req.postDataJSON();
       expect(body.usn).toBe(doc.Note.Usn);
+      if (body.blockExternalMedia === true) {
+        expect(body.expectedLocalUsn).toBe(desktop ? body.usn : undefined);
+      }
       saves++;
       doc = {
         ...doc,
@@ -142,6 +148,9 @@ try {
   await page.goto(base + "/note/" + id);
   await page.getByRole("button", { name: "AI 助手", exact: true }).click();
   const panel = page.getByRole("region", { name: "AI 助手" });
+  await expect(panel.getByText('包含当前笔记正文', {exact:true})).toHaveCount(0);
+  await expect(panel.getByText('其他笔记本授权范围', {exact:true})).toHaveCount(0);
+  await expect(panel.getByRole('button', {name:'发送',exact:true})).toHaveCount(0);
   const layout = await page.locator(".editor").evaluate((editor) => ({
     note: editor.querySelector(".rendered").getBoundingClientRect().bottom,
     panel: editor.querySelector(".web-ai section").getBoundingClientRect().top,

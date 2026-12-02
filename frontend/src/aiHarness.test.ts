@@ -118,6 +118,24 @@ describe("client agent harness", () => {
       expect.any(AbortSignal),
     );
   });
+  it.each(["Title", "NotebookId", "IsMarkdown", "Tags"] as const)(
+    "does not overwrite a local %s change without a USN change",
+    async (field) => {
+      const f = fixture();
+      f.ui.review = vi.fn(async () => {
+        Object.assign(f.stored.Note, {
+          [field]: field === "Tags" ? ["local"] : field === "IsMarkdown" ? false : "changed",
+        });
+        return true;
+      });
+      await new AIHarness(f.request, id, f.ui, () => "full").run(
+        "edit", { id, version: 1 }, new AbortController().signal, { id },
+      );
+      expect(f.ui.save).not.toHaveBeenCalled();
+      expect(f.stored.Content).toBe("original");
+      expect(f.request.mock.calls.some((call) => call[0] === "/ai/proxy")).toBe(true);
+    },
+  );
   it("retries a partial metadata commit only when the original body is unchanged", async () => {
     const f = fixture(),
       save = f.ui.save;

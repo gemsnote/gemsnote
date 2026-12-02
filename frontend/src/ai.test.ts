@@ -4,6 +4,31 @@ import {readAIEvents,aiScopeKey,captureAIClient,aiSourceRange,subscribeAIRun} fr
 afterEach(()=>vi.unstubAllGlobals())
 
 describe('client harness proxy stream',()=>{
+ it('uses native Wails proxy events for Desktop without a custom-scheme fetch',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=>''})
+  let listener:(event:any)=>void=()=>{}
+  const cancel=vi.fn(),fetch=vi.fn(),start=vi.fn(async(payload:string,id:string)=>{
+   expect(JSON.parse(payload)).toEqual({profileId:'profile'});expect(id).toMatch(/^[a-f\d]{24}$/)
+   listener({type:'delta',data:{text:'partial'}})
+   listener({type:'result',data:{message:{role:'assistant',content:'done'}}})
+   listener({type:'transportEnd',data:{}})
+   return {Ok:true}
+  })
+  vi.stubGlobal('fetch',fetch)
+  vi.stubGlobal('window',{go:{main:{App:{StartAIProxy:start,CancelAIStream:cancel}}},runtime:{EventsOn:(_name:string,fn:(event:any)=>void)=>{listener=fn;return vi.fn()}}})
+  const client=captureAIClient(),parts:string[]=[]
+  const result=await client.proxy({profileId:'profile'},text=>parts.push(text),new AbortController().signal)
+  expect(parts).toEqual(['partial']);expect(result.Result.message.content).toBe('done');expect(fetch).not.toHaveBeenCalled()
+  expect(start).toHaveBeenCalledOnce();client.close()
+ })
+ it('cancels a native Desktop proxy when its assistant closes',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=>''})
+  const cancel=vi.fn(),started=vi.fn(async()=>({Ok:true}))
+  vi.stubGlobal('window',{go:{main:{App:{StartAIProxy:started,CancelAIStream:cancel}}},runtime:{EventsOn:()=>vi.fn()}})
+  const client=captureAIClient(),pending=client.proxy({},()=>{},new AbortController().signal)
+  await vi.waitFor(()=>expect(started).toHaveBeenCalledOnce());client.close()
+  await expect(pending).rejects.toMatchObject({name:'AbortError'});expect(cancel).toHaveBeenCalled()
+ })
  it('localizes a connection lost while reading the provider stream',async()=>{
   vi.stubGlobal('sessionStorage',{getItem:()=> ''})
   const body=new ReadableStream<Uint8Array>({start(controller){controller.error(new TypeError('private browser network message'))}})

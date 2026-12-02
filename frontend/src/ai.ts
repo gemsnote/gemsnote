@@ -25,6 +25,8 @@ export function captureAIClient(){
   lifecycle.signal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',abort,{once:true})
   if(lifecycle.signal.aborted||signal.aborted)abort()
   try{
+   const native=nativeAIProxy(params,text=>{if(!current())throw new ApiError('NOTLOGIN');onText(text)},pending.signal)
+   if(native){const result=await native;if(!current())throw new ApiError('NOTLOGIN');return {Result:result}}
    const response=await fetch('/api2/ai/proxy',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream','Accept-Language':language.value,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(params),signal:pending.signal,credentials:'same-origin'}).catch((error:unknown)=>{if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('networkUnavailable')})
    if(!response.ok){const data=await response.json().catch(()=>null);throw new ApiError(data?.Msg||'aiProviderUnavailable')}
    if(!response.body)throw new ApiError('aiEventsUnavailable')
@@ -82,6 +84,30 @@ export async function readAIEvents(body:ReadableStream<Uint8Array>,onEvent:(even
   }
   if(done)return
  }}finally{signal.removeEventListener('abort',abort);await reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+
+function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal):Promise<any>|undefined{
+ const native=typeof window==='undefined'?undefined:(window as any).go?.main?.App
+ const runtime=typeof window==='undefined'?undefined:(window as any).runtime
+ if(typeof native?.StartAIProxy!=='function'||typeof native?.CancelAIStream!=='function'||typeof runtime?.EventsOn!=='function')return
+ return new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(new DOMException('Aborted','AbortError'));return}
+  const streamID=objectId();let finished=false,result:any,unsubscribe:(()=>void)|undefined
+  const finish=(error?:unknown)=>{if(finished)return;finished=true;signal.removeEventListener('abort',abort);try{unsubscribe?.()}catch{};Promise.resolve().then(()=>native.CancelAIStream(streamID)).catch(()=>{});error?reject(error):result?resolve(result):reject(new ApiError('aiEventsUnavailable'))}
+  const abort=()=>finish(new DOMException('Aborted','AbortError'))
+  unsubscribe=runtime.EventsOn(`gemsnote-ai-stream:${streamID}`,(event:AIEvent)=>{
+   if(finished||signal.aborted)return
+   try{
+    if(event.type==='delta')onText(String(event.data.text||''))
+    if(event.type==='result')result=event.data
+    if(event.type==='error')finish(new ApiError(event.data?.code||'aiProviderUnavailable'))
+    if(event.type==='transportEnd')finish()
+   }catch(error){finish(error)}
+  })
+  signal.addEventListener('abort',abort,{once:true})
+  if(signal.aborted){abort();return}
+  Promise.resolve().then(()=>finished?undefined:native.StartAIProxy(JSON.stringify(params),streamID)).then(response=>{if(response?.Ok===false)finish(new ApiError(response.Msg||'aiUnavailable'))},()=>finish(new ApiError('aiUnavailable')))
+ })
 }
 
 function nativeAIStream(id:string,cursor:string,onEvent:(event:AIEvent)=>void,signal:AbortSignal):Promise<void>|undefined{

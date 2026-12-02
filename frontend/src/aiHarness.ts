@@ -361,7 +361,11 @@ export class AIHarness {
     )) as NoteDocument;
     if (
       latest.Note.Usn !== before.Note.Usn ||
-      latest.Content !== before.Content
+      latest.Content !== before.Content ||
+      latest.Note.Title !== before.Note.Title ||
+      latest.Note.NotebookId !== before.Note.NotebookId ||
+      latest.Note.IsMarkdown !== before.Note.IsMarkdown ||
+      JSON.stringify(latest.Note.Tags || []) !== JSON.stringify(before.Note.Tags || [])
     )
       throw new Error("aiNoteChanged");
     const saved = await this.saveTracked(

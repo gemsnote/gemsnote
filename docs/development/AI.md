@@ -1,6 +1,6 @@
 # AI Agent（开发中）
 
-Web 已切换为浏览器执行的 Agent harness，模型请求通过单轮 LLM 代理。当前 Web 架构、授权规则及工具见 [Web 客户端 AI Agent](AI_CLIENT_HARNESS.md)。下文任务队列与服务端提案接口继续用于尚未切换的 Desktop 和 Mobile。
+Web、Desktop 和 Mobile 已统一使用客户端 Agent harness，模型请求通过单轮 LLM 代理。当前架构、授权规则及工具见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。旧助手界面已移除；下文任务队列与服务端提案接口仅为仍保留的后端合同说明，当前三端界面不使用它们。
 
 当前已接入当前笔记对话、确认保存、授权范围内搜索/读取，以及单独授权的本人笔记复制/移动，仍在开发及验收中，尚未发布。架构方案见 [AI 设计](AI_DESIGN.md)，已实现与未完成清单见 [实施进度](AI_IMPLEMENTATION.md)。版本保持 1.1.0；发布版本由维护者指定。
 
@@ -31,12 +31,13 @@ AI 复制改写受管理的相对附件链接，以及匹配站点配置、当�
 
 AI 路径始终拒绝 URL 中的 token，即使部署为旧客户端开启 `api2.allow.query.token` 也不例外。事件连接按原始凭据持续检查，会话注销或令牌撤销后停止发送；每账户跨 Web 实例最多 8 个同时订阅，超额返回 aiTaskLimit。订阅租约自动过期，慢连接受写超时约束。
 
-Web 助手和模型配置视图固定打开时的凭据，请求、事件重连、批准及清理取消均使用原凭据。账号变化后拒绝迟到结果和新操作，关闭视图会终止本地等待；尽力取消原任务失败不阻止退出，也不会借用新账号的 token。服务端已经提交的操作不因页面关闭而撤销。
+助手和模型配置视图固定打开时的凭据，账号变化后拒绝迟到结果和新操作，关闭视图会终止本地等待和模型请求，不会借用新账号的 token。已经保存的笔记不因关闭助手而撤销。
 
 可导入 Swagger UI / OpenAPI 工具的合同为 [AI_OPENAPI.yaml](AI_OPENAPI.yaml)。这是未发布的 AI 扩展说明，不改变现有应用或 API 版本。
 
 | 方法与路径 | 请求与响应 |
 | --- | --- |
+| POST /api2/ai/proxy | 单轮模型代理，JSON 请求包含 profileId、profileVersion、conversationId、messages、tools 及可选私有协议状态；支持 JSON 或 SSE 响应，见[客户端 Agent](AI_CLIENT_HARNESS.md) |
 | GET /api2/ai/profiles | 返回 {Ok:true,Profiles:[]} |
 | POST /api2/ai/profiles | 创建配置，返回 {Ok:true,Profile:{…}} |
 | PATCH /api2/ai/profiles/:id | 完整配置字段及 version，返回更新后的配置 |
@@ -49,15 +50,15 @@ Web 助手和模型配置视图固定打开时的凭据，请求、事件重连�
 
 部署者启用后，用户可在账号页的“AI 模型配置”中创建自己的模型配置，填写供应商实际支持的模型 ID、版本路径和 API key。模型凭据只发送到本服务端加密保存；再次打开配置只显示是否已保存密钥，不回显密钥。主动点击测试连接前确认可能产生费用，不自动测试。
 
-打开本人有效笔记，点击编辑区右下角 AI 按钮，选择模型并输入请求。“包含当前笔记正文”控制是否向模型发送全文；即使关闭该选项，消息、标题和标签仍属于发送范围，面板显示实际模型地址。默认只能读取当前笔记；需要参考其他内容时，在“其他笔记本授权范围”中明确选择本人笔记本或逐篇勾选共享笔记，正文访问另行勾选。共享来源只读，不能由 AI 修改或转移。
+打开本人有效笔记，点击 AI 按钮。助手通过分隔线与正文隔开，右端 X 收起；回车发送，Alt+回车换行。模型和“每次询问／授权只读／完全授权”放在输入框下，已发送消息可以编辑或重发。正文由客户端工具按需读取，不再提供正文开关、片段选择或笔记本范围控件。其他笔记读取按当前授权模式处理，私有笔记每篇每次读取均单独确认。
 
-任务启动前等待自动保存。模型提出修改时，面板显示标题、正文和标签的前后差异，实际笔记保持不变；只有点击“接受并保存”才提交。任务期间继续修改笔记会使原提案不能直接应用，应重新生成。停止会取消未完成任务，清空会话会删除其内容；收起面板只隐藏界面。网络恢复后可恢复任务快照，不要用重复发送代替状态查询。
+开始前等待编辑器保存。模型提出修改时展示标题、正文和标签的前后差异，每次询问及只读授权须接受后保存；完全授权也展示差异，再自动保存。移动、删除和共享始终单独确认。写入前核对正文、元数据和 USN，拒绝覆盖并发编辑。收起或停止会中止执行，恢复对话后保持空闲。Web 使用普通 API2 保存，客户端本地缓存与正常同步规则见各端文档。
 
 桌面和移动端的缓存、准备同步及操作说明分别见[桌面端 AI](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/AI.md)和[移动端 AI](https://github.com/gemsnote/gemsnote-mobile/blob/main/docs/AI.md)。
 
 ## 接受正文后的资源保护
 
-AI 实际修改正文时，服务端在同一批准事务中给笔记开启 BlockExternalMedia；只改标题/标签不新开该标记。标记随普通复制、AI 复制、同步和缓存保留，普通保存及历史恢复不关闭它。它是独立元数据，不插入或删改正文。新增的 ai-note-media-policy 迁移独立于发布版本。
+当前客户端 Agent 保存时开启 BlockExternalMedia，通过普通笔记保存接口持久化；Desktop/Mobile 先记录到本地缓存，再经正常同步上传。旧任务式助手在批准事务中开启此标记。标记随复制、同步和缓存保留，普通保存及历史恢复不关闭它。它是独立元数据，不插入或删改正文。ai-note-media-policy 迁移独立于发布版本。
 
 API2 的笔记元数据、单篇/批量正文与共享快照返回 BlockExternalMedia；Web 的 document 响应在顶层返回。客户端上传可以保留或开启 true，false 或省略不能解除现有保护。客户端必须在展示正文前执行该保护。
 
@@ -69,9 +70,13 @@ Web 预览在插入 DOM 和获取图片签名前移除自动加载入口，默�
 
 切换默认模型也会增加原默认配置的 version；多端修改前应重新获取列表。测试连接先保存配置，再提交当前版本；每账户 30 秒内只允许一次，Redis 不可用则返回 AI 不可用。测试可能产生供应商费用，需用户确认。
 
-bootstrap.AI 包含 Configured、Available、APIStyles、Protocols、ReasoningLevels、Tools 和 Scopes。Protocols 描述协议 id、label、defaultBaseUrl、reasoningLevels 和 models，三端配置选择器以此渲染。reasoningLevels 是未收录模型的回退选项，models 内同名精确 ID 的规则覆盖回退值；候选模型附带文档 source，不表示当前密钥已有访问权限。顶层 ReasoningLevels 只是支持值的并集，不能作为每个模型的允许列表。当前 Tools 为 get_current_note、propose_note_updates、list_notebooks、search_notes、read_note、propose_note_transfer；Scopes 为 owned-current-note、selected-owned-notebooks 和 selected-shared-notes。上下文读取工具只有明确授权额外范围后才发送给模型，复制/移动还需单独开启 allowTransfers，且不能处理共享来源。Available 要求有效配置及独立 AI worker 心跳；Configured 只表示配置管理基础已就绪。
+bootstrap.AI 包含 Configured、Available、APIStyles、Protocols、ReasoningLevels、Tools 和 Scopes。Protocols 描述协议 id、label、defaultBaseUrl、reasoningLevels 和 models，三端配置选择器以此渲染。reasoningLevels 是未收录模型的回退选项，models 内同名精确 ID 的规则覆盖回退值；候选模型附带文档 source，不表示当前密钥已有访问权限。顶层 ReasoningLevels 只是支持值的并集，不能作为每个模型的允许列表。
 
-## AI worker 与任务接口（开发中）
+Tools、Scopes 和依赖 AI worker 心跳的 Available 描述旧任务服务。当前助手在客户端维护工具及授权，不使用旧 scope.allowTransfers 或 includeContent；模型代理需要服务端、PostgreSQL 和 Redis，不依赖任务 worker。Configured 表示配置管理基础已就绪；Desktop 通过 ProbeSupported 延迟到打开助手时获取配置。
+
+## AI worker 与任务接口（保留的后端合同）
+
+本节及其后续任务、提案和会话流程适用于旧服务端 Agent，当前三端助手界面不再使用。
 
 使用同一 gemsnote-worker 可执行文件，单独启动 `gemsnote-worker -mode ai -concurrency 2`。AI 模式需要上述 AI 配置、PostgreSQL 的 GEMSNOTE_DB_URL 和 GEMSNOTE_MAIL_REDIS_URL；与服务端使用相同主密钥、业务数据库和 Redis 数据库编号。先由服务端应用数据库迁移，再启动 worker。AI 模式不读取 app.conf，不能复用仅配置 Redis 的邮件进程环境。AI 队列名为 gemsnote.ai，不与邮件共用执行槽；多套部署须分开 Redis 数据库或实例。
 

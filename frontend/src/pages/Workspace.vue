@@ -14,10 +14,9 @@ import NotebookPicker from '../components/NotebookPicker.vue'
 import TagInput from '../components/TagInput.vue'
 import ShareRecipientInput from '../components/ShareRecipientInput.vue'
 import ImportDialog from '../components/ImportDialog.vue'
-import AIAssistant from '../components/AIAssistant.vue'
 import WebAIAssistant from '../components/WebAIAssistant.vue'
 import UiIcon from '../components/UiIcon.vue'
-import type {AIRun,AIRequest} from '../ai'
+import type {AIRequest} from '../ai'
 import type {ImportJob} from '../importJob'
 import NoteBatchDialog from '../components/NoteBatchDialog.vue'
 import {selectNote,type NoteSelection} from '../noteSelection'
@@ -224,7 +223,7 @@ function scheduleSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(runSe
 async function setStar(n:any){if(sharedOwner.value||n.IsShared)return;try{const next=!n.IsStar;await request('/web/star',{noteId:n.NoteId,starred:next});n.IsStar=next;boot.value.TotalStarred=Math.max(0,Number(boot.value.TotalStarred||0)+(next?1:-1));if(boot.value.Desktop)boot.value.PendingChanges=true;if(starred.value)await load()}catch(e){error.value=errorMessage(e)}}
 async function attachmentsFor(noteId:string){try{const r:any=await request('/attach/getAttachs',{noteId});if(current.value?.Note.NoteId===noteId)attachments.value=r.List||[]}catch(e){if(current.value?.Note.NoteId===noteId){attachments.value=[];error.value=errorMessage(e)}}}
 async function refreshDocument(){if(!current.value)return;current.value=await request('/web/document',{noteId:current.value.Note.NoteId})}
-async function open(id:string){if(!await flush())return;noteSelection.value={ids:new Set([id]),anchor:id};selectionMenu.value=null;const token=++loadId;try{const doc=await request('/web/document',{noteId:id});if(token!==loadId)return;preview.value=true;current.value=doc;mobileNotesVisible.value=false;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;panel.value='';if(boot.value.Desktop&&(doc.AIPrivate||privateNote(doc.Note))&&boot.value.AI?.ProbeSupported&&!boot.value.AI?.Configured)void probeAI().catch(()=>{});await attachmentsFor(id);await router.replace(`/note/${id}`)}catch(e){error.value=errorMessage(e)}}
+async function open(id:string){if(!await flush())return;noteSelection.value={ids:new Set([id]),anchor:id};selectionMenu.value=null;const token=++loadId;try{const doc=await request('/web/document',{noteId:id});if(token!==loadId)return;preview.value=true;current.value=doc;mobileNotesVisible.value=false;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;panel.value='';await attachmentsFor(id);await router.replace(`/note/${id}`)}catch(e){error.value=errorMessage(e)}}
 async function select(id='',owner='',isTrash=false,isStar=false,recipient=''){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value=id;sharedOwner.value=owner;sharingRecipient.value=recipient;trash.value=isTrash;starred.value=isStar;search.value='';tagFilter.value='';bookMenu.value='';await load();sidebar.value=false}
 async function selectTag(tag:string){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value='';sharedOwner.value='';sharingRecipient.value='';trash.value=false;starred.value=false;search.value='';tagFilter.value=tag;await load();sidebar.value=false}
 function hasChildren(n:any){return Array.isArray(n.Subs)&&n.Subs.length>0}
@@ -252,25 +251,10 @@ async function save():Promise<boolean>{
  return savePromise
 }
 async function flush(){tagInput.value?.commit();clearTimeout(saveTimer);if(!await save())return false;return dirty.value?save():true}
-async function prepareAI(){
- const id=current.value?.Note.NoteId
- if(!id||!own.value||trash.value||!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
- if(boot.value.Desktop){const before=JSON.stringify([title.value,content.value,tags.value]);aiApplying.value=true;try{
-  const result=await request('/desktop/ai/prepare',{noteId:id});if(current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
-  const doc=await request('/web/document',{noteId:id});current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;if(before!==JSON.stringify([title.value,content.value,tags.value]))throw new Error('aiNoteChanged');return {noteId:result.noteId,localNoteId:id,usn:result.usn}
- }finally{aiApplying.value=false}}
- return {noteId:id,usn:current.value.Note.Usn}
-}
 async function prepareHarnessAI(){
  const id=current.value?.Note.NoteId
  if(!id||!own.value||trash.value||!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
  return {noteId:id,usn:current.value.Note.Usn}
-}
-async function probeAI(){
- if(!boot.value.Desktop)return
- const user=boot.value.User?.UserId,host=boot.value.Host
- try{const result=await request('/ai/capabilities');if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...result.AI,ProbeSupported:true}}
- catch(e){if(boot.value.User?.UserId===user&&boot.value.Host===host)boot.value.AI={...boot.value.AI,Available:false};throw e}
 }
 async function harnessChanged(id:string){
  if(current.value?.Note.NoteId===id&&!dirty.value){
@@ -295,23 +279,10 @@ async function harnessSave(payload:import('../api').Params,signal:AbortSignal,sa
  if(payload.noteId===current.value?.Note.NoteId&&payload.usn!==current.value.Note.Usn)throw new Error('aiNoteChanged')
  aiApplying.value=true
  try{
-  return await saveRequest('/web/save',payload,{signal})
+  return await saveRequest('/web/save',boot.value.Desktop?{...payload,expectedLocalUsn:payload.usn}:payload,{signal})
  }finally{
   aiApplying.value=false
  }
-}
-async function applyAI(run:AIRun,aiRequest:AIRequest):Promise<AIRun>{
- if(aiApplying.value||!current.value||(!boot.value.Desktop&&current.value.Note.NoteId!==run.noteId))throw new Error('aiNoteChanged')
- const localID=current.value.Note.NoteId
- tagInput.value?.commit();clearTimeout(saveTimer);if(savePromise)await savePromise
- if(dirty.value||title.value!==run.snapshot.title||content.value!==run.snapshot.content||tags.value!==(run.snapshot.tags||[]).join(',')||current.value?.Note.Usn!==run.snapshot.usn)throw new Error('aiNoteChanged')
- aiApplying.value=true
- try{
-  const result=await aiRequest(`/ai/runs/${run.id}/approve`,{digest:run.proposalDigest})
-  if(boot.value.Desktop){try{const transfer=run.proposal?.transfer;await aiRequest('/desktop/ai/refresh',{noteId:localID,resultUsn:result.Run.resultUsn,resultNoteId:result.Run.resultNoteId||run.noteId,sourceNoteId:transfer?.source.noteId||run.noteId,sourceNotebookId:transfer?.source.notebookId,targetNotebookId:transfer?.targetNotebook.id})}catch{error.value=t('aiLocalRefreshPending');return result.Run}}
-  if(current.value?.Note.NoteId===localID){const doc=await aiRequest('/web/document',{noteId:localID});current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false}
-  if(!mediaUnmounted){await bootstrap();if(!mediaUnmounted)await load()}return result.Run
- }finally{aiApplying.value=false}
 }
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
@@ -577,8 +548,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
-<WebAIAssistant v-if="boot.AI?.Configured&&own&&!trash&&(!boot.Desktop||current.AIPrivate||privateNote(current.Note))" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
-<AIAssistant v-if="boot.Desktop&&!(current.AIPrivate||privateNote(current.Note))&&(boot.AI?.Configured||boot.AI?.ProbeSupported)&&own&&!trash" :key="`${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :available="boot.AI.Available" :transfers="boot.AI.Tools?.includes('propose_note_transfer')" :probe="probeAI" :prepare="prepareAI" :apply="applyAI"/>
+<WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>
