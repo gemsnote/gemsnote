@@ -30,7 +30,7 @@ services:
   gemsnote:
     environment:
       GEMSNOTE_MAIL_REDIS_URL: redis://redis:6379/0
-    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -65,7 +65,7 @@ services:
     profiles: [mail]
     stop_grace_period: 45s
     entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
-    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.0}
     volumes:
       - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
     restart: unless-stopped

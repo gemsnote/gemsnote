@@ -33,8 +33,8 @@ services:
     build:
       context: .
       args:
-        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-1.1.0}"
-    image: gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-2.0.0}"
+    image: gemsnote:${GEMSNOTE_VERSION:-2.0.0}
     container_name: gemsnote
     restart: always
     depends_on:
@@ -67,8 +67,8 @@ services:
     build:
       context: .
       args:
-        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-1.1.0}"
-    image: gemsnote:${GEMSNOTE_VERSION:-1.1.0}
+        GEMSNOTE_VERSION: "${GEMSNOTE_VERSION:-2.0.0}"
+    image: gemsnote:${GEMSNOTE_VERSION:-2.0.0}
     container_name: gemsnote-worker
     restart: unless-stopped
     depends_on:
