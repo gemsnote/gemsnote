@@ -32,6 +32,7 @@ try {
    else if(path==='/api2/notes')data=[doc.Note]
    else if(path==='/api2/document')data=doc
    else if(path==='/api2/attachments')data={List:[]}
+   else if(path==='/api2/web/downloadStatus')data={Running:false}
    else if(path==='/api2/file/imageToken')data={Ok:true,Item:{Url:`/api2/file/getImage?fileId=${image}&token=fixture-signature`,ExpiresIn:600}}
    else errors.push(`Unexpected API ${path}`)
    await route.fulfill({json:data})
@@ -43,11 +44,15 @@ try {
   expect(hits).toEqual([])
   await page.getByRole('button',{name:'加载外部图片',exact:true}).click()
   await expect.poll(()=>hits.length).toBeGreaterThan(0)
+  // Both approved images must finish before taking the baseline. Otherwise a
+  // request started by the old document can arrive after reload and look like
+  // a new, unauthorized load from the refreshed document.
+  await page.waitForLoadState('networkidle')
   expect(hits.every(h=>h.path.startsWith('/image-')&&!h.referrer)).toBe(true)
   const count=hits.length
   await page.reload()
   await expect(page.getByRole('button',{name:'加载外部图片',exact:true})).toBeVisible()
-  await page.waitForTimeout(200);expect(hits.length).toBe(count)
+  await page.waitForLoadState('networkidle');expect(hits.length).toBe(count)
   if(!markdown){await page.getByRole('button',{name:'编辑',exact:true}).click();await expect(page.getByRole('textbox',{name:'富文本正文',exact:true})).toHaveValue(content);expect(hits.length).toBe(count)}
   expect(errors).toEqual([])
   await page.close()
