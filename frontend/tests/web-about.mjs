@@ -13,7 +13,7 @@ try{
   const label=(zh,en)=>language==='zh-CN'?zh:en
   await page.addInitScript(language=>localStorage.setItem('gemsnote:language',language),language)
   page.on('pageerror',error=>errors.push(error.message))
-  let pending,versionRequests=0,minimum='',malformed=false
+  let pending,versionRequests=0,minimum='',malformed=false,includeAppVersion=true
   await page.route('**/api2/**',async route=>{
    const path=new URL(route.request().url()).pathname
    let data
@@ -26,7 +26,7 @@ try{
     case '/api2/system/version':
      expect(route.request().method()).toBe('GET');versionRequests++
      if(versionRequests===1){pending=route;return}
-     data=malformed?{}:{server:'gemsnote',version:'9.8.7-test',min_version:minimum};break
+     data=malformed?{}:{server:'gemsnote',version:'9.8.7-test',...(includeAppVersion?{app_version:'2.0.0'}:{}),min_version:minimum};break
     default:errors.push(`Unexpected endpoint: ${path}`);data={Ok:false}
    }
    await route.fulfill({json:data})
@@ -44,13 +44,17 @@ try{
   await pending.fulfill({status:503,json:{Ok:false}})
   await expect(dialog.getByRole('alert')).toBeVisible()
   await dialog.getByRole('button',{name:label('重试','Retry'),exact:true}).click()
-  await expect(dialog.locator('dd')).toHaveText(['gemsnote','9.8.7-test',base,label('未限制','No minimum')])
+  await expect(dialog.locator('dd')).toHaveText(['gemsnote','2.0.0',base,label('未限制','No minimum')])
   await expect(dialog.locator('dt')).toHaveText([label('服务端名称','Server name'),label('服务端版本','Server version'),label('服务器地址','Server address'),label('最低客户端版本','Minimum client version')])
   await expect(dialog.getByRole('img')).toBeVisible()
   await dialog.getByRole('button',{name:label('关闭','Close'),exact:true}).click()
   minimum='2.0.0'
   await open()
   await expect(dialog.locator('dd').last()).toHaveText('2.0.0')
+  await dialog.getByRole('button',{name:label('关闭','Close'),exact:true}).click()
+  includeAppVersion=false
+  await open()
+  await expect(dialog.locator('dd').nth(1)).toHaveText('9.8.7-test')
   await dialog.getByRole('button',{name:label('关闭','Close'),exact:true}).click()
   malformed=true
   await open()

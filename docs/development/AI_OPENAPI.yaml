@@ -1,10 +1,9 @@
 openapi: 3.0.3
 info:
   title: Gemsnote API2 AI extension
-  version: development
+  version: 2.0.0
   description: >-
-    Unreleased AI extension. This document does not define an application or
-    API release version. All endpoints require the current account's API2
+    AI extension for API2 2.0.0. All endpoints require the current account's API2
     Bearer token. Keys and note content are never sent through query tokens.
     Writes use JSON; generated proposals do not write notes before approval.
 servers:

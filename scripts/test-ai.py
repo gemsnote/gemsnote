@@ -516,10 +516,16 @@ def main():
             def spawn_worker(overrides=None):return start_process([str(temp/"worker"),"-mode","ai","-concurrency","1"],"worker",overrides)
             web_process=start_process([str(temp / "server"), "-importPath", "github.com/gemsnote/gemsnote", "-srcPath", str(runtime), "-runMode", "prod", "-port", str(port)])
             wait_until(lambda: request("/api2/system/version")[0] == 200)
+            version_info = request("/api2/system/version")[1]
+            assert version_info["version"] == (root / "app/version/API_VERSION").read_text().strip()
+            assert version_info["app_version"] == (root / "app/version/VERSION").read_text().strip()
             if server_user:
                 status = command(["docker", "exec", image_roles["server"], "cat", "/proc/1/status"])
                 assert re.search(r"(?m)^Uid:\s+(\d+)", status)[1] == server_user.split(":")[0]
-            token = api("/api2/auth/login", {"email": "admin", "pwd": "gemsnote"})["Token"]
+            authentication = api("/api2/auth/login", {"email": "admin", "pwd": "gemsnote"})
+            assert authentication["Server"]["Version"] == version_info["version"]
+            assert authentication["Server"]["AppVersion"] == version_info["app_version"]
+            token = authentication["Token"]
             worker_process=spawn_worker()
             wait_until(lambda: api("/api2/ai/capabilities", token=token)["AI"]["Available"])
             if image:

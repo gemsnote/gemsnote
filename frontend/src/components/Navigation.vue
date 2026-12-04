@@ -17,14 +17,15 @@ const aboutOpen=ref(false)
 const aboutLoading=ref(false),aboutError=ref('')
 const serverAboutLoading=ref(false),serverAboutError=ref('')
 const aboutInfo=ref({Name:'Gemsnote',Version:'',Platform:'',Arch:'',Runtime:''})
-const serverInfo=ref({server:'',version:'',min_version:''})
+const serverInfo=ref({server:'',version:'',app_version:'',min_version:''})
+const serverApplicationVersion=computed(()=>serverInfo.value.app_version||serverInfo.value.version)
 const serverAddress=location.origin
 const initials=computed(()=>(props.user?.Username||props.user?.Email||t('用户')).trim().slice(0,1).toUpperCase())
 const avatarSrc=ref('')
 watch(()=>props.user?.Logo,async logo=>{avatarSrc.value=await signImageSrc(resolveAvatarUrl(logo||''))},{immediate:true})
 // Desktop builds inject their canonical api/VERSION while compiling this
-// shared SPA. This is authoritative even when WebKit exposes an HTTP-like URL
-// and generated Wails bindings are unavailable.
+// shared SPA. It helps detect the runtime, but cached frontend assets must
+// never override the running native binary's version returned by the bridge.
 const packagedDesktopVersion=String(import.meta.env.VITE_GEMSNOTE_DESKTOP_VERSION||'').trim()
 // The shared UI is also served by Wails through an HTTP-compatible asset
 // bridge, so neither location.protocol nor generated window.go bindings are a
@@ -37,7 +38,6 @@ const syncing=ref(false)
 async function loadDesktopAbout(){
   const info=await request('/api2/desktop/about')
   if(typeof info?.Version!=='string'||!info.Version)throw new Error(t('无法读取应用信息'))
-  if(packagedDesktopVersion)info.Version=packagedDesktopVersion
   aboutInfo.value=info
   runtimeDesktop.value=true
   return info
@@ -182,11 +182,11 @@ async function logout(event:MouseEvent){
           <div><dt>{{t('客户端版本')}}</dt><dd>{{aboutInfo.Version||'—'}}</dd></div>
           <div><dt>{{t('平台')}}</dt><dd>{{aboutInfo.Platform}} / {{aboutInfo.Arch}}</dd></div>
           <div><dt>{{t('运行环境')}}</dt><dd>{{aboutInfo.Runtime}}</dd></div>
-          <div><dt>{{t('服务端版本')}}</dt><dd v-if="serverAboutLoading">{{t('正在加载…')}}</dd><dd v-else-if="serverAboutError" :title="serverAboutError">{{t('无法读取服务端版本')}}</dd><dd v-else>{{serverInfo.version}}</dd></div>
+          <div><dt>{{t('服务端版本')}}</dt><dd v-if="serverAboutLoading">{{t('正在加载…')}}</dd><dd v-else-if="serverAboutError" :title="serverAboutError">{{t('无法读取服务端版本')}}</dd><dd v-else>{{serverApplicationVersion}}</dd></div>
         </dl>
         <dl v-else>
           <div><dt>{{t('服务端名称')}}</dt><dd>{{serverInfo.server}}</dd></div>
-          <div><dt>{{t('服务端版本')}}</dt><dd>{{serverInfo.version}}</dd></div>
+          <div><dt>{{t('服务端版本')}}</dt><dd>{{serverApplicationVersion}}</dd></div>
           <div><dt>{{t('服务器地址')}}</dt><dd>{{serverAddress}}</dd></div>
           <div><dt>{{t('最低客户端版本')}}</dt><dd>{{serverInfo.min_version||t('未限制')}}</dd></div>
         </dl>

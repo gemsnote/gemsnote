@@ -2,9 +2,9 @@
 
 Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本、工具调用和加密协议状态，浏览器通过普通 API2 执行授权后的笔记操作。JSON 与 SSE 合同见 [AI OpenAPI](AI_OPENAPI.yaml)，执行与授权规则见 [客户端 Agent](AI_CLIENT_HARNESS.md)。
 
-开发中的 AI 扩展尚未发布，独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展不属于已经发布的 1.1.0 接口清单，发布版本由维护者指定。
+2.0.0 的 AI 扩展独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展从 API2 2.0.0 起提供；1.1.0 的接口记录保留在后文。
 
-该开发扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
+该扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
 
 `POST /api2/save` 接受可选布尔字段 `blockExternalMedia`。客户端 Agent 保存时传 true，创建或更新笔记均启用资源保护，后续普通保存传 false 或省略该字段会保留已启用的保护。
 
@@ -14,26 +14,32 @@ Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本�
 | --- | --- |
 | 接口前缀 | `/api2` |
 | 使用方 | Web、新桌面客户端和 Flutter 移动客户端 |
-| 当前版本 | `1.1.0`；`1.0.0` 为首个定稿版本 |
+| 当前版本 | `2.0.0`；`1.0.0` 为首个定稿版本 |
 | 版本来源 | [app/version/VERSION](../../app/version/VERSION) 与 [app/version/API_VERSION](../../app/version/API_VERSION)，分别用于服务端发布版本与 API2 响应；数据库迁移使用独立标识 |
 | 路由与编码 | [conf/routes](../../conf/routes)、[Web 请求实现](../../frontend/src/api.ts)及对应控制器 |
 | 接口范围 | 服务端仅提供 `/api2`；`/api` 已移除 |
 
-本文按 1.1.0 增加的部分、1.0.0 原来的部分介绍接口。
-1.1.0 是当前正式版本；后续由维护者明确指定下一个发布版本，功能与数据库调整不自动提升发布版本号。`min_version` 仍为空。
+本文按 2.0.0 增加的部分、1.1.0 增加的部分、1.0.0 原来的部分介绍接口。
+2.0.0 是当前版本；后续由维护者明确指定下一个发布版本，功能与数据库调整不自动提升发布版本号。`min_version` 仍为空。
 接口前缀不代表统一的编码格式：JSON、表单和 multipart 必须按各端点要求使用。
 API2 只开放路由表明确声明的动作和 HTTP 方法，不通过旧通配路由补充别名。
 
-## 1.1.0 增加的部分
+## 2.0.0 增加的部分
 
-### 开发中的私有笔记与笔记本扩展
+应用版本与 API2 协议版本目前均为 `2.0.0`，但分别由版本文件维护。`/api2/system/version` 的 `version` 是协议版本，新增 `app_version` 为服务端应用版本；关于窗口优先显示应用版本，客户端兼容性判断继续使用协议版本。登录响应对应新增 `Server.AppVersion`。
+
+Desktop 和 Mobile 的最低 API2 要求为 `2.0.0`。旧 `/api` 已移除。AI 使用客户端 Agent 与单轮模型代理，独立合同见 [AI OpenAPI](AI_OPENAPI.yaml)。
+
+### 私有笔记与笔记本
 
 笔记和笔记本元数据增加 `IsPrivate` 布尔字段，默认 `false`。私有笔记本的所有子笔记本和笔记在 AI 读取规则中继承私有状态；笔记仍可单独设为私有。API2 的笔记本同步、笔记同步、笔记列表和文档响应返回该字段；`/api2/document` 还返回顶层 `AIPrivate`，表示当前笔记或其任一上级笔记本为私有。
 
 - `POST /api2/notebook/private`：JSON `{"notebookId":"<ID>","private":true,"usn":4}`，仅所有者可修改有效笔记本。
 - `POST /api2/note/private`：JSON `{"noteId":"<ID>","private":true,"usn":4}`，仅所有者可修改有效笔记。
 
-传 `false` 取消直接私有标记。`usn` 必须与服务端记录一致，成功响应包含新的 `Usn`；修改增加同步 USN，且不覆盖笔记的其他内容。私有是 AI 访问控制，并非共享或用户权限控制；普通用户仍按原有权限打开自己的笔记。Web 客户端 Agent 每次将私有笔记内容交给模型前都需要对该篇单独确认，三种默认授权模式均不能跳过，历史工具结果再次发送也要重新确认。服务端旧任务式 Agent 没有逐次确认通道，因此拒绝读取私有笔记及其标题，包含私有笔记本的笔记。此扩展不自动改变发布版本号。
+传 `false` 取消直接私有标记。`usn` 必须与服务端记录一致，成功响应包含新的 `Usn`；修改增加同步 USN，且不覆盖笔记的其他内容。私有是 AI 访问控制，并非共享或用户权限控制；普通用户仍按原有权限打开自己的笔记。Web 客户端 Agent 每次将私有笔记内容交给模型前都需要对该篇单独确认，三种默认授权模式均不能跳过，历史工具结果再次发送也要重新确认。服务端旧任务式 Agent 没有逐次确认通道，因此拒绝读取私有笔记及其标题，包含私有笔记本的笔记。此扩展从 API2 2.0.0 起提供。
+
+## 1.1.0 增加的部分
 
 ### 元数据与正文分批同步
 
@@ -197,7 +203,7 @@ Web 和新客户端均使用 `POST /api2/auth/login`，推荐 `application/json`
   "Ok": true,
   "Token": "...",
   "User": {"UserId": "...", "Username": "admin", "Email": "...", "Verified": true, "Logo": "..."},
-  "Server": {"Name": "gemsnote", "Version": "1.1.0", "MinVersion": ""}
+  "Server": {"Name": "gemsnote", "Version": "2.0.0", "AppVersion": "2.0.0", "MinVersion": ""}
 }
 ```
 
@@ -310,6 +316,6 @@ API2 并非所有接口均接受 JSON。例如 `/api2/user/updatePwd`、
 ### 版本策略
 
 API2 `1.0.0` 已定稿，后续合同变更须升级版本。
-新客户端通过 `/api2/system/version` 获取 `{"server":"gemsnote","version":"1.1.0","min_version":""}`，
+新客户端通过 `/api2/system/version` 获取 `{"server":"gemsnote","version":"2.0.0","app_version":"2.0.0","min_version":""}`，
 或使用登录响应的 `Server` 字段（注意两者字段大小写不同）。当未来设置 `min_version`
 后，低于该版本的客户端需提示升级；空值表示当前没有指定最低客户端版本。

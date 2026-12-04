@@ -43,9 +43,9 @@ try {
         case '/api2/notes': data = []; break
         case '/api2/user/info': data = {UserId:'user1',Email:'tester@example.test',Verified:false}; break
         case '/api2/desktop/about':
-          data = aboutFails ? { Ok: false, Msg: 'info unavailable' } : { Name: 'Gemsnote', Version: '9.8.7-test', Platform: 'linux', Arch: 'amd64', Runtime: 'go1.23.0' }
+          data = aboutFails ? { Ok: false, Msg: 'info unavailable' } : { Name: 'Gemsnote', Version: expectedClientVersion, Platform: 'linux', Arch: 'amd64', Runtime: 'go1.23.0' }
           break
-        case '/api2/system/version': data = { server: 'gemsnote', version: '1.1.0-server', min_version: '1.1.0' }; break
+        case '/api2/system/version': data = { server: 'gemsnote', version: '1.1.0-protocol', app_version: '2.0.0', min_version: '1.1.0' }; break
         case '/api2/groups': data = deletedCount ? [] : [{ GroupId: 'g1', UserId: 'user1', Title: 'test group', Users: [] }]; break
         case '/api2/avatar':
           expect(route.request().headers()['content-type']).toContain('multipart/form-data')
@@ -54,6 +54,7 @@ try {
           data = { Ok: true, Id: '507f1f77bcf86cd799439011' }
           break
         case '/api2/file/getImage': await route.fulfill({ status: 204 }); return
+        case '/api2/file/imageToken': data = { Ok: true, Item: { Url: '/api2/file/getImage?fileId=507f1f77bcf86cd799439011&image_token=fixture-image-capability', ExpiresIn: 600 } }; break
         case '/api2/member/group/deleteGroup': deletedCount++; data = { Ok: true }; break
         case '/api2/notebook/addNotebook':
           expect(new URLSearchParams(route.request().postData()).get('title')).toBe('New book')
@@ -86,7 +87,8 @@ try {
       await about.getByRole('button', { name: chinese ? '重试' : 'Retry' }).click()
     }
     await expect(about.locator('dt')).toHaveText([chinese ? '客户端版本' : 'Client version', chinese ? '平台' : 'Platform', chinese ? '运行环境' : 'Runtime', chinese ? '服务端版本' : 'Server version'])
-    for (const value of [expectedClientVersion, 'linux', 'amd64', 'go1.23.0', '1.1.0-server']) await expect(about).toContainText(value)
+    for (const value of [expectedClientVersion, 'linux', 'amd64', 'go1.23.0', '2.0.0']) await expect(about).toContainText(value)
+    await expect(about).not.toContainText('1.1.0-protocol')
     await about.getByRole('button', { name: chinese ? '关闭' : 'Close' }).click()
 
     await page.getByRole('button',{name:chinese?'用户菜单':'User menu',exact:true}).click()
@@ -135,7 +137,7 @@ try {
     const avatar = { name: 'avatar.png', mimeType: 'image/png', buffer: Buffer.from('test avatar bytes') }
     await fileChooser.setFiles(avatar)
     await expect.poll(() => uploadCount).toBe(1)
-    await expect(picker.locator('img')).toHaveAttribute('src', '/api2/file/getImage?fileId=507f1f77bcf86cd799439011')
+    await expect(picker.locator('img')).toHaveAttribute('src', '/api2/file/getImage?fileId=507f1f77bcf86cd799439011&image_token=fixture-image-capability')
     // Selecting the same file again is a valid retry.
     await page.locator('input[type=file]').setInputFiles(avatar)
     await expect.poll(() => uploadCount).toBe(2)

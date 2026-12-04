@@ -15,6 +15,7 @@ func (c ApiSystem) Version() revel.Result {
 	return c.RenderJSON(map[string]string{
 		"server":      "gemsnote",
 		"version":     appversion.API,
+		"app_version": appversion.Current,
 		"min_version": appversion.MinimumClient,
 	})
 }
