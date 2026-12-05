@@ -21,6 +21,14 @@ describe('client harness proxy stream',()=>{
   expect(parts).toEqual(['partial']);expect(result.Result.message.content).toBe('done');expect(fetch).not.toHaveBeenCalled()
   expect(start).toHaveBeenCalledOnce();client.close()
  })
+ it('uses the cancellable native MCP channel without custom-scheme fetch',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=>''});let listener:(event:any)=>void=()=>{};
+  const cancel=vi.fn(),fetch=vi.fn(),start=vi.fn(async(raw:string)=>{
+   expect(JSON.parse(raw).tool).toBe('fixture');listener({type:'result',data:{Ok:true,Call:{status:'completed',result:{text:'native MCP'}}}});listener({type:'transportEnd',data:{}});return {Ok:true};
+  });
+  vi.stubGlobal('fetch',fetch);vi.stubGlobal('window',{go:{main:{App:{StartMCPCall:start,CancelAIStream:cancel}}},runtime:{EventsOn:(_name:string,fn:(event:any)=>void)=>{listener=fn;return vi.fn()}}});
+  const client=captureAIClient();const result=await client.request('/mcp/calls',{tool:'fixture'});expect(result.Call.result.text).toBe('native MCP');expect(fetch).not.toHaveBeenCalled();client.close();
+ });
  it('cancels a native Desktop proxy when its assistant closes',async()=>{
   vi.stubGlobal('sessionStorage',{getItem:()=>''})
   const cancel=vi.fn(),started=vi.fn(async()=>({Ok:true}))

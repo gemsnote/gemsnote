@@ -30,6 +30,8 @@ try {
     id = "507f1f77bcf86cd799439012",
     book = "507f1f77bcf86cd799439013",
     profile = "507f1f77bcf86cd799439014";
+  let mcpMode=false,mcpCalls=0,mcpCallId='';
+  const mcpService='507f1f77bcf86cd799439015',mcpRevision='a'.repeat(64);
   let doc = {
       Note: {
         NoteId: id,
@@ -56,6 +58,7 @@ try {
         Host: desktop ? 'https://fixture.example' : '',
         User: { UserId: owner, Username: "fixture" },
         AI: { Configured: !desktop, Available: false, ProbeSupported: desktop },
+        MCP:{Configured:mcpMode},
         Notebooks: [{ NotebookId: book, Title: "Book", NumberNotes: 1 }],
         Tags: [],
         SharedNotebooks: {},
@@ -63,6 +66,10 @@ try {
     else if (path === "/api2/notes") data = [doc.Note];
     else if (path === "/api2/document") data = doc;
     else if (path === "/api2/attachments") data = [];
+    else if(path==='/api2/mcp/services')data={Ok:true,Services:[{service:{id:mcpService,name:'Browser MCP fixture',mode:'public'},enabled:true}]};
+    else if(path==='/api2/mcp/tools')data={Ok:true,Total:1,Tools:[{name:'external_write',description:'Synthetic only',inputSchema:{type:'object'},schemaDigest:'b'.repeat(64),risk:'write',serviceId:mcpService,serviceName:'Browser MCP fixture',identity:'public',revision:mcpRevision}]};
+    else if(path==='/api2/mcp/calls'){mcpCalls++;mcpCallId=req.postDataJSON().id;await route.abort('failed');return}
+    else if(path===`/api2/mcp/calls/${mcpCallId}`)data={Ok:true,Call:{id:mcpCallId,status:'completed',result:{text:'Recovered browser fixture result',isError:false,truncated:false}}};
     else if (path === "/api2/ai/profiles")
       data = {
         Ok: true,
@@ -81,7 +88,7 @@ try {
       calls++;
       const step = body.messages.filter((m) => m.role === "tool").length;
       const tool =
-        step === 0
+        mcpMode ? (step===0?{name:'mcp_find_tools',args:{query:'fixture'}}:step===1?{name:'mcp_call_tool',args:{serviceId:mcpService,tool:'external_write',revision:mcpRevision,arguments:{text:'browser payload'}}}:null) : step === 0
           ? { name: "read_note", args: { noteId: id } }
           : step === 1
             ? {
@@ -259,6 +266,28 @@ try {
     .click();
   await expect.poll(() => calls).toBeGreaterThan(beforeResend);
   expect(errors).toEqual([]);
+  {
+    // Start a clean conversation after the existing note-write regression.
+    await expect(panel.getByText('Done',{exact:true})).toBeVisible();
+    await panel.getByRole('button',{name:'清空',exact:true}).click();
+    calls=0;mcpMode=true;await page.reload();
+    await page.getByRole('button',{name:'AI 助手',exact:true}).click();
+    await expect(panel.locator('.mcp-selector')).toContainText('MCP');
+    await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('full');
+    await input.fill('Use the synthetic external tool');await input.press('Enter');
+    await expect(panel.locator('.permission')).toContainText('Browser MCP fixture');
+    await expect(panel.locator('.permission')).toContainText('browser payload');
+    expect(mcpCalls).toBe(0);
+    await panel.getByRole('button',{name:'允许',exact:true}).click();
+    await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toBeVisible();expect(mcpCalls).toBe(1);
+    await expect(panel.getByRole('alert')).toContainText('MCP 调用结果未确认');
+    await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
+    await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toBeVisible();
+    await panel.getByRole('button',{name:'查询调用结果',exact:true}).click();
+    await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toHaveCount(0);
+    await expect(panel.getByText('已取回 MCP 结果：Recovered browser fixture result',{exact:true})).toBeVisible();
+    expect(mcpCalls).toBe(1);expect(errors).toEqual([]);
+  }
   console.log(
     "Web harness UI: Enter/Alt+Enter/composition, diff approval, undo, close/restore and no worker dependency passed",
   );

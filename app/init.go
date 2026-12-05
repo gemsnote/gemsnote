@@ -32,6 +32,7 @@ func init() {
 		// revel.RouterFilter,            // Use the routing table to select the right Action
 		// AuthFilter,						// Invoke the action.
 		revel.FilterConfiguringFilter, // A hook for adding or removing per-Action filters.
+		mcpRequestFilter,              // Bound MCP JSON before eager parameter parsing.
 		revel.ParamsFilter,            // Parse parameters into Controller.Params.
 		revel.SessionFilter,           // Restore and write the session cookie.
 		SecurityHeadersFilter,         // Default nosniff/frame/referrer/CSP headers.
@@ -437,5 +438,6 @@ func init() {
 		}
 		api.InitService()
 		service.StartAICopyCleanup(revel.BasePath)
+		service.StartMCPCleanup()
 	})
 }

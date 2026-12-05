@@ -7,6 +7,7 @@ import Navigation from '../components/Navigation.vue'
 import EmailVerification from '../components/EmailVerification.vue'
 import FeedbackMessage from '../components/FeedbackMessage.vue'
 import AIProfiles from '../components/AIProfiles.vue'
+import MCPServices from '../components/MCPServices.vue'
 import {confirmAction} from '../dialogs'
 import {t} from '../i18n'
 
@@ -16,6 +17,9 @@ type Group = { GroupId: string; UserId: string; Title: string; Users?: GroupUser
 const user = ref<any>({})
 const admin = ref(false)
 const aiConfigured = ref(false)
+const mcpConfigured = ref(false)
+const mcpProbeSupported=ref(false)
+async function openDesktopMCP(){try{const result=await request("/ai/capabilities");mcpConfigured.value=result.MCP?.Configured===true;if(!mcpConfigured.value)throw new Error("mcpUnavailable")}catch(e){showError("mcp",e)}}
 const aiProbeSupported=ref(false)
 async function openDesktopAI(){try{const result=await request('/ai/capabilities');aiConfigured.value=result.AI?.Configured===true;if(!aiConfigured.value)throw new Error('aiUnavailable')}catch(e){showError('ai',e)}}
 type Feedback = { text: string; error: boolean }
@@ -67,6 +71,8 @@ onMounted(async () => {
     user.value = bootstrap.User; username.value = bootstrap.User.Username; admin.value = bootstrap.IsAdmin
     serverAddress.value = bootstrap.Desktop ? bootstrap.Host || '' : location.origin
     aiConfigured.value = bootstrap.AI?.Configured === true
+    mcpConfigured.value = bootstrap.MCP?.Configured === true
+    mcpProbeSupported.value=bootstrap.Desktop&&bootstrap.MCP?.ProbeSupported===true
     aiProbeSupported.value=bootstrap.Desktop&&bootstrap.AI?.ProbeSupported===true
     await loadGroups()
   } catch (error) { showError('page', error) }
@@ -194,7 +200,9 @@ async function deleteUser(group: Group, member: GroupUser) {
         </article>
       </section>
       <AIProfiles v-if="aiConfigured" />
-      <section v-else-if="aiProbeSupported"><button @click="openDesktopAI">{{t('AI 模型配置')}}</button><FeedbackMessage :feedback="feedback.ai"/></section>
+      <MCPServices v-if="mcpConfigured" />
+      <section v-else-if="mcpProbeSupported" class="card"><h2>MCP</h2><button @click="openDesktopMCP">{{t('MCP 服务')}}</button><FeedbackMessage :feedback="feedback.mcp" /></section>
+      <section v-if="!aiConfigured&&aiProbeSupported"><button @click="openDesktopAI">{{t('AI 模型配置')}}</button><FeedbackMessage :feedback="feedback.ai"/></section>
     </main>
   </div>
 </template>

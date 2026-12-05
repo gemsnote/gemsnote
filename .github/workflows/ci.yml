@@ -17,7 +17,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.24.x"
+          go-version: "1.25.x"
           cache: true
 
       - name: Set up Node.js
@@ -38,6 +38,9 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      - name: Test MCP with disposable PostgreSQL and Redis
+        run: bash scripts/test-mcp.sh
 
 
       - name: Set up Python for mail integration
@@ -60,12 +63,15 @@ jobs:
           node frontend/node_modules/playwright/cli.js install --with-deps chromium
           node frontend/tests/ai-media.mjs
           node frontend/tests/ai-profiles.mjs
+          node frontend/tests/mcp.mjs
           python -m venv "$RUNNER_TEMP/ai-test-venv"
           "$RUNNER_TEMP/ai-test-venv/bin/pip" install -r scripts/requirements-ai-tests.txt
           for ai_case in openai-chat:default openai-chat:low anthropic-messages:off anthropic-messages:low; do
             ai_faults=0
             if [[ "$ai_case" == "openai-chat:default" ]]; then ai_faults=1; fi
-            GEMSNOTE_AI_TEST_GO_RACE="$ai_faults" GEMSNOTE_AI_TEST_FAULTS="$ai_faults" GEMSNOTE_AI_TEST_API_STYLE="${ai_case%%:*}" GEMSNOTE_AI_TEST_REASONING="${ai_case#*:}" "$RUNNER_TEMP/ai-test-venv/bin/python" scripts/test-ai.py
+            mcp_case=0
+            if [[ "$ai_case" == "openai-chat:default" || "$ai_case" == "anthropic-messages:low" ]]; then mcp_case=1; fi
+            GEMSNOTE_MCP_E2E="$mcp_case" GEMSNOTE_AI_TEST_GO_RACE="$ai_faults" GEMSNOTE_AI_TEST_FAULTS="$ai_faults" GEMSNOTE_AI_TEST_API_STYLE="${ai_case%%:*}" GEMSNOTE_AI_TEST_REASONING="${ai_case#*:}" "$RUNNER_TEMP/ai-test-venv/bin/python" scripts/test-ai.py
           done
 
       - name: Generate Revel entrypoint

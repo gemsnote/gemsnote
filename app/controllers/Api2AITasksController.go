@@ -11,7 +11,7 @@ import (
 )
 
 func (c Api2) AICapabilities() revel.Result {
-	return c.RenderJSON(map[string]interface{}{"Ok": true, "AI": service.AICapabilities()})
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "AI": service.AICapabilities(), "MCP": service.MCPCapabilities()})
 }
 
 func (c Api2) AINewSession() revel.Result {

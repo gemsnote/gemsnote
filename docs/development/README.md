@@ -8,7 +8,7 @@
 
 ## 接口与客户端
 
-- [API2 新接口](API2.md)：Web 和新客户端使用的 `/api2` 接口规范，分别列出当前开发中的 1.1.0 新增合同与 1.0.0 原有接口。
+- [API2 新接口](API2.md)：Web 和新客户端使用的 `/api2` 接口规范，列出当前 2.0.0 合同及 1.1.0、1.0.0 接口记录。
 
 ## Web 与 UI
 
@@ -20,6 +20,9 @@
 
 - [gemsnote-worker 开发指南](WORKER.md)：后台任务架构、邮件模板及回归测试。
 - [AI Agent](AI.md)：模型配置、LLM 代理与保留的后台任务接口；[客户端 Agent](AI_CLIENT_HARNESS.md)、[设计方案](AI_DESIGN.md)及[实施进度](AI_IMPLEMENTATION.md)。
+- [MCP 接入实现方案与进度](MCP_IMPLEMENTATION_PLAN.md)：管理员统一定义公共／个人服务、三端分工及分阶段验收范围。
+- [MCP 配置与接口](MCP.md)：当前三端实现、部署配置、授权规则、[接口合同](MCP_OPENAPI.yaml)和隔离测试。
+- [MCP 验收记录](MCP_ACCEPTANCE.md)：三端自动化验证依据、人工试用步骤及原生平台验证范围。
 
 ## 构建与发布
 

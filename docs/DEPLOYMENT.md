@@ -16,6 +16,8 @@
 
 Docker 构建不需要本地 `app.conf`，该路径不进入构建上下文；Dockerfile 会从默认模板生成容器内的实际配置。Release 打包同样从模板生成普通的 `app.conf`，避免 Windows 解压后的符号链接兼容问题。实际部署时修改密码、密钥和站点地址；模板与 Docker 副本需同步维护公共设置。
 
+开发中的 MCP 默认关闭。试用时需配置 `mcp.enabled`、独立的目标 origin 白名单、现有 AI 加密主密钥及 Redis；具体步骤、公共／个人凭据流程和限制见 [MCP 配置与接口](development/MCP.md)。管理员在网页中添加服务不能绕过部署者配置的出站范围。
+
 ## 部署前准备
 
 1. 备份数据库、`files/` 和 `public/upload/`，升级期间停止旧服务写入。
@@ -175,7 +177,7 @@ Compose 文件默认挂载附件和上传目录：
 
 ### Linux、macOS 和 Windows
 
-需要 Go 1.22+（当前 CI/Docker 使用 Go 1.24）、Node.js 22 和 PostgreSQL。
+需要 Go 1.25+（官方 MCP SDK 的最低要求，CI/Docker 同步使用 Go 1.25）、Node.js 22 和 PostgreSQL。
 推荐从源码构建完整 Release 后运行，避免遗漏 Revel 运行时资源。Linux/macOS 使用 Bash；
 Windows 使用 Git Bash（需 Go、Node.js、zip 均在 PATH），构建 Windows 原生包：
 

@@ -79,6 +79,13 @@ paths:
                 required: [Ok, AI]
                 properties:
                   Ok: {type: boolean, enum: [true]}
+                  MCP:
+                    type: object
+                    description: Remote MCP gateway readiness; independent of model profile readiness.
+                    properties:
+                      Configured: {type: boolean}
+                      Transport: {type: string, enum: [streamable-http]}
+                      Authentication: {type: array, items: {type: string, enum: [none, bearer, header]}}
                   AI:
                     type: object
                     properties:

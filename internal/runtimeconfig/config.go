@@ -24,6 +24,9 @@ func Value(name string) string {
 	if name == "GEMSNOTE_AI_PRIVATE_ORIGINS" {
 		key = "ai.private_origins"
 	}
+	if name == "GEMSNOTE_MCP_PRIVATE_ORIGINS" {
+		key = "mcp.private_origins"
+	}
 	if name == "GEMSNOTE_AI_ALLOW_FAKE_IP" {
 		key = "ai.allow_fake_ip"
 	}

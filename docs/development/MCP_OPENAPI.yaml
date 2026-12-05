@@ -1,0 +1,960 @@
+openapi: 3.0.3
+info:
+  title: Gemsnote MCP API2 extension (unreleased)
+  version: unreleased-mcp
+  description: Development contract. Application/API versions and published 2.0.0
+    artifacts are unchanged. Feature detection uses bootstrap.MCP.Configured. JSON
+    only; Bearer only, no form or query token.
+servers:
+- url: /api2
+security:
+- bearerAuth: []
+paths:
+  /admin/mcp/services:
+    get:
+      summary: Administrator service list
+      operationId: get__admin_mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Services
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Create a global service
+      operationId: post__admin_mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+  /admin/mcp/services/{id}:
+    patch:
+      summary: Replace global configuration with optimistic version check
+      operationId: patch__admin_mcp_services_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+      description: Send the complete editable configuration and current version. Omit
+        credential to retain it; clearCredential is explicit. Endpoint/auth/mode changes
+        invalidate previous credential bindings.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+    delete:
+      summary: Delete global service and user connections
+      operationId: delete__admin_mcp_services_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionInput'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /admin/mcp/services/{id}/tools:
+    get:
+      summary: Read administrator catalog and tool policy
+      operationId: get__admin_mcp_services_id_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                  Tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                  Policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Policy'
+                required:
+                - Ok
+                - Service
+                - Tools
+                - Policies
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+    put:
+      summary: Replace tool approval and trusted risk policy
+      operationId: put__admin_mcp_services_id_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version:
+                  type: integer
+                  format: int64
+                policies:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Policy'
+              required:
+              - version
+              - policies
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /admin/mcp/services/{id}/test:
+    post:
+      summary: Connect and discover tools without business invocation
+      operationId: post__admin_mcp_services_id_test
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Authenticated:
+                    type: boolean
+                  Tools:
+                    type: array
+                    nullable: true
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                required:
+                - Ok
+                - Authenticated
+                - Tools
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionInput'
+      description: Personal services return Authenticated=false and Tools=null; administrator
+        does not hold a personal credential.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/services:
+    get:
+      summary: List global service metadata and this user connection state
+      operationId: get__mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Connection'
+                required:
+                - Ok
+                - Services
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: No public or personal credential, ciphertext, endpoint or header
+        is exposed to ordinary users.
+  /mcp/services/{id}/connection:
+    put:
+      summary: Enable, disable, or atomically verify and replace personal credential
+      operationId: put__mcp_services_id_connection
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionInput'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/services/{id}/credential:
+    delete:
+      summary: Clear this user personal credential and disable connection
+      operationId: delete__mcp_services_id_credential
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/tools:
+    post:
+      summary: Search this user enabled and permitted tools
+      operationId: post__mcp_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                  Total:
+                    type: integer
+                required:
+                - Ok
+                - Tools
+                - Total
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                serviceIds:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    pattern: ^[a-f0-9]{24}$
+                query:
+                  type: string
+                  maxLength: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 10
+                refresh:
+                  type: boolean
+      description: Each tool carries a user/configuration/schema-bound revision. Unknown
+        risk never permits automatic execution. Empty serviceIds searches all enabled
+        services.
+  /mcp/calls:
+    post:
+      summary: Execute one external tool with durable account-scoped idempotency
+      operationId: post__mcp_calls
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Call:
+                    $ref: '#/components/schemas/Receipt'
+                required:
+                - Ok
+                - Call
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallInput'
+      description: Reusing an ID with different parameters is a conflict. Never automatically
+        retry an unknown outcome with a new ID. Browser confirmation is owned by the
+        client agent; model arguments cannot grant authority.
+  /mcp/calls/{id}:
+    get:
+      summary: Get this user receipt and unexpired encrypted-at-rest result
+      operationId: get__mcp_calls_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Call:
+                    $ref: '#/components/schemas/Receipt'
+                required:
+                - Ok
+                - Call
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/calls/{id}/cancel:
+    post:
+      summary: Request cancellation without promising third-party rollback
+      operationId: post__mcp_calls_id_cancel
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Status:
+                    type: string
+                    enum:
+                    - stopRequested
+                required:
+                - Ok
+                - Status
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404
+            missing, 409 stale version, 413 request size, 429 quota, 502 upstream,
+            503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Service:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        mode:
+          type: string
+          enum:
+          - public
+          - personal
+        endpoint:
+          type: string
+          format: uri
+        auth:
+          type: string
+          enum:
+          - none
+          - bearer
+          - header
+        header:
+          type: string
+        credentialLabel:
+          type: string
+        credentialHelp:
+          type: string
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+        authVersion:
+          type: integer
+          format: int64
+        credentialVersion:
+          type: integer
+          format: int64
+        policyVersion:
+          type: integer
+          format: int64
+        timeoutSeconds: &id001
+          type: integer
+          default: 0
+          description: 0 inherits the operator timeout. Otherwise 5–30 seconds.
+          oneOf:
+          - enum:
+            - 0
+          - minimum: 5
+            maximum: 30
+        concurrency: &id002
+          type: integer
+          minimum: 0
+          maximum: 128
+          default: 0
+          description: 0 inherits the operator service-concurrency ceiling; higher
+            values cannot exceed that ceiling.
+        dailyCalls: &id003
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+          description: 0 inherits the operator UTC daily service quota; higher values
+            cannot exceed that ceiling.
+        lastCheckStatus: &id004
+          type: string
+          enum:
+          - unchecked
+          - connected
+          - unavailable
+          - configuration-valid
+          readOnly: true
+        lastCheckedAt: &id005
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - name
+      - mode
+      - auth
+      - enabled
+      - configured
+      - version
+      - authVersion
+      - credentialVersion
+      - policyVersion
+      - timeoutSeconds
+      - concurrency
+      - dailyCalls
+      - lastCheckStatus
+    ServiceInput:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        mode:
+          type: string
+          enum:
+          - public
+          - personal
+        endpoint:
+          type: string
+          format: uri
+        auth:
+          type: string
+          enum:
+          - none
+          - bearer
+          - header
+        header:
+          type: string
+        credentialLabel:
+          type: string
+        credentialHelp:
+          type: string
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+        authVersion:
+          type: integer
+          format: int64
+        credentialVersion:
+          type: integer
+          format: int64
+        policyVersion:
+          type: integer
+          format: int64
+        credential:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+        clearCredential:
+          type: boolean
+        timeoutSeconds: *id001
+        concurrency: *id002
+        dailyCalls: *id003
+        lastCheckStatus: *id004
+        lastCheckedAt: *id005
+      required:
+      - name
+      - mode
+      - endpoint
+      - auth
+    Connection:
+      type: object
+      properties:
+        service:
+          $ref: '#/components/schemas/Service'
+        enabled:
+          type: boolean
+        hasCredential:
+          type: boolean
+        needsCredential:
+          type: boolean
+        selected:
+          type: boolean
+          description: Saved user preference; remains true when a service is globally
+            disabled or its authentication binding becomes stale. A user may disable
+            this preference to free a slot.
+      required:
+      - service
+      - enabled
+      - hasCredential
+      - needsCredential
+      - selected
+    ConnectionInput:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        credential:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+      required:
+      - version
+      - enabled
+    Policy:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Exact tool name. A personal-service entry named * with allowed=false/risk=unknown/schemaDigest
+            empty denies all otherwise unmatched tools. It is a default policy, not
+            a wildcard pattern.
+        allowed:
+          type: boolean
+        risk:
+          type: string
+          enum:
+          - read
+          - write
+          - unknown
+        schemaDigest:
+          type: string
+      required:
+      - name
+      - allowed
+      - risk
+      - schemaDigest
+    Tool:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        inputSchema:
+          type: object
+          additionalProperties: true
+        schemaDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        risk:
+          type: string
+          enum:
+          - read
+          - write
+          - unknown
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceName:
+          type: string
+        identity:
+          type: string
+          enum:
+          - public
+          - personal
+        revision:
+          type: string
+      required:
+      - name
+      - description
+      - inputSchema
+      - schemaDigest
+      - risk
+      - serviceId
+      - serviceName
+      - identity
+      - revision
+    CallInput:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        tool:
+          type: string
+        revision:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        arguments:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - serviceId
+      - tool
+      - revision
+      - arguments
+    Result:
+      type: object
+      properties:
+        text:
+          type: string
+        structured:
+          description: Any bounded JSON value; omitted if truncated.
+        isError:
+          type: boolean
+        truncated:
+          type: boolean
+      required:
+      - text
+      - isError
+      - truncated
+    Receipt:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        tool:
+          type: string
+        status:
+          type: string
+          enum:
+          - running
+          - completed
+          - unknown
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        result:
+          $ref: '#/components/schemas/Result'
+      required:
+      - id
+      - serviceId
+      - tool
+      - status
+      - createdAt
+    VersionInput:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    Error:
+      type: object
+      properties:
+        Ok:
+          type: boolean
+          enum:
+          - false
+        Msg:
+          type: string
+          enum:
+          - NOTLOGIN
+          - noPermission
+          - mcpInvalidRequest
+          - mcpInvalidArguments
+          - mcpUnavailable
+          - mcpNotFound
+          - mcpConfigurationChanged
+          - mcpCredentialsUnavailable
+          - mcpRemoteUnavailable
+          - mcpLimitExceeded
+          - mcpToolNotAllowed
+          - mcpEndpointNotAllowed
+          - mcpOperationFailed
+          - mcpTimeout
+      required:
+      - Ok
+      - Msg

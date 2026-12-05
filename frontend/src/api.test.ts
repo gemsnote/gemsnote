@@ -26,6 +26,14 @@ describe('interface language',()=>{
  })
 })
 describe('API2 adapter',()=>{
+ it('sends MCP connection and policy updates as JSON PUT without query credentials',async()=>{
+  const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({Ok:true})});vi.stubGlobal('fetch',fetch)
+  for(const path of ['/mcp/services/service/connection','/admin/mcp/services/service/tools']){
+   await request(path,{credential:'test-secret',enabled:true},{method:'PUT'})
+   const [url,options]=fetch.mock.calls.at(-1)!
+   expect(url).toBe(`/api2${path}`);expect(options.method).toBe('PUT');expect(options.headers['Content-Type']).toBe('application/json');expect(JSON.parse(options.body)).toEqual({credential:'test-secret',enabled:true})
+  }
+ })
  it.each(['note','notebook'])('sends %s privacy updates as typed JSON',async(kind)=>{
   const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({Ok:true,Usn:8})});vi.stubGlobal('fetch',fetch)
   for(const privateValue of [true,false]){

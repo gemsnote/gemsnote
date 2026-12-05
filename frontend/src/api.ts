@@ -19,7 +19,7 @@ function api2Path(path: string): string {
 const tokenKey='gemsnote:api2-token'
 function getToken():string { try{return sessionStorage.getItem(tokenKey)||''}catch{return ''} }
 function setToken(token:string){ try{if(token)sessionStorage.setItem(tokenKey,token);else sessionStorage.removeItem(tokenKey)}catch{} }
-export async function request<T = any>(path: string, params?: Params, options?: {signal?:AbortSignal;method?:'GET'|'POST'|'PATCH'|'DELETE';authToken?:string}): Promise<T> {
+export async function request<T = any>(path: string, params?: Params, options?: {signal?:AbortSignal;method?:'GET'|'POST'|'PUT'|'PATCH'|'DELETE';authToken?:string}): Promise<T> {
   const body = new URLSearchParams()
   for (const [key, value] of Object.entries(params || {})) {
     if (value === undefined) continue
@@ -28,7 +28,7 @@ export async function request<T = any>(path: string, params?: Params, options?: 
   }
   const target = api2Path(path)
   const core = target === '/api2/auth/login' || target === '/api2/auth/session' || target === '/api2/auth/password/request' || target === '/api2/auth/password/reset' || target === '/api2/notes' || target === '/api2/star' || target === '/api2/document' || target === '/api2/save' || target === '/api2/restore' || target === '/api2/admin/data' || target === '/api2/attachments' || target === '/api2/attachments/delete'
-  const jsonBody = target.startsWith('/api2/ai/') || target === '/api2/shared/move' || target === '/api2/admin/resendVerification' || target === '/api2/desktop/exportFile' || target === '/api2/admin/flag' || target === '/api2/admin/role' || core || target === '/api2/notebook/moveNotebook' || target === '/api2/notebook/reorder' || target === '/api2/notebook/private' || target === '/api2/note/private'
+  const jsonBody = target.startsWith('/api2/ai/') || target.startsWith('/api2/mcp/') || target.startsWith('/api2/admin/mcp/') || target === '/api2/shared/move' || target === '/api2/admin/resendVerification' || target === '/api2/desktop/exportFile' || target === '/api2/admin/flag' || target === '/api2/admin/role' || core || target === '/api2/notebook/moveNotebook' || target === '/api2/notebook/reorder' || target === '/api2/notebook/private' || target === '/api2/note/private'
   const token=options?.authToken??getToken()
   const response = await fetch(target, { method: options?.method || (params ? 'POST' : 'GET'), credentials: 'same-origin', signal:options?.signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept-Language': language.value, ...(token?{'Authorization':`Bearer ${token}`}:{ }), ...(jsonBody ? {'Content-Type':'application/json'} : {}) }, body: params ? (jsonBody ? JSON.stringify(params) : body) : undefined }).catch((error:unknown)=>{if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('networkUnavailable')})
   const data = await response.json().catch(() => null)

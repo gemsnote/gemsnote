@@ -1,0 +1,4 @@
+export type MCPService={id:string;name:string;description:string;mode:'public'|'personal';endpoint?:string;auth:'none'|'bearer'|'header';header?:string;credentialLabel:string;credentialHelp:string;enabled:boolean;configured:boolean;version:number;authVersion:number;credentialVersion:number;policyVersion:number;timeoutSeconds:number;concurrency:number;dailyCalls:number;lastCheckStatus:string;lastCheckedAt?:string}
+export type MCPConnection={service:MCPService;selected:boolean;enabled:boolean;hasCredential:boolean;needsCredential:boolean}
+export type MCPTool={name:string;description:string;inputSchema:Record<string,unknown>;schemaDigest:string;risk:'read'|'write'|'unknown';serviceId:string;serviceName:string;identity?:'public'|'personal';revision:string}
+export type MCPPolicy={name:string;allowed:boolean;risk:'read'|'write'|'unknown';schemaDigest:string}

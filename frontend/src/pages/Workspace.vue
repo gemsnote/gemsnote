@@ -548,7 +548,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
-<WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
+<WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :mcp-configured="boot.MCP?.Configured===true" :mcp-probe-supported="boot.Desktop&&boot.MCP?.ProbeSupported===true" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>

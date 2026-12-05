@@ -16,7 +16,8 @@ export function captureAIClient(){
   const pending=new AbortController(),abort=()=>pending.abort()
   lifecycle.signal.addEventListener('abort',abort,{once:true});options?.signal?.addEventListener('abort',abort,{once:true})
   if(lifecycle.signal.aborted||options?.signal?.aborted)pending.abort()
-  try{const result=await apiRequest(path,params,{...options,authToken:token,signal:pending.signal});if(!current())throw new ApiError('NOTLOGIN');return result}
+  try{const native=path==='/mcp/calls'&&params?nativeAIProxy(params,()=>{},pending.signal,'StartMCPCall'):undefined;const result=native?await native:await apiRequest(path,params,{...options,authToken:token,signal:pending.signal});if(!current())throw new ApiError('NOTLOGIN');return result}
+  catch(error){if(current()&&error instanceof ApiError&&error.code==='NOTLOGIN'){try{sessionStorage.removeItem('gemsnote:api2-token')}catch{};window.dispatchEvent(new Event('session-expired'))}throw error}
   finally{lifecycle.signal.removeEventListener('abort',abort);options?.signal?.removeEventListener('abort',abort)}
  }
  return {request,async proxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal){
@@ -86,10 +87,10 @@ export async function readAIEvents(body:ReadableStream<Uint8Array>,onEvent:(even
  }}finally{signal.removeEventListener('abort',abort);await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
 
-function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal):Promise<any>|undefined{
+function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal,method:'StartAIProxy'|'StartMCPCall'='StartAIProxy'):Promise<any>|undefined{
  const native=typeof window==='undefined'?undefined:(window as any).go?.main?.App
  const runtime=typeof window==='undefined'?undefined:(window as any).runtime
- if(typeof native?.StartAIProxy!=='function'||typeof native?.CancelAIStream!=='function'||typeof runtime?.EventsOn!=='function')return
+ if(typeof native?.[method]!=='function'||typeof native?.CancelAIStream!=='function'||typeof runtime?.EventsOn!=='function')return
  return new Promise((resolve,reject)=>{
   if(signal.aborted){reject(new DOMException('Aborted','AbortError'));return}
   const streamID=objectId();let finished=false,result:any,unsubscribe:(()=>void)|undefined
@@ -106,7 +107,7 @@ function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,
   })
   signal.addEventListener('abort',abort,{once:true})
   if(signal.aborted){abort();return}
-  Promise.resolve().then(()=>finished?undefined:native.StartAIProxy(JSON.stringify(params),streamID)).then(response=>{if(response?.Ok===false)finish(new ApiError(response.Msg||'aiUnavailable'))},()=>finish(new ApiError('aiUnavailable')))
+  Promise.resolve().then(()=>finished?undefined:native[method](JSON.stringify(params),streamID)).then(response=>{if(response?.Ok===false)finish(new ApiError(response.Msg||'aiUnavailable'))},()=>finish(new ApiError('aiUnavailable')))
  })
 }
 

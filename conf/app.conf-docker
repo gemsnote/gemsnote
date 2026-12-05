@@ -26,6 +26,10 @@ mail.redis_url=redis://redis:6379/0
 
 # AI configuration (AI releases start with 2.x).
 ai.enabled=true
+mcp.enabled=false
+mcp.origins= # MCP 服务允许访问的 HTTPS origin（空格分隔），独立于 AI 白名单
+mcp.private_origins= # 显式允许的内网 origin，默认留空；凭据复用 ai.keys/ai.active_key
+mcp.limits= # JSON 可覆盖 userConcurrency/serviceConcurrency/userDailyCalls/serviceDailyCalls
 ai.keys=
 ai.active_key=
 ai.origins=

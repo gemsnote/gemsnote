@@ -7,6 +7,21 @@ export const languages: { code: Language; name: string }[] = [
 ]
 
 const translations: Record<string, string> = {
+ 'MCP 服务':'MCP services',
+ mcpInvalidRequest:'Check the MCP service configuration and required fields.',
+ mcpInvalidArguments:'The MCP tool arguments or schema are invalid or unsupported.',
+ mcpUnavailable:'MCP is unavailable. Ask the administrator to check encryption, PostgreSQL and Redis configuration.',
+ mcpNotFound:'The MCP service or call no longer exists.',
+ mcpConfigurationChanged:'MCP configuration or tools changed. Discover the tools again and confirm a new call.',
+ mcpCredentialsUnavailable:'The MCP credential is missing or no longer valid for this service. Configure it again.',
+ mcpRemoteUnavailable:'The MCP service could not be connected or returned an unsupported response. OAuth is not supported yet.',
+ mcpLimitExceeded:'The MCP concurrency, usage or response size limit was exceeded.',
+ mcpToolNotAllowed:'This MCP service or tool is disabled or not allowed.',
+ mcpEndpointNotAllowed:'This MCP address is not allowed by the deployment administrator.',
+ mcpOperationFailed:'The MCP operation failed. Check the server configuration or contact the administrator.',
+ mcpTimeout:'The MCP request timed out or was cancelled. An external operation may already have run.',
+ mcpResultUnknown:'The MCP result is unknown. Check the external service before starting another call; do not automatically retry.',
+ mcpCallBlocked:'Further MCP calls were stopped after a denial or uncertain result. Review the operation before a new request.',
  aiUnavailable:'AI is unavailable. Ask the administrator to check its configuration.',
  aiInvalidProfile:'Check the model configuration and supported options.',
  aiEndpointNotAllowed:'This model endpoint is not allowed by the deployment administrator.',
@@ -376,6 +391,20 @@ export function setLanguage(next: Language) {
 }
 
 const historyErrorsZh: Record<string,string> = {
+ mcpInvalidRequest:'MCP 请求无效，请检查服务配置及必填项。',
+ mcpInvalidArguments:'MCP 工具参数或 schema 无效，或暂不支持。',
+ mcpUnavailable:'MCP 暂不可用，请管理员检查加密密钥、PostgreSQL 和 Redis 配置。',
+ mcpNotFound:'MCP 服务或调用已不存在。',
+ mcpConfigurationChanged:'MCP 配置或工具已变化，请重新获取工具并确认调用。',
+ mcpCredentialsUnavailable:'MCP 凭据未配置或已失效，请重新配置。',
+ mcpRemoteUnavailable:'无法连接 MCP 服务或响应不受支持。目前暂不支持 OAuth。',
+ mcpLimitExceeded:'已超过 MCP 并发、调用次数或响应大小限制。',
+ mcpToolNotAllowed:'此 MCP 服务或工具已停用或未获允许。',
+ mcpEndpointNotAllowed:'部署管理员未允许访问此 MCP 地址。',
+ mcpOperationFailed:'MCP 操作失败，请检查服务端配置或联系管理员。',
+ mcpTimeout:'MCP 请求已超时或取消，外部操作可能已经执行。',
+ mcpResultUnknown:'MCP 调用结果未确认。请先检查外部服务，不要自动重试。',
+ mcpCallBlocked:'此前调用被拒绝或结果未确认，已停止继续调用 MCP。请核对后再发起新请求。',
  aiUnavailable:'AI 不可用，请联系管理员检查配置。',
  aiInvalidProfile:'请检查模型配置及支持的参数。',
  aiEndpointNotAllowed:'部署管理员尚未允许此模型地址。',

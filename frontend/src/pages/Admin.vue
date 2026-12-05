@@ -4,10 +4,12 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { request } from '../api'
 import Navigation from '../components/Navigation.vue'
+import MCPAdmin from '../components/MCPAdmin.vue'
 import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
 
 const roleBusy=ref(false)
+const mcpConfigured=ref(false)
 const data = ref<any>({ Users: [], Settings: {} })
 const router = useRouter()
 const user = ref<any>({})
@@ -112,7 +114,7 @@ async function setFlag(target:any){
  try{await action('/api2/admin/flag',{userId:target.UserId,flag:target.Flag==='D'?'A':'D'})}
  finally{roleBusy.value=false}
 }
-onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};await load()}catch(error){message.value=errorMessage(error)}})
+onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};mcpConfigured.value=bootstrap.MCP?.Configured===true;await load()}catch(error){message.value=errorMessage(error)}})
 </script>
 
 <template>
@@ -164,6 +166,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
       <p v-if="settingsResult" role="status" class="settings-saved">{{t(settingsResult)}}</p>
       <p v-if="settingsError" role="alert" class="error">{{t('设置保存失败')}}：{{settingsError}}</p>
     </form></section>
+    <MCPAdmin v-if="mcpConfigured" />
   </main></div>
 </template>
 

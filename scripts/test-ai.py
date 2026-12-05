@@ -58,8 +58,9 @@ def main():
         raise SystemExit("Desktop browser validation also requires GEMSNOTE_AI_TEST_DESKTOP_LIVE=1")
     if desktop_test and not (root / "desktop-app/webapi/ai_live_test.go").is_file():
         raise SystemExit("Check out the matching Desktop implementation beside the shared frontend before running its live tests")
-    contract = None
-    if os.environ.get("GEMSNOTE_AI_TEST_SCHEMA") == "1":
+    contract = mcp_contract = None
+    mcp_covered=set()
+    if os.environ.get("GEMSNOTE_AI_TEST_SCHEMA") == "1" or os.environ.get("GEMSNOTE_MCP_E2E") == "1":
         import yaml
         from jsonschema import Draft7Validator
         # OpenAPI 3.0 nullable is converted to its JSON Schema equivalent.
@@ -73,7 +74,10 @@ def main():
             if value.get("nullable") and isinstance(result.get("type"), str):
                 result["type"] = [result["type"], "null"]
             return result
-        contract = json_schema(yaml.safe_load((root / "docs/development/AI_OPENAPI.yaml").read_text()))
+        if os.environ.get("GEMSNOTE_AI_TEST_SCHEMA") == "1":
+            contract = json_schema(yaml.safe_load((root / "docs/development/AI_OPENAPI.yaml").read_text()))
+        if os.environ.get("GEMSNOTE_MCP_E2E") == "1":
+            mcp_contract = json_schema(yaml.safe_load((root / "docs/development/MCP_OPENAPI.yaml").read_text()))
     server_user = os.environ.get("GEMSNOTE_AI_TEST_SERVER_USER", "")
     if image and sys.platform != "linux":
         raise SystemExit("Image fixture currently requires Linux host networking")
@@ -147,7 +151,21 @@ def main():
             if any(tool.get("function",{}).get("name")=="edit_note" for tool in body.get("tools",[])):
                 metadata=json.loads(body["messages"][0]["content"].split("Current note metadata: ",1)[1])
                 results=[json.loads(m["content"]) for m in body["messages"] if m.get("role")=="tool"]
-                if not results:
+                mcp_flow=any(m.get('role')=='user' and m.get('content')=='MCP_HARNESS_HTTP_FIXTURE' for m in body['messages'])
+                if mcp_flow:
+                    assert {'mcp_find_tools','mcp_call_tool'}<={tool['function']['name'] for tool in body['tools']}
+                    assert 'fixture-public' not in json.dumps(body),'MCP credential leaked to the model'
+                    if not results:name,arguments='mcp_find_tools',{'query':'MCP Browser live'}
+                    elif len(results)==1:
+                        tool=results[0]['tools'][0]
+                        assert tool['serviceId']==fixture_state['mcp_service']
+                        name,arguments='mcp_call_tool',{'serviceId':tool['serviceId'],'tool':tool['name'],'revision':tool['revision'],'arguments':{'text':'client MCP payload'}}
+                    elif len(results)==2:
+                        assert results[1]['text'].startswith('synthetic response') and results[1]['untrusted']
+                        name,arguments='read_note',{'noteId':metadata['id']}
+                    elif len(results)==3:name,arguments='edit_note',{'noteId':metadata['id'],'oldText':results[2]['content'],'newText':'# MCP HTTP result\n'+results[1]['text'],'title':'MCP HTTP applied','tags':['mcp-http']}
+                    else:name,arguments=None,None
+                elif not results:
                     name,arguments="read_note",{"noteId":metadata["id"]}
                 elif len(results)==1:
                     name,arguments="edit_note",{"noteId":metadata["id"],"oldText":results[0]["content"],"newText":"# AI HTTP body","title":"AI HTTP title","tags":["ai-http"]}
@@ -159,10 +177,10 @@ def main():
                     blocks=[]
                     if name and native_adaptive:
                         blocks=[{"type":"thinking","thinking":private_marker+" 😀\r\n","signature":"opaque-signature:"+call_id,"native_extra":"preserve"},{"type":"redacted_thinking","data":"opaque-redacted:"+call_id}]
-                    blocks.append({"type":"tool_use","id":call_id,"name":name,"input":arguments} if name else {"type":"text","text":"Harness completed"})
+                    blocks.append({"type":"tool_use","id":call_id,"name":name,"input":arguments} if name else {"type":"text","text":"MCP harness completed" if mcp_flow else "Harness completed"})
                     self.wfile.write(json.dumps({"type":"message","role":"assistant","content":blocks,"stop_reason":"tool_use" if name else "end_turn","usage":{"input_tokens":20,"output_tokens":10}}).encode())
                 else:
-                    reply={"role":"assistant","content":"" if name else "Harness completed"}
+                    reply={"role":"assistant","content":"" if name else "MCP harness completed" if mcp_flow else "Harness completed"}
                     if name:reply["tool_calls"]=[{"id":call_id,"type":"function","function":{"name":name,"arguments":json.dumps(arguments)}}]
                     self.wfile.write(json.dumps({"choices":[{"message":reply,"finish_reason":"tool_calls" if name else "stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10}}).encode())
                 return
@@ -359,6 +377,10 @@ def main():
     fixture.daemon_threads = True
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
     model_origin = f"http://127.0.0.1:{fixture.server_port}"
+    mcp_fixture = None
+    if os.environ.get("GEMSNOTE_MCP_E2E") == "1":
+        from mcp_fixture import MCPFixture
+        mcp_fixture = MCPFixture()
     try:
         with contextlib.nullcontext(tempfile.mkdtemp(prefix="gemsnote-ai-http-")) as directory:
             temp = Path(directory)
@@ -376,6 +398,7 @@ def main():
                    "GEMSNOTE_AI_LIMITS": "", "GEMSNOTE_AI_ATTACHMENT_ORIGINS": "https://old-notes.example:2443",
                    "GEMSNOTE_DB_URL": f"postgres://ai_test:ai_test@127.0.0.1:{pg_port}/ai_test?sslmode=disable",
                    "GEMSNOTE_MAIL_REDIS_URL": f"redis://127.0.0.1:{redis_port}/0", "GEMSNOTE_DATABASE_DIR": str(root / "database")}
+            env.update({"GEMSNOTE_MCP_ENABLED": "true" if mcp_fixture else "false", "GEMSNOTE_MCP_ORIGINS": "", "GEMSNOTE_MCP_PRIVATE_ORIGINS": mcp_fixture.origin if mcp_fixture else ""})
             if go_race_test:
                 # Bind owned containers to the exact DSNs required by the Go
                 # safety guards. Never count skipped integration tests as run.
@@ -437,6 +460,15 @@ def main():
                     try:
                         result = json.loads(data)
                         assert private_marker not in json.dumps(result, ensure_ascii=False), "private thinking leaked through API2"
+                        if mcp_contract and (path.startswith("/api2/mcp/") or path.startswith("/api2/admin/mcp/")):
+                            route = re.sub(r"/[a-fA-F0-9]{24}(?=/|$)", "/{id}", path.split("?", 1)[0].removeprefix("/api2"))
+                            verb = req.get_method().lower()
+                            definition = mcp_contract["paths"][route][verb]
+                            outcome = definition["responses"]["200" if response.status == 200 else "default"]
+                            schema = {**outcome["content"]["application/json"]["schema"], "components": mcp_contract["components"]}
+                            errors = list(Draft7Validator(schema, format_checker=Draft7Validator.FORMAT_CHECKER).iter_errors(result))
+                            assert not errors, (route, verb, response.status, str(errors[0]) if errors else "")
+                            if response.status==200:mcp_covered.add((route,verb))
                         return response.status, result
                     except ValueError:
                         raise AssertionError(f"non-JSON HTTP {response.status} at {path}")
@@ -473,7 +505,7 @@ def main():
                     containers.append(name)
                     fixture_env = {name: process_env[name] for name in (
                         "GEMSNOTE_AI_ENABLED", "GEMSNOTE_AI_KEYS", "GEMSNOTE_AI_ACTIVE_KEY", "GEMSNOTE_AI_ORIGINS",
-                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_LIMITS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL")}
+                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_LIMITS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL", "GEMSNOTE_MCP_ENABLED", "GEMSNOTE_MCP_ORIGINS", "GEMSNOTE_MCP_PRIVATE_ORIGINS")}
                     fixture_env["GEMSNOTE_DATABASE_DIR"] = "/opt/gemsnote/database"
                     env_file = temp / ("container-"+secrets.token_hex(4)+".env")
                     env_file.write_text("".join(f"{key}={value}\n" for key, value in fixture_env.items()))
@@ -547,6 +579,12 @@ def main():
             command(["docker", "exec", pg, "psql", "-U", "ai_test", "-d", "ai_test", "-v", "ON_ERROR_STOP=1", "-c",
                      f"INSERT INTO users(id,email,username,pwd,verified,flag) VALUES('{other_id}','ai-other@example.test','ai-other','{fixture_password}',true,'A')"])
             other_token = api("/api2/auth/login", {"email": "ai-other", "pwd": "fixture-password"})["Token"]
+            if mcp_fixture:
+                from mcp_fixture import run_mcp_checks
+                fixture_state['mcp_service']=run_mcp_checks(api, request, token, other_token, mcp_fixture,base,keep_live=browser_test or desktop_test or mobile_test)
+                expected={(path,method) for path,methods in mcp_contract["paths"].items() for method in methods}
+                assert mcp_covered==expected,("MCP OpenAPI success coverage missing",expected-mcp_covered)
+                print(f"MCP OpenAPI: all {len(expected)} HTTP actions and observed error responses validated",flush=True)
             assert api("/api2/ai/profiles", token=other_token)["Profiles"] == []
             assert request(f"/api2/ai/profiles/{profile['id']}", profile_data, other_token, "PATCH")[0] == 409
             books = api("/api2/bootstrap", token=token)["Notebooks"]
@@ -813,6 +851,12 @@ def main():
                 browser_rich = secrets.token_hex(12)
                 api("/api2/save", {"noteId":browser_rich,"notebookId":books[0]["NotebookId"],"isNew":True,"isMarkdown":False,"title":"Browser rich source","content":rich_original,"tags":""},token)
                 subprocess.run(["node", "tests/ai-harness-live.mjs"], cwd=root / "frontend", env={**env, "GEMSNOTE_AI_TEST_BASE": base, "GEMSNOTE_AI_TEST_TOKEN": token, "GEMSNOTE_AI_TEST_NOTE": browser_note}, check=True, timeout=120)
+                if mcp_fixture:
+                    mcp_note=secrets.token_hex(12)
+                    api('/api2/save',{'noteId':mcp_note,'notebookId':books[0]['NotebookId'],'isNew':True,'isMarkdown':True,'title':'Live MCP source','content':'# Live MCP source','tags':''},token)
+                    before=len(mcp_fixture.calls)
+                    subprocess.run(['node','tests/mcp-live.mjs'],cwd=root/'frontend',env={**env,'GEMSNOTE_AI_TEST_BASE':base,'GEMSNOTE_AI_TEST_TOKEN':token,'GEMSNOTE_AI_TEST_NOTE':mcp_note},check=True,timeout=120)
+                    assert len(mcp_fixture.calls)==before+1,'MCP browser flow replayed a business tool'
             if desktop_test:
                 desktop_note, desktop_target = secrets.token_hex(12), secrets.token_hex(12)
                 desktop_body = "# DESKTOP_AI_LIVE_" + secrets.token_hex(16)
@@ -821,7 +865,7 @@ def main():
                 desktop_rich = secrets.token_hex(12)
                 api("/api2/save", {"noteId":desktop_rich,"notebookId":shared_book,"isNew":True,"isMarkdown":False,"title":"Desktop rich source","content":rich_original,"tags":""},other_token)
                 manifest = temp / "desktop-ai.json"
-                manifest.write_text(json.dumps({"Base":base,"Token":other_token,"UserID":other_id,"NoteID":desktop_note,"RichNoteID":desktop_rich,"InitialContent":desktop_body,"ModelURL":model_origin,"APIStyle":api_style,"ModelID":model_id,"Reasoning":reasoning,"Browser":desktop_browser}))
+                manifest.write_text(json.dumps({"Base":base,"Token":other_token,"UserID":other_id,"NoteID":desktop_note,"RichNoteID":desktop_rich,"InitialContent":desktop_body,"ModelURL":model_origin,"APIStyle":api_style,"ModelID":model_id,"Reasoning":reasoning,"Browser":desktop_browser,"MCPServiceID":fixture_state.get("mcp_service","")}))
                 manifest.chmod(0o600)
                 saved_target = fixture_state["transfer_target"]
                 fixture_state["transfer_target"] = desktop_target
@@ -864,12 +908,12 @@ def main():
                 mobile_rich = secrets.token_hex(12)
                 api("/api2/save", {"noteId":mobile_rich,"notebookId":mobile_book,"isNew":True,"isMarkdown":False,"title":"Mobile rich source","content":rich_original,"tags":""},mobile_token)
                 manifest = temp / "mobile-ai.json"
-                manifest.write_text(json.dumps({"Base":base,"Token":mobile_token,"UserID":mobile_user,"NoteID":mobile_note,"RichNoteID":mobile_rich,"InitialContent":mobile_body,"ModelURL":model_origin,"APIStyle":api_style,"ModelID":model_id,"Reasoning":reasoning,"TargetID":mobile_target}))
+                manifest.write_text(json.dumps({"Base":base,"Token":mobile_token,"UserID":mobile_user,"NoteID":mobile_note,"RichNoteID":mobile_rich,"InitialContent":mobile_body,"ModelURL":model_origin,"APIStyle":api_style,"ModelID":model_id,"Reasoning":reasoning,"TargetID":mobile_target,"MCPServiceID":fixture_state.get("mcp_service","")}))
                 manifest.chmod(0o600)
                 saved_target = fixture_state["transfer_target"]
                 fixture_state["transfer_target"] = mobile_target
                 try:
-                    subprocess.run([flutter,"test","test/live/ai_agent_test.dart","--reporter","expanded"],cwd=root / "mobile-app",env={**env,"GEMSNOTE_AI_LIVE_MANIFEST":str(manifest),"PUB_HOSTED_URL":"https://pub.flutter-io.cn","FLUTTER_STORAGE_BASE_URL":"https://storage.flutter-io.cn"},check=True,timeout=220)
+                    subprocess.run([flutter,"test","--no-pub","test/live/ai_agent_test.dart","--reporter","expanded"],cwd=root / "mobile-app",env={**env,"GEMSNOTE_AI_LIVE_MANIFEST":str(manifest),"PUB_HOSTED_URL":"https://pub.flutter-io.cn","FLUTTER_STORAGE_BASE_URL":"https://storage.flutter-io.cn"},check=True,timeout=220)
                 finally:
                     fixture_state["transfer_target"] = saved_target
             payload.update(requestId=secrets.token_hex(16), message="WAIT_FIXTURE", usn=saved["Note"]["Usn"])
@@ -947,6 +991,8 @@ def main():
             log.close()
         fixture.shutdown()
         fixture.server_close()
+        if mcp_fixture:
+            mcp_fixture.close()
 
 
 if __name__ == "__main__":

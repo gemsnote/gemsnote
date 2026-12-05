@@ -12,10 +12,13 @@ import {
 import { errorMessage } from "../errors";
 import { language } from "../i18n";
 import { confirmAction } from "../dialogs";
+import type {MCPConnection,MCPTool} from '../mcp';
 
 const props = defineProps<{
   noteId: string;
   accountId: string;
+  mcpConfigured?:boolean;
+  mcpProbeSupported?:boolean;
   metadata: unknown;
   prepare: () => Promise<unknown>;
   changed: (id: string) => Promise<void>;
@@ -52,6 +55,9 @@ const permission = ref<{ description: string; always: boolean }>(),
   remember = ref(false);
 const streaming = ref("");
 const pendingSave = ref(false);
+const pendingMCP=ref(false);
+const mcpServices=ref<MCPConnection[]>([]),mcpTools=ref<MCPTool[]>([]),mcpTotal=ref(0),mcpDisabled=ref<string[]>([]),mcpDisabledTools=ref<string[]>([]);
+async function loadMCPTools(){const tools=await client.request('/mcp/tools',{serviceIds:mcpServices.value.map(s=>s.service.id),offset:mcpTools.value.length,limit:20});if(!disposed){mcpTools.value.push(...tools.Tools);mcpTotal.value=tools.Total}}
 let disposed = false,
   controller: AbortController | undefined;
 let answerPermission: ((value: boolean | "session") => void) | undefined,
@@ -71,6 +77,8 @@ const phaseText = computed(
         move_note: tr("移动笔记", "Moving note"),
         delete_note: tr("删除笔记", "Deleting note"),
         share_note: tr("共享笔记", "Sharing note"),
+        mcp_find_tools: tr('查找 MCP 工具','Finding MCP tools'),
+        mcp_call_tool: tr('调用 MCP 工具','Calling MCP tool'),
       }) as Record<string, string>
     )[phase.value] || "",
 );
@@ -99,6 +107,12 @@ async function open() {
       selected.value =
         (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
     activeProfile = selected.value;
+    const mcpReady=props.mcpConfigured||(props.mcpProbeSupported&&(await client.request("/ai/capabilities")).MCP?.Configured===true);
+    if(mcpReady){
+      const services=await client.request('/mcp/services');if(disposed)return;
+      mcpServices.value=(services.Services as MCPConnection[]).filter(s=>s.enabled);
+      mcpTools.value=[];mcpTotal.value=0;if(mcpServices.value.length)await loadMCPTools();
+    }
   } catch (error) {
     if (!disposed) problem.value = errorMessage(error);
   }
@@ -128,6 +142,8 @@ function permissionLabel(description: string) {
     return tr("可访问笔记的标题搜索", "Search titles of accessible notes");
   try {
     const item = JSON.parse(description);
+    if(item.operation==='mcp_find_tools')return tr('读取所选 MCP 服务的工具目录（名称、说明和参数 schema），作为模型的参考数据。','Read tool names, descriptions and parameter schemas from the selected MCP services as model reference data.')+'\n'+(item.serviceIds||[]).join('\n');
+    if(item.operation==='mcp_call_tool')return [tr('外部 MCP 调用','External MCP call'),`${item.service} · ${item.tool}`,item.identity==='public'?tr('使用管理员配置的公共身份','Uses the administrator-configured shared identity'):tr('使用当前用户的个人身份','Uses your personal identity'),item.privateNoteIds?.length?tr('可能包含私有笔记内容；本次授权与模型读取授权独立。','May include private note content. This consent is separate from model access.'): '',...(item.privateNoteIds||[]),JSON.stringify(item.arguments,null,2)].filter(Boolean).join('\n');
     const operation = (
       {
         move_note: tr("移动笔记", "Move note"),
@@ -170,6 +186,13 @@ function reviewAnswer(allowed: boolean) {
 const ui = {
   authorize,
   review,
+  mcpServices:()=>mcpServices.value.map(s=>s.service.id).filter(id=>!mcpDisabled.value.includes(id)),
+  mcpAllowed:(serviceId:string,name:string)=>!mcpDisabledTools.value.includes(`${serviceId}:${name}`),
+  mcpEvent:(event:{service:string;tool:string;state:string;summary?:string})=>{
+    if(disposed)return;
+    const state=({running:tr('正在调用','Calling'),completed:tr('已完成','Completed'),error:tr('工具返回错误','Tool returned an error'),unknown:tr('结果未确认','Result unknown')} as Record<string,string>)[event.state]||event.state;
+    messages.value.push({role:'mcp',text:`${event.service} · ${event.tool} · ${state}${event.summary?'\n'+event.summary:''}`});
+  },
   beforeWrite: () => props.prepare(),
   changed: async (id: string) => {
     await props.changed(id);
@@ -179,7 +202,9 @@ const ui = {
     props.save(payload, signal, client.request),
   proxy: client.proxy,
   checkpoint: persist,
-  warning: () => {
+  warning: (code:string) => {
+    if(disposed)return;
+    if(code.startsWith('mcp')){problem.value=errorMessage(code);return}
     problem.value = tr(
       "笔记已保存，界面刷新尚未完成，请重新打开笔记。",
       "The note was saved. Reopen it to refresh the displayed content.",
@@ -230,6 +255,13 @@ try {
   }
 } catch {}
 activeProfile = selected.value;
+pendingMCP.value=!!harness.pendingMCP;
+async function recoverMCP(acknowledge=false){
+ if(busy.value)return;
+ if(acknowledge){if(!await confirmAction(tr('确认已核对外部服务的执行结果？此操作仅解除等待，不会重试或撤销调用。','Have you checked the external result? This only clears the pending state; it does not retry or undo the call.')))return;harness.acknowledgeMCP();problem.value='';persist();return}
+ busy.value=true;problem.value='';controller=new AbortController();
+ try{const result=await harness.recoverMCP(controller.signal);if(result)messages.value.push({role:'mcp',text:tr('已取回 MCP 结果：','Recovered MCP result: ')+String(result.text||'').slice(0,300)})}catch(e){if(!controller.signal.aborted)problem.value=errorMessage(e)}finally{busy.value=false;controller=undefined;persist()}
+}
 async function changeModel() {
   if (
     harness.messages.length &&
@@ -248,6 +280,7 @@ async function changeModel() {
 }
 function persist() {
   pendingSave.value = !!harness.pendingWrite;
+  pendingMCP.value=!!harness.pendingMCP;
   try {
     sessionStorage.setItem(
       cacheKey,
@@ -265,6 +298,7 @@ function persist() {
   }
 }
 async function runText(text: string, fromIndex = -1) {
+  if(fromIndex>=0&&pendingMCP.value)return;
   if (busy.value || pendingSave.value || !text.trim() || !selected.value)
     return;
   const profile = profiles.value.find((p) => p.id === selected.value);
@@ -314,7 +348,7 @@ function send() {
   void runText(prompt.value);
 }
 function editMessage(index: number) {
-  if (busy.value || pendingSave.value || messages.value[index]?.role !== "user")
+  if (busy.value || pendingSave.value || pendingMCP.value || messages.value[index]?.role !== "user")
     return;
   editingIndex.value = index;
   editDraft.value = messages.value[index].text;
@@ -350,6 +384,7 @@ function clear() {
     );
     return;
   }
+  if(harness.pendingMCP){problem.value=tr('请先核对待确认的 MCP 调用结果。','Check the pending MCP result before clearing this conversation.');return}
   stop();
   messages.value = [];
   editingIndex.value = -1;
@@ -461,7 +496,7 @@ onBeforeUnmount(() => {
           <div v-if="item.role === 'user'" class="message-actions">
             <button
               type="button"
-              :disabled="busy || pendingSave"
+              :disabled="busy || pendingSave || pendingMCP"
               :aria-label="tr('编辑消息', 'Edit message')"
               :title="tr('编辑消息', 'Edit message')"
               @click="editMessage(index)"
@@ -470,7 +505,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              :disabled="busy || pendingSave"
+              :disabled="busy || pendingSave || pendingMCP"
               :aria-label="tr('重发消息', 'Resend message')"
               :title="tr('重发消息', 'Resend message')"
               @click="resend(index)"
@@ -580,6 +615,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p v-if="problem" role="alert" class="error">{{ problem }}</p>
+        <div v-if="pendingMCP&&!busy" class="permission"><p>{{tr('MCP 调用结果尚未确认，已停止后续外部调用。','The MCP result is unconfirmed. Further external calls are paused.')}}</p><small>{{harness.pendingMCP?.id}}</small><button type="button" @click="recoverMCP()">{{tr('查询调用结果','Check call result')}}</button><button type="button" @click="recoverMCP(true)">{{tr('已核对外部结果','I checked the external result')}}</button></div>
         <div v-if="pendingSave && !busy" class="permission">
           <button @click="recoverSave(false)">
             {{ tr("核对保存结果", "Check save result") }}
@@ -606,9 +642,15 @@ onBeforeUnmount(() => {
           @keydown="keydown"
         />
         <div class="options">
+          <details v-if="mcpServices.length" class="mcp-selector"><summary>MCP</summary>
+            <div v-for="connection in mcpServices" :key="connection.service.id"><label><input type="checkbox" :checked="!mcpDisabled.includes(connection.service.id)" :disabled="busy" @change="mcpDisabled=mcpDisabled.includes(connection.service.id)?mcpDisabled.filter(id=>id!==connection.service.id):[...mcpDisabled,connection.service.id]">{{connection.service.name}} · {{connection.service.mode==='public'?tr('公共身份','Shared identity'):tr('个人身份','Personal identity')}}</label>
+              <label v-for="tool in mcpTools.filter(t=>t.serviceId===connection.service.id)" :key="tool.name"><input type="checkbox" :disabled="busy||mcpDisabled.includes(connection.service.id)" :checked="!mcpDisabledTools.includes(`${tool.serviceId}:${tool.name}`)" @change="mcpDisabledTools=mcpDisabledTools.includes(`${tool.serviceId}:${tool.name}`)?mcpDisabledTools.filter(id=>id!==`${tool.serviceId}:${tool.name}`):[...mcpDisabledTools,`${tool.serviceId}:${tool.name}`]">{{tool.name}}</label>
+            </div>
+            <button v-if="mcpTools.length<mcpTotal" type="button" :disabled="busy" @click="loadMCPTools().catch(e=>problem=errorMessage(e))">{{tr('更多工具','More tools')}}</button>
+          </details>
           <select
             v-model="selected"
-            :disabled="busy || pendingSave"
+            :disabled="busy || pendingSave || pendingMCP"
             :aria-label="tr('模型', 'Model')"
             @change="changeModel"
           >

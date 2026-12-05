@@ -362,7 +362,7 @@ func api2HistoryArray(histories []info.EachHistory) []info.EachHistory {
 }
 
 func (c Api2) RequireSession() revel.Result {
-	if c.Request != nil && c.Request.URL != nil && strings.HasPrefix(c.Request.URL.Path, "/api2/ai/") {
+	if c.Request != nil && c.Request.URL != nil && (strings.HasPrefix(c.Request.URL.Path, "/api2/ai/") || strings.HasPrefix(c.Request.URL.Path, "/api2/mcp/") || strings.HasPrefix(c.Request.URL.Path, "/api2/admin/mcp/")) {
 		c.Response.Out.Header().Set("Cache-Control", "no-store")
 		// The legacy query-token escape hatch must never apply to AI streams,
 		// profiles or tasks, whose URLs may be logged or persisted by proxies.

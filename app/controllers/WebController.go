@@ -72,6 +72,7 @@ func (c Web) Bootstrap() revel.Result {
 	}
 	if isAPI2Request(c.Controller) {
 		response["AI"] = service.AICapabilities()
+		response["MCP"] = service.MCPCapabilities()
 	}
 	return c.RenderJSON(response)
 }
