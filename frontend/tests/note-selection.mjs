@@ -64,8 +64,8 @@ try{
   // Preserve notebook operations while changing their visible order and grouping.
   await page.locator('.notebook-row').filter({hasText:'Source'}).hover()
   await page.getByRole('button',{name:text('Source 菜单','Source menu'),exact:true}).click()
-  await expect(page.locator('.notebook-menu [role="menuitem"]')).toHaveText(lang==='zh-CN'?['新增','重命名','移动','删除','导入','导出']:['New','Rename','Move','Delete','Import','Export'])
-  expect(await page.locator('.notebook-menu').evaluate(el=>[...el.children].findIndex(child=>child.getAttribute('role')==='separator'))).toBe(4)
+  await expect(page.locator('.notebook-menu [role="menuitem"]')).toHaveText(lang==='zh-CN'?['新增','重命名','移动','设为私有','删除','导入','导出']:['New','Rename','Move','Make private','Delete','Import','Export'])
+  expect(await page.locator('.notebook-menu').evaluate(el=>[...el.children].findIndex(child=>child.getAttribute('role')==='separator'))).toBe(5)
   await page.keyboard.press('Escape')
 
   // A late document response must not overwrite a selection made while loading.
