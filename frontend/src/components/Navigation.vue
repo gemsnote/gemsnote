@@ -5,13 +5,18 @@ import {request,resolveAvatarUrl} from '../api'
 import {signImageSrc} from '../signedImages'
 import {language,languages,setLanguage,t} from '../i18n'
 import brandMark from '../assets/gemsnote_s.png'
+import {
+  DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuRoot, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+} from 'reka-ui'
 import UiIcon from './UiIcon.vue'
 
 const props=defineProps<{admin?:boolean,user?:{Username?:string;Email?:string;Logo?:string},workspace?:boolean,collapsed?:boolean,pending?:boolean,backOnly?:boolean,desktop?:boolean}>()
 const emit=defineEmits<{synced:[]}>()
 const menuOpen=ref(false)
-const languageOpen=ref(false)
-const syncOpen=ref(false)
+const syncSub=ref(false),languageSub=ref(false)
 const logoutBusy=ref(false)
 const resetPrompt=ref(false)
 const aboutOpen=ref(false)
@@ -44,13 +49,14 @@ async function loadDesktopAbout(){
   return info
 }
 
-function close(){menuOpen.value=false;languageOpen.value=false;syncOpen.value=false}
+function close(){menuOpen.value=false;syncSub.value=false;languageSub.value=false}
+function openSync(){syncSub.value=true;languageSub.value=false}
+function openLanguage(){languageSub.value=true;syncSub.value=false}
 function updateNativeLanguage(value:typeof language.value){
   const setNative=(window as any).go?.main?.App?.SetLanguage
   if(typeof setNative==='function')void setNative(value)
 }
 function chooseLanguage(value:typeof language.value){setLanguage(value);updateNativeLanguage(value);close()}
-function focusOut(event:FocusEvent){if(!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node|null))close()}
 async function showAbout(){
   close()
   aboutOpen.value=true
@@ -142,38 +148,61 @@ async function logout(event:MouseEvent){
     <RouterLink v-if="!workspace" to="/note" class="settings-brand" :title="t('返回笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
     <button v-if="workspace&&desktop" class="footer-sync" :class="{'has-pending':pending}" :disabled="syncing" :aria-busy="syncing" :title="pending?t('有未同步的更改'):t('立即同步')" :aria-label="t('立即同步')" @click="runImmediateSync"><UiIcon name="refresh"/><span v-if="pending" class="sync-pending-dot" aria-hidden="true"></span></button>
     <RouterLink v-if="!workspace&&backOnly" to="/note" class="settings-back">{{t('返回')}}</RouterLink>
-    <div v-else class="user-menu" @focusout="focusOut" @keydown.escape="close">
-      <button class="avatar-button" :aria-expanded="menuOpen" aria-haspopup="menu" :aria-label="t('用户菜单')" @click="menuOpen=!menuOpen"><img v-if="avatarSrc" :src="avatarSrc" alt=""><span v-else>{{initials}}</span></button>
-      <div v-if="menuOpen" class="user-popover" role="menu">
-        <button v-if="desktop" class="sync-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="syncOpen" @click="syncOpen=!syncOpen;languageOpen=false">{{t('同步')}} <UiIcon :name="syncOpen?'chevron-down':'chevron-right'"/></button>
-        <div v-if="desktop&&syncOpen" class="sync-options" role="menu" :aria-label="t('同步')">
-          <button role="menuitem" :disabled="syncing" @click="runSync('full')">{{t('完全同步')}}</button>
-          <button role="menuitem" :disabled="syncing" @click="close();resetPrompt=true">{{t('重新同步')}}</button>
-        </div>
-        <RouterLink v-if="admin&&!desktop" to="/admin" role="menuitem" @click="close">{{t('管理')}}</RouterLink>
-        <RouterLink to="/member" role="menuitem" @click="close">{{t('账号')}}</RouterLink>
-        <button class="language-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="languageOpen" @click="languageOpen=!languageOpen;syncOpen=false">{{t('语言')}} <UiIcon :name="languageOpen?'chevron-down':'chevron-right'"/></button>
-        <div v-if="languageOpen" class="language-options" role="menu" :aria-label="t('语言')">
-          <button v-for="item in languages" :key="item.code" role="menuitemradio" :aria-checked="language===item.code" @click="chooseLanguage(item.code)"><span>{{item.name}}</span><UiIcon v-if="language===item.code" name="check"/></button>
-        </div>
-        <button class="about-trigger" role="menuitem" @click="showAbout">{{t('关于')}}</button>
-        <a href="/api2/logout" role="menuitem" @click="logout">{{t('退出')}}</a>
-      </div>
+    <div v-else class="user-menu">
+      <DropdownMenuRoot :open="menuOpen" :modal="false" @update:open="value=>value?menuOpen=true:close()">
+        <DropdownMenuTrigger as-child>
+          <button class="avatar-button" :aria-label="t('用户菜单')"><img v-if="avatarSrc" :src="avatarSrc" alt=""><span v-else>{{initials}}</span></button>
+        </DropdownMenuTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuContent class="user-popover" align="end" :side-offset="8" :collision-padding="12">
+            <DropdownMenuSub v-if="desktop" :open="syncSub" @update:open="value=>{if(value)openSync()}">
+              <DropdownMenuSubTrigger class="sync-trigger" :disabled="syncing" @click="openSync">{{t('同步')}} <UiIcon name="chevron-right"/></DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent class="sync-options" :aria-label="t('同步')" side="left" align="start" :side-offset="6" :collision-padding="8">
+                  <DropdownMenuItem :disabled="syncing" @select="runSync('full')">{{t('完全同步')}}</DropdownMenuItem>
+                  <DropdownMenuItem :disabled="syncing" @select="close();resetPrompt=true">{{t('重新同步')}}</DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
+            <DropdownMenuItem v-if="admin&&!desktop" as-child><RouterLink to="/admin" @click="close">{{t('管理')}}</RouterLink></DropdownMenuItem>
+            <DropdownMenuItem as-child><RouterLink to="/member" @click="close">{{t('账号')}}</RouterLink></DropdownMenuItem>
+            <DropdownMenuSub :open="languageSub" @update:open="value=>{if(value)openLanguage()}">
+              <DropdownMenuSubTrigger class="language-trigger" @click="openLanguage">{{t('语言')}} <UiIcon name="chevron-right"/></DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent class="language-options" :aria-label="t('语言')" side="left" align="start" :side-offset="6" :collision-padding="8">
+                  <DropdownMenuRadioGroup :model-value="language" @update:model-value="value=>chooseLanguage(String(value) as typeof language)">
+                    <DropdownMenuRadioItem v-for="item in languages" :key="item.code" :value="item.code">
+                      <span>{{item.name}}</span><UiIcon v-if="language===item.code" name="check"/>
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
+            <DropdownMenuItem class="about-trigger" @select="showAbout">{{t('关于')}}</DropdownMenuItem>
+            <DropdownMenuItem as-child><a href="/api2/logout" @click="logout">{{t('退出')}}</a></DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenuRoot>
     </div>
   </nav>
-  <Teleport to="body">
-    <section v-if="resetPrompt" class="choice-dialog-backdrop" role="presentation" @click.self="resetPrompt=false">
-      <div class="choice-dialog" role="dialog" aria-modal="true" :aria-label="t('重新同步')">
-        <h2>{{t('重新同步')}}</h2>
+  <DialogRoot v-if="resetPrompt" :open="resetPrompt" @update:open="value=>resetPrompt=value">
+    <DialogPortal>
+      <DialogOverlay class="dialog-overlay"/>
+      <DialogContent class="choice-dialog dialog-surface" :aria-label="t('重新同步')">
+        <DialogTitle as-child><h2>{{t('重新同步')}}</h2></DialogTitle>
         <p>{{t('将删除当前账户的全部本地数据，从服务端重新下载。未上传的本地修改会永久丢失。是否继续？')}}</p>
         <div class="choice-dialog-actions">
           <button @click="resetPrompt=false">{{t('取消')}}</button>
           <button class="primary" @click="resetPrompt=false;runSync('reset')">{{t('确认重新同步')}}</button>
         </div>
-      </div>
-    </section>
-    <section v-if="aboutOpen" class="choice-dialog-backdrop" role="presentation" @click.self="aboutOpen=false">
-      <div class="choice-dialog about-dialog" role="dialog" aria-modal="true" :aria-label="t('关于珠玑笔记')">
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
+  <DialogRoot v-if="aboutOpen" :open="aboutOpen" @update:open="value=>aboutOpen=value">
+    <DialogPortal>
+      <DialogOverlay class="dialog-overlay"/>
+      <DialogContent class="choice-dialog about-dialog dialog-surface" :aria-label="t('关于珠玑笔记')">
+        <DialogTitle class="visually-hidden">{{t('关于珠玑笔记')}}</DialogTitle>
         <img :src="brandMark" :alt="t('珠玑笔记')">
         <h2>{{t('珠玑笔记')}}</h2>
         <p>{{t('日积字句，终得珠玑。')}}</p>
@@ -192,7 +221,7 @@ async function logout(event:MouseEvent){
           <div><dt>{{t('最低客户端版本')}}</dt><dd>{{serverInfo.min_version||t('未限制')}}</dd></div>
         </dl>
         <div class="choice-dialog-actions"><button v-if="aboutError||serverAboutError" @click="showAbout">{{t('重试')}}</button><button class="primary" @click="aboutOpen=false">{{t('关闭')}}</button></div>
-      </div>
-    </section>
-  </Teleport>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>

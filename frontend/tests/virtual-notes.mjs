@@ -30,7 +30,7 @@ try{
   await expect(page.locator('.note-selection-bar')).toContainText('1201')
   await page.keyboard.press('Escape');await last.click()
   await expect(page.locator('.toolbar-title')).toHaveValue('Note 1200')
-  await page.locator('.note-sort-menu summary').click();await page.getByRole('menuitemradio',{name:'标题：降序',exact:true}).click()
+  await page.locator('.note-sort-menu button').click();await page.getByRole('menuitemradio',{name:'标题：降序',exact:true}).click()
   await expect(page.locator('.note-item').first().locator('strong')).toHaveText('Note 1200')
   expect(errors).toEqual([]);await page.close();console.log(`${desktop?'Desktop':'Web'}: 1201 rows, bounded DOM, last note, cross-window Shift selection, sorting passed`)
  }

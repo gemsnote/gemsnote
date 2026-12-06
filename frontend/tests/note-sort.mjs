@@ -40,11 +40,10 @@ try{
    ['标题：升序','Title: A–Z',['Alpha','Beta','Gamma']],
    ['标题：降序','Title: Z–A',['Gamma','Beta','Alpha']],
   ]){
-   await page.locator('.note-sort-menu summary').click()
-   const option=page.getByRole('menuitemradio',{name:language==='zh-CN'?zh:en,exact:true,includeHidden:true})
+   await page.locator('.note-sort-menu button').click()
+   const option=page.getByRole('menuitemradio',{name:language==='zh-CN'?zh:en,exact:true})
    await option.click()
-   await expect(option).toHaveAttribute('aria-checked','true')
-   await expect(page.locator('.note-sort-menu')).not.toHaveAttribute('open','')
+   await expect(page.getByRole('menu',{name:language==='zh-CN'?'排序方式':'Sort by'})).toHaveCount(0)
    await expect(titles).toHaveText(order)
   }
   expect(errors).toEqual([])

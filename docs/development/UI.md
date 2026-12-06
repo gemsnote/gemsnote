@@ -31,6 +31,32 @@
   选中项通过 `aria-activedescendant` 暴露给辅助技术。
 - 面板使用 `role="dialog"` + `role="listbox"/"option"`，遮罩可点击关闭，不改变工作区滚动位置。
 
+## 交互原语
+
+菜单与模态层使用 [Reka UI](https://reka-ui.com/)（Radix Vue 的无样式版），只接管行为，
+视觉仍由本项目的 token class 提供，不引入组件库外观。
+
+- **菜单**：笔记本三点菜单、笔记排序、多选右键菜单、用户菜单（含同步/语言子菜单）使用
+  `DropdownMenu`。内容通过 Portal 挂到 `body`，定位、碰撞翻转、键盘导航、typeahead、
+  Esc 关闭和焦点归还都由库负责。菜单统一 `:modal="false"`，否则库会给 `body` 加
+  `pointer-events:none`，挡住页面其它点击。
+- **子菜单**：用户菜单的“同步/语言”子菜单是受控的（点击展开后保持打开），避免指针
+  直接跳到子项时被“指针离开触发器”的宽限逻辑关闭；同一时间只展开一个子菜单。
+- **模态框**：正文操作面板（移动/共享/附件/历史）、移动笔记本、重新同步、关于使用
+  `Dialog`，带焦点陷阱、滚动锁定、`aria-modal` 与 Esc 关闭；遮罩点击关闭由库的
+  outside 事件驱动，忙碌时（如移动笔记本进行中）显式阻止。
+- **保留原生 `<dialog>`**：`AppDialog`（`dialogs.ts` 的 confirm/prompt/alert 队列）继续用
+  `showModal()`。原生模态本身具备焦点陷阱、Esc 与 top-layer，且 AI/MCP/导入等仍未迁移的
+  面板用的是原生 `<dialog>`；两层原生模态叠加时必须靠 top-layer 排序，换成 Portal 实现
+  会被上一层的 inert/pointer-events 挡住。
+- **暂不迁移**：`TagInput` 与 `ShareRecipientInput` 已实现 `role="combobox"` +
+  `aria-activedescendant` + 中文输入法处理，并有专门测试，迁移到 `Combobox` 收益有限、
+  回归面大；导入对话框、批量操作、MCP 与 AI 配置面板同理，留待后续单独评估。
+
+约束：库负责定位，样式里不要再给菜单/对话框内容写 `position/top/left/right/bottom`
+（会与 popper 的 transform 打架）；保留现有 class 名与 `aria-label`，测试按 class + role
+定位；新增菜单项一律用 `DropdownMenuItem`/`RadioItem`，不要手写 `role="menuitem"`。
+
 ## 笔记本与导航
 
 - 笔记本栏头部显示“我的空间”标题与新建笔记本按钮，下面为搜索笔记本输入框；显示或隐藏整个笔记本栏使用顶部栏的开关。
@@ -47,7 +73,7 @@
 ## 笔记列表
 
 - 标题使用当前笔记本或分类名称，不固定写“笔记”。
-- 标题行左侧为排序图标按钮，依次为分类名称与笔记数；右侧为新建（富文本）、新建 Markdown、收起三个图标按钮，均提供提示和可访问名称。
+- 标题行左侧为排序按钮（`button` + `aria-label="排序方式"`，不再使用 `<details>/<summary>`），依次为分类名称与笔记数；右侧为新建（富文本）、新建 Markdown、收起三个图标按钮，均提供提示和可访问名称。
 - 搜索行保留搜索输入框，不显示独立排序框和搜索按钮；提供“搜索所有笔记本”选项，未勾选时按当前笔记本搜索。
 - 条目显示标题、两行摘要、标签块与相对时间（一分钟内显示“刚刚”，随后为分钟/小时/天，超过七天显示日期），末尾显示 MD/RT 格式；星标位于条目右上角，悬停时更明显。长标题省略并提供悬停全名。
 - 列表条目采用固定行高，虚拟滚动复用同一高度（`NoteListViewport` 的 `rowHeight`），改动条目排版时须同步调整。

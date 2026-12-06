@@ -4,6 +4,12 @@ import {ref,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
 import NoteListViewport from '../components/NoteListViewport.vue'
 import CommandPalette,{type CommandItem} from '../components/CommandPalette.vue'
+import {
+  DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuRoot, DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+} from 'reka-ui'
 import NotePreview from '../components/NotePreview.vue'
 import {request,objectId,upload} from '../api'
 import {htmlToRtf} from '../richDocument'
@@ -79,7 +85,7 @@ function clearNoteSelection(){noteSelection.value={ids:new Set(),anchor:''};sele
 function showSelectionMenu(event:MouseEvent){
  const edge=(event.target instanceof Element?event.target.closest('.note-list')?.getBoundingClientRect().right:undefined)??event.clientX
  selectionMenu.value={x:Math.max(8,Math.min(edge+8,window.innerWidth-230)),y:Math.max(8,Math.min(event.clientY,window.innerHeight-230))}
- bookMenu.value='';if(sortMenu.value)sortMenu.value.open=false
+ bookMenu.value='';sortOpen.value=false
 }
 async function selectNoteRow(note:any,event:MouseEvent){
  if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey){selectionMenu.value=null;await open(note.NoteId);return}
@@ -139,7 +145,7 @@ async function refreshTags(){try{const data=await request('/web/bootstrap');if(d
 const movingBook=ref(''),bookDestination=ref(''),movingBookBusy=ref(false)
 function showBookMove(id:string){bookMenu.value='';movingBook.value=id;bookDestination.value=notebooks.value.find(n=>n.NotebookId===id)?.ParentNotebookId||''}
 async function moveBook(){if(movingBookBusy.value)return;movingBookBusy.value=true;try{await request('/notebook/moveNotebook',{notebookId:movingBook.value,parentNotebookId:bookDestination.value});movingBook.value='';await bootstrap()}catch(e){error.value=errorMessage(e)}finally{movingBookBusy.value=false}}
-const sortMenu=ref<HTMLDetailsElement>()
+const sortOpen=ref(false)
 let layoutReady=false
 
 const imageInput=ref<HTMLInputElement>(),attachInput=ref<HTMLInputElement>(),sharedQueueMsg=ref('')
@@ -207,7 +213,10 @@ const sorted=computed(()=>[...notes.value].sort((a,b)=>{
   :(Date.parse(String(a[sort.value]||''))||0)-(Date.parse(String(b[sort.value]||''))||0)
  return (sortAsc.value?result:-result)||String(a.NoteId||'').localeCompare(String(b.NoteId||''))
 }))
-function setSort(field:'UpdatedTime'|'CreatedTime'|'Title',ascending:boolean){sort.value=field;sortAsc.value=ascending;if(sortMenu.value)sortMenu.value.open=false}
+const sortOptions=[['UpdatedTime',false,'修改时间：降序'],['UpdatedTime',true,'修改时间：升序'],['CreatedTime',false,'创建时间：降序'],['CreatedTime',true,'创建时间：升序'],['Title',false,'标题：降序'],['Title',true,'标题：升序']] as const
+const sortValue=computed(()=>`${sort.value}:${sortAsc.value?'asc':'desc'}`)
+function setSort(field:'UpdatedTime'|'CreatedTime'|'Title',ascending:boolean){sort.value=field;sortAsc.value=ascending;sortOpen.value=false}
+function applySort(value:unknown){const [field,order]=String(value).split(':');setSort(field as typeof sort.value,order==='asc')}
 const writable=computed(()=>!!current.value?.Writable&&!restoringHistory.value)
 const own=computed(()=>current.value?.Note.UserId===boot.value.User?.UserId)
 const syncPending=computed(()=>dirty.value||!!boot.value.PendingChanges)
@@ -417,8 +426,7 @@ async function downloadBook(id:string){
 
 function leave(e:BeforeUnloadEvent){if(dirty.value||saving.value||importDialog.value?.pending){e.preventDefault();e.returnValue=''}}
 function isEditable(target:EventTarget|null){const el=target as HTMLElement|null;return !!el&&(el.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(el.tagName))}
-function shortcut(e:KeyboardEvent){if((e.key==='/'||e.key==='F3')&&!isEditable(e.target)&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();focusGlobalSearch();return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();commandOpen.value=true;return}if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();if(sortMenu.value)sortMenu.value.open=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
-function closeBookMenu(e:PointerEvent){bookMenu.value='';selectionMenu.value=null;if(sortMenu.value&&!sortMenu.value.contains(e.target as Node))sortMenu.value.open=false}
+function shortcut(e:KeyboardEvent){if((e.key==='/'||e.key==='F3')&&!isEditable(e.target)&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();focusGlobalSearch();return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();commandOpen.value=true;return}if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();sortOpen.value=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
 function handleSyncResult(result:any){
  const value=result?.detail||result||{}
  if(value.Ok===false){error.value=errorMessage(value.Msg||'syncFailed');return}
@@ -444,8 +452,8 @@ async function pollMedia(){
 }
 onMounted(()=>{mediaTimer=setTimeout(pollMedia,1000)})
 onBeforeUnmount(()=>{mediaUnmounted=true;clearTimeout(mediaTimer)})
-onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);window.addEventListener('pointerdown',closeBookMenu);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}})
-onBeforeUnmount(()=>{delete (window as any).__gemsnoteBeforeLogout;delete (window as any).__gemsnoteBeforeReset;delete (window as any).__gemsnoteAfterReset;delete (window as any).__gemsnoteSyncNow;clearTimeout(saveTimer);clearTimeout(searchTimer);stopResize?.();runtimeUnsubscribers.splice(0).forEach(unsubscribe=>unsubscribe());document.body.classList.remove('panel-resizing');window.removeEventListener('sync-result',handleSyncResult as EventListener);window.removeEventListener('beforeunload',leave);window.removeEventListener('keydown',shortcut);window.removeEventListener('pointerdown',closeBookMenu)})
+onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}})
+onBeforeUnmount(()=>{delete (window as any).__gemsnoteBeforeLogout;delete (window as any).__gemsnoteBeforeReset;delete (window as any).__gemsnoteAfterReset;delete (window as any).__gemsnoteSyncNow;clearTimeout(saveTimer);clearTimeout(searchTimer);stopResize?.();runtimeUnsubscribers.splice(0).forEach(unsubscribe=>unsubscribe());document.body.classList.remove('panel-resizing');window.removeEventListener('sync-result',handleSyncResult as EventListener);window.removeEventListener('beforeunload',leave);window.removeEventListener('keydown',shortcut);})
 onBeforeRouteLeave(async(to)=>{if(to.path!=='/login'&&importDialog.value?.pending&&!await confirmAction(t('关闭后将无法继续本次导入，已导入内容会保留。确认关闭？')))return false;return await flush()})
 watch(()=>route.params.noteId,id=>{if(id&&id!==current.value?.Note.NoteId)open(String(id));else if(!id)flush().then(ok=>{if(ok)current.value=null})})
 watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
@@ -482,17 +490,21 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <h3 v-if="filteredBooks.length" class="side-group">{{tr('笔记本','Notebooks')}}</h3>
 <div v-for="n in filteredBooks" :key="n.NotebookId" class="notebook-row" :class="{selected:notebook===n.NotebookId,'notebook-drop-target':dropBook===n.NotebookId,'notebook-drop-after':dropAfter}" :draggable="!bookOrderBusy" @dragstart="draggingBook=n.NotebookId;$event.dataTransfer?.setData('text/plain',n.NotebookId)" @dragend="draggingBook='';dropBook=''" @dragover="dragOverBook(n,$event)" @drop.prevent="reorderBook(n)" :style="{paddingLeft:4+n.depth*16+'px'}">
 <button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true"><UiIcon v-if="hasChildren(n)" :name="expandedNotebooks.has(n.NotebookId)?'chevron-down':'chevron-right'"/></span> <span class="private-title" :title="n.Title"><UiIcon v-if="privateBook(n.NotebookId)" name="lock"/>{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
-<button class="notebook-more" aria-haspopup="menu" :aria-expanded="bookMenu===n.NotebookId" :aria-label="t('{name} 菜单',{name:n.Title})" @pointerdown.stop @click.stop="bookMenu=bookMenu===n.NotebookId?'':n.NotebookId"><UiIcon name="more"/></button>
-<div v-if="bookMenu===n.NotebookId" class="notebook-menu" role="menu" @pointerdown.stop>
-<button role="menuitem" :aria-label="t('新增子笔记本')" @click="addBook(n.NotebookId)">{{t('新增')}}</button>
-<button role="menuitem" @click="bookAction(n.NotebookId)">{{t('重命名')}}</button>
-<button role="menuitem" @click="showBookMove(n.NotebookId)">{{t('移动')}}</button>
-<button role="menuitem" @click="setBookPrivate(n)">{{t(n.IsPrivate?'取消私有':'设为私有')}}</button>
-<button role="menuitem" @click="bookAction(n.NotebookId,true)">{{t('删除')}}</button>
-<hr role="separator">
-<button role="menuitem" :aria-label="t('导入笔记/笔记本')" @click="showImport(n.NotebookId)">{{t('导入')}}</button>
-<button role="menuitem" :aria-label="t('导出笔记本（ZIP）')" :disabled="exporting" @click="downloadBook(n.NotebookId)">{{t('导出')}}</button>
-</div>
+<DropdownMenuRoot :modal="false" :open="bookMenu===n.NotebookId" @update:open="value=>bookMenu=value?n.NotebookId:''">
+<DropdownMenuTrigger as-child><button class="notebook-more" :aria-label="t('{name} 菜单',{name:n.Title})"><UiIcon name="more"/></button></DropdownMenuTrigger>
+<DropdownMenuPortal>
+<DropdownMenuContent class="notebook-menu" :aria-label="t('{name} 菜单',{name:n.Title})" align="start" :side-offset="4" :collision-padding="8">
+<DropdownMenuItem :aria-label="t('新增子笔记本')" @select="addBook(n.NotebookId)">{{t('新增')}}</DropdownMenuItem>
+<DropdownMenuItem @select="bookAction(n.NotebookId)">{{t('重命名')}}</DropdownMenuItem>
+<DropdownMenuItem @select="showBookMove(n.NotebookId)">{{t('移动')}}</DropdownMenuItem>
+<DropdownMenuItem @select="setBookPrivate(n)">{{t(n.IsPrivate?'取消私有':'设为私有')}}</DropdownMenuItem>
+<DropdownMenuItem @select="bookAction(n.NotebookId,true)">{{t('删除')}}</DropdownMenuItem>
+<DropdownMenuSeparator/>
+<DropdownMenuItem :aria-label="t('导入笔记/笔记本')" @select="showImport(n.NotebookId)">{{t('导入')}}</DropdownMenuItem>
+<DropdownMenuItem :aria-label="t('导出笔记本（ZIP）')" :disabled="exporting" @select="downloadBook(n.NotebookId)">{{t('导出')}}</DropdownMenuItem>
+</DropdownMenuContent>
+</DropdownMenuPortal>
+</DropdownMenuRoot>
 </div>
 <h3 class="side-group">{{t('共享给我')}}</h3>
 <p v-if="boot.SharedCache==='unsupported'" class="muted">{{t('服务端不支持共享离线缓存')}}</p>
@@ -516,17 +528,16 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </aside>
 <section v-if="notesVisible" class="note-list" :style="{width:notesWidth+'px'}">
 <div class="list-head">
-<details ref="sortMenu" class="note-sort-menu">
-<summary class="icon-button" :title="t('排序方式')" :aria-label="t('排序方式')" aria-haspopup="menu"><UiIcon name="sort"/></summary>
-<div class="note-sort-options" role="menu">
-<button type="button" role="menuitemradio" :aria-checked="sort==='UpdatedTime'&&!sortAsc" @click="setSort('UpdatedTime',false)">{{t('修改时间：降序')}}</button>
-<button type="button" role="menuitemradio" :aria-checked="sort==='UpdatedTime'&&sortAsc" @click="setSort('UpdatedTime',true)">{{t('修改时间：升序')}}</button>
-<button type="button" role="menuitemradio" :aria-checked="sort==='CreatedTime'&&!sortAsc" @click="setSort('CreatedTime',false)">{{t('创建时间：降序')}}</button>
-<button type="button" role="menuitemradio" :aria-checked="sort==='CreatedTime'&&sortAsc" @click="setSort('CreatedTime',true)">{{t('创建时间：升序')}}</button>
-<button type="button" role="menuitemradio" :aria-checked="sort==='Title'&&!sortAsc" @click="setSort('Title',false)">{{t('标题：降序')}}</button>
-<button type="button" role="menuitemradio" :aria-checked="sort==='Title'&&sortAsc" @click="setSort('Title',true)">{{t('标题：升序')}}</button>
-</div>
-</details>
+<div class="note-sort-menu"><DropdownMenuRoot v-model:open="sortOpen" :modal="false">
+<DropdownMenuTrigger as-child><button class="icon-button" :title="t('排序方式')" :aria-label="t('排序方式')"><UiIcon name="sort"/></button></DropdownMenuTrigger>
+<DropdownMenuPortal>
+<DropdownMenuContent class="note-sort-options" :aria-label="t('排序方式')" align="start" :side-offset="6" :collision-padding="8">
+<DropdownMenuRadioGroup :model-value="sortValue" @update:model-value="applySort">
+<DropdownMenuRadioItem v-for="option in sortOptions" :key="`${option[0]}:${option[1]}`" :value="`${option[0]}:${option[1]?'asc':'desc'}`">{{t(option[2])}}</DropdownMenuRadioItem>
+</DropdownMenuRadioGroup>
+</DropdownMenuContent>
+</DropdownMenuPortal>
+</DropdownMenuRoot></div>
 <h2 :title="notesHeading">{{notesHeading}}</h2>
 <span class="list-count">{{sorted.length}}</span>
 <div class="note-header-actions">
@@ -610,8 +621,11 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/><span class="note-stats">{{noteCharCount}} {{tr('字','chars')}}<template v-if="current.Note.UpdatedTime"> · {{relativeTime(current.Note.UpdatedTime)}}</template></span></div>
 <WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :mcp-configured="boot.MCP?.Configured===true" :mcp-probe-supported="boot.Desktop&&boot.MCP?.ProbeSupported===true" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
-<section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
-<div class="dialog" role="dialog" aria-modal="true">
+<DialogRoot :open="!!panel" @update:open="value=>{if(!value)panel=''}">
+<DialogPortal>
+<DialogOverlay class="dialog-overlay"/>
+<DialogContent class="dialog dialog-surface" :aria-label="t('笔记操作')">
+<DialogTitle class="visually-hidden">{{t('笔记操作')}}</DialogTitle>
 <button v-if="panel!=='move'&&panel!=='restore'" class="close" @click="panel=''">{{t('关闭')}}</button>
 <template v-if="panel==='move'||panel==='restore'">
 <h2>{{t(panel==='restore'?'恢复':'移动或复制笔记')}}</h2>
@@ -659,8 +673,9 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button :disabled="!writable" @click="content=h.Content;current.Note.IsMarkdown=typeof h.IsMarkdown==='boolean'?h.IsMarkdown:current.Note.IsMarkdown;changed();panel=''">{{t('恢复到编辑器')}}</button>
 </details>
 </template>
-</div>
-</section>
+</DialogContent>
+</DialogPortal>
+</DialogRoot>
 </template>
 <div v-else class="welcome">
 <img class="welcome-icon" :src="brandMark" :alt="t('珠玑笔记')" />
@@ -670,23 +685,32 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </div>
 </main>
 <ImportDialog v-if="importing" ref="importDialog" :selected="importTarget" :user-id="boot.User.UserId" :desktop="!!boot.Desktop" @close="importing=false" @changed="imported"/>
-<div v-if="selectionMenu&&selectedNotes.length" class="note-selection-menu" role="menu" :aria-label="t('所选笔记操作')" :style="{left:selectionMenu.x+'px',top:selectionMenu.y+'px'}" @pointerdown.stop @keydown.esc.stop.prevent="clearNoteSelection">
-<p>{{t('已选中 {count} 篇笔记',{count:selectedNotes.length})}}</p>
-<button role="menuitem" :disabled="trash" @click="showBatch('move')">{{t('移动')}}</button>
-<button role="menuitem" :disabled="trash||!selectedOwned" :title="!selectedOwned?t('只能共享或删除自己的笔记'):''" @click="showBatch('share')">{{t('共享')}}</button>
-<button role="menuitem" :disabled="!selectedOwned" :title="!selectedOwned?t('只能共享或删除自己的笔记'):''" @click="showBatch('delete')">{{t('删除')}}</button>
-</div>
+<DropdownMenuRoot :modal="false" :open="!!selectionMenu&&selectedNotes.length>0" @update:open="value=>{if(!value)selectionMenu=null}">
+<DropdownMenuTrigger as-child><span class="selection-anchor" :style="selectionMenu?{left:selectionMenu.x+'px',top:selectionMenu.y+'px'}:{display:'none'}"/></DropdownMenuTrigger>
+<DropdownMenuPortal>
+<DropdownMenuContent class="note-selection-menu" :aria-label="t('所选笔记操作')" align="start" :side-offset="2" :collision-padding="8">
+<DropdownMenuLabel class="selection-label">{{t('已选中 {count} 篇笔记',{count:selectedNotes.length})}}</DropdownMenuLabel>
+<DropdownMenuItem :disabled="trash" @select="showBatch('move')">{{t('移动')}}</DropdownMenuItem>
+<DropdownMenuItem :disabled="trash||!selectedOwned" :title="!selectedOwned?t('只能共享或删除自己的笔记'):''" @select="showBatch('share')">{{t('共享')}}</DropdownMenuItem>
+<DropdownMenuItem :disabled="!selectedOwned" :title="!selectedOwned?t('只能共享或删除自己的笔记'):''" @select="showBatch('delete')">{{t('删除')}}</DropdownMenuItem>
+</DropdownMenuContent>
+</DropdownMenuPortal>
+</DropdownMenuRoot>
 <NoteBatchDialog v-if="batchAction" :action="batchAction" :notes="batchNotes" :user-id="boot.User.UserId" :notebooks="notebookTree" :suggestions="shareSuggestions" :trash="trash" @changed="batchChanged" @close="batchAction=null"/>
-<section v-if="movingBook" class="dialog-backdrop" @click.self="!movingBookBusy&&(movingBook='')">
-<div class="dialog" role="dialog" aria-modal="true" :aria-label="t('移动笔记本')">
-<h2>{{t('移动笔记本')}}</h2>
+<DialogRoot :open="!!movingBook" @update:open="value=>{if(!value&&!movingBookBusy)movingBook=''}">
+<DialogPortal>
+<DialogOverlay class="dialog-overlay"/>
+<DialogContent class="dialog dialog-surface" :aria-label="t('移动笔记本')" @pointer-down-outside="movingBookBusy&&$event.preventDefault()">
+<DialogTitle as-child><h2>{{t('移动笔记本')}}</h2></DialogTitle>
 <NotebookPicker v-model="bookDestination" :items="notebookTree" :exclude="movingBook" root/>
 <p v-if="error" role="alert">{{error}}</p>
 <div class="choice-dialog-actions">
 <button :disabled="movingBookBusy" @click="moveBook">{{t('移动')}}</button>
 <button :disabled="movingBookBusy" @click="movingBook=''">{{t('取消')}}</button>
 </div>
-</div></section>
+</DialogContent>
+</DialogPortal>
+</DialogRoot>
 </div>
 </div>
 </template>

@@ -253,12 +253,18 @@ small, .muted { color: var(--text-muted); font-size: 12px; }
 .note-sort-menu summary { list-style: none; cursor: pointer; }
 .note-sort-menu summary::-webkit-details-marker { display: none; }
 .note-sort-options {
-  position: absolute; top: 36px; left: 0; z-index: 10; width: 168px; padding: 5px;
+  z-index: 30; width: 178px; padding: 5px;
   background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); box-shadow: var(--shadow-2);
+  animation: rise var(--dur-1) var(--ease);
 }
-.note-sort-options button { display: block; width: 100%; border: 0; text-align: left; padding: 8px; font-size: 12px; }
-.note-sort-options button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.note-sort-options [role="menuitemradio"] {
+  display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: var(--radius-sm);
+  font-size: 12.5px; cursor: pointer;
+}
+.note-sort-options [role="menuitemradio"]:hover,
+.note-sort-options [role="menuitemradio"][data-highlighted] { background: var(--surface-hover); }
+.note-sort-options [role="menuitemradio"][aria-checked="true"] { background: var(--accent-soft); color: var(--accent-ink); }
 .note-item {
   display: block; width: 100%; text-align: left; border: 0;
   border-radius: var(--radius-md); padding: 9px 10px 10px; background: transparent;
@@ -465,6 +471,30 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
 }
 .dialog pre { white-space: pre-wrap; max-height: 300px; overflow: auto; }
 .close { float: right; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* Reka UI dialog primitives --------------------------------------------- */
+/* DialogOverlay/DialogContent are portaled to <body>; the overlay covers the
+ * viewport and the surface is centred here. Visual styling keeps living in the
+ * existing .choice-dialog / .dialog classes, so no markup class changes. */
+.dialog-overlay {
+  position: fixed; inset: 0; z-index: 120; background: var(--backdrop);
+  backdrop-filter: blur(3px); animation: fade-in var(--dur-2) var(--ease);
+}
+.dialog-surface {
+  position: fixed; left: 50%; top: 50%; z-index: 121;
+  transform: translate(-50%, -50%);
+  animation: dialog-in var(--dur-2) var(--ease);
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .dialog-surface { animation: none; } }
+
 .empty {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 28px 16px; color: var(--text-muted); font-size: 12.5px; text-align: center;
@@ -523,24 +553,31 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
   color: var(--accent-ink); font-weight: 700;
 }
 .avatar-button img { width: 100%; height: 100%; object-fit: cover; }
+/* Positioning is owned by Reka's popper wrapper; only the visual style lives
+ * here. Adding top/left/right/bottom would fight the floating-ui transform. */
 .user-popover {
-  position: absolute; right: 0; bottom: 48px; z-index: 20; min-width: 128px; padding: 6px;
+  z-index: 20; min-width: 148px; padding: 6px;
   background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); box-shadow: var(--shadow-2); text-align: left;
+  animation: rise var(--dur-1) var(--ease);
 }
-.settings-nav .user-popover { top: 48px; bottom: auto; }
-.user-popover a { display: block; color: var(--text); padding: 9px 12px; border-radius: var(--radius-sm); font-size: 13px; }
-.user-popover a:hover { background: var(--surface-hover); text-decoration: none; }
-.user-popover .language-trigger, .user-popover .sync-trigger, .user-popover .about-trigger,
-.language-options button, .sync-options button {
-  display: flex; align-items: center; justify-content: space-between; width: 100%;
-  border: 0; background: transparent; color: var(--text); text-align: left;
-  padding: 9px 12px; border-radius: var(--radius-sm); font-size: 13px;
+.user-popover [role="menuitem"] {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; color: var(--text); padding: 9px 12px; border-radius: var(--radius-sm);
+  font-size: 13px; text-align: left; cursor: pointer;
 }
-.user-popover .language-trigger:hover, .user-popover .sync-trigger:hover,
-.user-popover .about-trigger:hover, .language-options button:hover, .sync-options button:hover {
-  background: var(--surface-hover);
+.user-popover [role="menuitem"]:hover,
+.user-popover [role="menuitem"][data-highlighted] { background: var(--surface-hover); text-decoration: none; }
+.user-popover [role="menuitem"][data-state="open"] { background: var(--surface-hover); }
+.language-options [role="menuitemradio"], .sync-options [role="menuitem"] {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; background: transparent; color: var(--text); text-align: left;
+  padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; cursor: pointer;
 }
+.language-options [role="menuitemradio"]:hover,
+.language-options [role="menuitemradio"][data-highlighted],
+.sync-options [role="menuitem"]:hover,
+.sync-options [role="menuitem"][data-highlighted] { background: var(--surface-hover); }
 .about-dialog { text-align: center; }
 .about-dialog > img { width: 72px; height: 72px; }
 .about-dialog h2 { margin: 8px 0 4px; }
@@ -553,9 +590,11 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
 .about-dialog dt { color: var(--text-2); }
 .about-dialog dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .language-options, .sync-options {
-  padding: 2px 0 4px 12px; border-left: 2px solid var(--accent-soft); margin-left: 12px;
+  padding: 5px;
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-2);
 }
-.language-options button[aria-checked="true"] { color: var(--accent-ink); font-weight: 700; }
+.language-options [role="menuitemradio"][aria-checked="true"] { color: var(--accent-ink); font-weight: 700; }
 .user-popover .sync-msg { display: block; padding: 2px 12px 6px; color: var(--text-muted); font-size: 12px; }
 
 /* Notebook tree --------------------------------------------------------- */
@@ -580,12 +619,19 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
   visibility: visible;
 }
 .notebook-menu {
-  position: absolute; right: 4px; top: 34px; z-index: 8; min-width: 96px; padding: 5px;
+  z-index: 30; min-width: 128px; padding: 5px;
   background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); box-shadow: var(--shadow-2);
+  animation: rise var(--dur-1) var(--ease);
 }
-.notebook-menu button { display: block; width: 100%; border: 0; text-align: left; padding: 7px; }
-.notebook-menu hr { border: 0; border-top: 1px solid var(--border-strong); margin: 5px 0; }
+.notebook-menu [role="menuitem"] {
+  display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: var(--radius-sm);
+  font-size: 13px; cursor: pointer;
+}
+.notebook-menu [role="menuitem"]:hover,
+.notebook-menu [role="menuitem"][data-highlighted] { background: var(--surface-hover); }
+.notebook-menu [role="menuitem"][data-disabled] { opacity: 0.45; pointer-events: none; }
+.notebook-menu [role="separator"] { height: 1px; margin: 5px 0; background: var(--border-strong); }
 .note-selection-bar {
   display: flex; align-items: center; gap: 4px; padding: 4px 10px;
   background: var(--accent-soft); color: var(--accent-ink); font-size: 12px;
@@ -593,14 +639,22 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
 .note-selection-bar > span { flex: 1; }
 .note-selection-bar .icon-button { padding: 3px; min-width: 24px; border: 0; background: transparent; }
 .note-selection-menu {
-  position: fixed; z-index: 100; width: 220px; padding: 5px; background: var(--surface);
+  z-index: 130; width: 220px; padding: 5px; background: var(--surface);
   color: var(--text); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); box-shadow: var(--shadow-2);
+  animation: rise var(--dur-1) var(--ease);
 }
-.note-selection-menu p {
+.selection-anchor { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.selection-label {
   font-size: 12px; padding: 4px 8px; margin: 0 0 4px; border-bottom: 1px solid var(--border-soft);
+  color: var(--text-muted);
 }
-.note-selection-menu button { display: block; width: 100%; padding: 8px; text-align: left; border: 0; }
+.note-selection-menu [role="menuitem"] {
+  display: block; width: 100%; padding: 8px; text-align: left; border-radius: var(--radius-sm); cursor: pointer;
+}
+.note-selection-menu [role="menuitem"]:hover,
+.note-selection-menu [role="menuitem"][data-highlighted] { background: var(--surface-hover); }
+.note-selection-menu [role="menuitem"][data-disabled] { opacity: 0.45; pointer-events: none; }
 .note-item { user-select: none; -webkit-user-select: none; }
 .resize-handle {
   position: absolute; right: 0; top: 0; bottom: 0; width: 7px; z-index: 7;
@@ -614,7 +668,6 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
   color: var(--chrome-text); margin-left: auto;
 }
 .space-footer .user-menu { flex: none; }
-.space-footer .user-popover { top: 44px; bottom: auto; right: 0; }
 .topbar .avatar-button { border-color: var(--chrome-border); }
 .footer-sync {
   position: relative; width: 38px; height: 38px; padding: 0;

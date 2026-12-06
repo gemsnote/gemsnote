@@ -105,7 +105,7 @@ try{
   expect(shareCalls).toEqual(['0','2','2'])
 
   // Shift follows the visual sort order rather than the original API array.
-  await page.locator('.note-sort-menu summary').click()
+  await page.locator('.note-sort-menu button').click()
   await page.getByRole('menuitemradio',{name:text('标题：降序','Title: Z–A'),exact:true}).click()
   await row('Gamma').click()
   await row('Delta').click({modifiers:['Shift']})
