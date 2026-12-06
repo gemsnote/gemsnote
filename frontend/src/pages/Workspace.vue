@@ -3,6 +3,7 @@ import {errorMessage,errorCode} from '../errors'
 import {ref,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
 import NoteListViewport from '../components/NoteListViewport.vue'
+import CommandPalette,{type CommandItem} from '../components/CommandPalette.vue'
 import NotePreview from '../components/NotePreview.vue'
 import {request,objectId,upload} from '../api'
 import {htmlToRtf} from '../richDocument'
@@ -47,6 +48,27 @@ function relativeTime(value:string|number|undefined){
  return formatDate(value as string|number)
 }
 const noteCharCount=computed(()=>String(content.value||'').replace(/\s+/g,'').length)
+const commandOpen=ref(false),commandQuery=ref('')
+const commandItems=computed<CommandItem[]>(()=>{
+ const items:CommandItem[]=[]
+ const query=commandQuery.value.trim()
+ if(!trash.value){
+  items.push({id:'new-rich',group:tr('操作','Actions'),label:t('新建富文本笔记'),icon:'plus',run:()=>{void create(false)}})
+  items.push({id:'new-markdown',group:tr('操作','Actions'),label:t('新建 Markdown 笔记'),icon:'markdown',run:()=>{void create(true)}})
+ }
+ items.push({id:'go-all',group:tr('跳转','Go to'),label:t('所有笔记'),icon:'file-text',hint:String(totalNotes.value),run:()=>{void select()}})
+ items.push({id:'go-starred',group:tr('跳转','Go to'),label:t('已加星'),icon:'star',hint:String(boot.value.TotalStarred||0),run:()=>{void select('','',false,true)}})
+ items.push({id:'go-trash',group:tr('跳转','Go to'),label:t('回收站'),icon:'delete',run:()=>{void select('','',true)}})
+ items.push({id:'go-account',group:tr('跳转','Go to'),label:t('账号'),icon:'user',run:()=>{void router.push('/member')}})
+ if(boot.value.IsAdmin&&!boot.value.Desktop)items.push({id:'go-admin',group:tr('跳转','Go to'),label:t('管理'),icon:'settings',run:()=>{void router.push('/admin')}})
+ for(const book of notebooks.value)items.push({id:`nb-${book.NotebookId}`,group:tr('笔记本','Notebooks'),label:`${'　'.repeat(book.depth||0)}${book.Title||t('未命名')}`,hint:String(book.NumberNotes||0),icon:'folder',run:()=>{void select(book.NotebookId)}})
+ for(const tag of (boot.value.Tags||[]).slice(0,30))items.push({id:`tag-${tag.Tag}`,group:tr('标签','Tags'),label:`#${tag.Tag}`,hint:String(tag.Count||0),icon:'tag',run:()=>{void selectTag(tag.Tag)}})
+ for(const note of notes.value.slice(0,60))items.push({id:`note-${note.NoteId}`,group:tr('笔记','Notes'),label:note.Title||t('未命名'),hint:notebooks.value.find(book=>book.NotebookId===note.NotebookId)?.Title||'',icon:'file-text',run:()=>{void open(note.NoteId)}})
+ // Full-text search is the fallback, kept last so Enter prefers a direct hit.
+ if(query)items.push({id:'search-all',group:tr('搜索','Search'),label:tr(`在全部笔记中搜索「${query}」`,`Search all notes for “${query}”`),icon:'search',run:()=>{searchAllNotebooks.value=true;starred.value=false;search.value=query;runSearch()}})
+ return items
+})
+function closeCommands(){commandOpen.value=false}
 const expandedNotebooks=ref<Set<string>>(new Set())
 const searchAllNotebooks=ref(false)
 const noteSelection=ref<NoteSelection>({ids:new Set(),anchor:''})
@@ -394,7 +416,8 @@ async function downloadBook(id:string){
 }
 
 function leave(e:BeforeUnloadEvent){if(dirty.value||saving.value||importDialog.value?.pending){e.preventDefault();e.returnValue=''}}
-function shortcut(e:KeyboardEvent){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();focusGlobalSearch();return}if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();if(sortMenu.value)sortMenu.value.open=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
+function isEditable(target:EventTarget|null){const el=target as HTMLElement|null;return !!el&&(el.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(el.tagName))}
+function shortcut(e:KeyboardEvent){if((e.key==='/'||e.key==='F3')&&!isEditable(e.target)&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();focusGlobalSearch();return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();commandOpen.value=true;return}if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();if(sortMenu.value)sortMenu.value.open=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
 function closeBookMenu(e:PointerEvent){bookMenu.value='';selectionMenu.value=null;if(sortMenu.value&&!sortMenu.value.contains(e.target as Node))sortMenu.value.open=false}
 function handleSyncResult(result:any){
  const value=result?.detail||result||{}
@@ -440,11 +463,13 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <div class="global-search">
 <UiIcon name="search"/>
 <input ref="globalSearchInput" class="global-search-input" v-model="search" type="search" :placeholder="tr('搜索全部笔记…','Search all notes…')" :aria-label="tr('全局搜索','Global search')" @input="globalSearchTyping" @keydown.enter.prevent="runSearch" @keydown.esc.prevent="clearGlobalSearch">
-<kbd v-if="!search" aria-hidden="true">⌘K</kbd>
+<kbd v-if="!search" aria-hidden="true">/</kbd>
 </div>
 <Navigation workspace :admin="boot.IsAdmin" :user="boot.User" :pending="syncPending" :desktop="boot.Desktop" @synced="bootstrap"/>
 </header>
-<div class="shell workspace" :class="{'mobile-list-open':mobileNotesVisible}">
+<CommandPalette v-model:query="commandQuery" :open="commandOpen" :items="commandItems" :label="tr('命令面板','Command palette')" :placeholder="tr('搜索笔记，或输入命令…','Search notes or run a command…')" :empty-text="tr('没有匹配项','No matches')" :search-text="tr('搜索笔记或命令','Search notes or commands')" :hints="{select:tr('选择','select'),open:tr('打开','open'),close:tr('关闭','close')}" @close="closeCommands"/>
+<div class="shell workspace" :class="{'mobile-list-open':mobileNotesVisible,'has-note':!!current}">
+<div v-if="sidebar" class="drawer-backdrop" @click="sidebar=false"></div>
 <aside v-if="notebooksVisible" class="notebooks" :class="{mobileOpen:sidebar}" :style="{width:notebooksWidth+'px'}">
 <div class="side-head"><span>{{t('我的空间')}}</span><div class="panel-actions"><button class="icon-button" @click="addBook()" :title="t('新建笔记本')" :aria-label="t('新建笔记本')"><UiIcon name="plus"/></button></div></div>
 <div class="notebook-scroll">
@@ -530,7 +555,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </button>
 </div>
 </template>
-<template #empty><p v-if="!notes.length" class="empty">{{t('这里还没有笔记')}}</p></template>
+<template #empty><div v-if="!notes.length" class="empty"><UiIcon :name="search.trim()?'search':'file-text'"/><p>{{search.trim()?tr('没有匹配的笔记','No matching notes'):t('这里还没有笔记')}}</p></div></template>
 </NoteListViewport>
 <div class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节笔记栏宽度')" :aria-valuenow="notesWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notes',-10)" @keydown.arrow-right.prevent="resizeBy('notes',10)" @pointerdown.prevent="resizePanel('notes',$event)"></div>
 </section>
