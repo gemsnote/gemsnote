@@ -19,10 +19,6 @@ var ErrEndpoint = errors.New("aiEndpointNotAllowed")
 type OutboundPolicy struct {
 	Origins        []string
 	PrivateOrigins []string
-	// AllowPublicHTTPS lets administrator-managed MCP services use public HTTPS
-	// origins without an allowlist. Dial-time address checks still apply. AI
-	// model profiles retain their operator-controlled origin allowlist.
-	AllowPublicHTTPS bool
 	// AllowFakeIP permits the proxy's benchmark-range DNS answers for public
 	// HTTPS origins. Keep disabled unless a trusted local TUN proxy is in use.
 	AllowFakeIP bool
@@ -67,7 +63,7 @@ func (p OutboundPolicy) Validate(raw string) (*url.URL, bool, error) {
 		return nil, false, err
 	}
 	private := containsOrigin(p.PrivateOrigins, key)
-	if !private && (u.Scheme != "https" || !p.AllowPublicHTTPS && !containsOrigin(p.Origins, key)) {
+	if !private && (!containsOrigin(p.Origins, key) || u.Scheme != "https") {
 		return nil, false, ErrEndpoint
 	}
 	return u, private, nil

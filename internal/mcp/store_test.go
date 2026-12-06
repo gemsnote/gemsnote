@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gemsnote/gemsnote/internal/ai"
 	_ "github.com/lib/pq"
 	"gopkg.in/mgo.v2/bson"
 )
@@ -73,7 +72,7 @@ func testStore(t *testing.T) (Store, *fakeRemote, string, string, string) {
 		t.Fatal(err)
 	}
 	f := &fakeRemote{}
-	return Store{DB: database, Keys: testKeys(), Remote: f, Policy: ai.OutboundPolicy{Origins: []string{"https://mcp.example", "https://other.example"}}}, f, a, b, c
+	return Store{DB: database, Keys: testKeys(), Remote: f}, f, a, b, c
 }
 func testService(t *testing.T, s Store, mode string) Service {
 	t.Helper()

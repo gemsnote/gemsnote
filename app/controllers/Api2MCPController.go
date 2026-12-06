@@ -12,7 +12,6 @@ import (
 
 	"github.com/gemsnote/gemsnote/app/info"
 	"github.com/gemsnote/gemsnote/app/service"
-	"github.com/gemsnote/gemsnote/internal/ai"
 	"github.com/gemsnote/gemsnote/internal/mcp"
 	"github.com/revel/revel"
 	"gopkg.in/mgo.v2/bson"
@@ -64,9 +63,6 @@ func (c Api2) mcpError(err error) revel.Result {
 	case errors.Is(err, mcp.ErrInvalid), errors.Is(err, mcp.ErrSchema):
 		c.Response.Status = 400
 		msg = err.Error()
-	case errors.Is(err, ai.ErrEndpoint):
-		c.Response.Status = 400
-		msg = "mcpEndpointNotAllowed"
 	case errors.Is(err, mcp.ErrNotFound):
 		c.Response.Status = 404
 		msg = "mcpNotFound"

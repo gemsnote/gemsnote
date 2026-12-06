@@ -68,7 +68,7 @@ try{
   const mcp=page.locator('#mcp-settings')
   await expect(mcp.getByRole('status')).toContainText(label('MCP 服务端配置尚未就绪','The MCP server configuration is not ready'))
   await expect(mcp).toContainText(label('MCP 默认启用','MCP is enabled by default'))
-  await expect(mcp).toContainText('mcp.private_origins');expect(mcpReads).toBe(0)
+  await expect(mcp).toContainText(label('服务地址由管理员直接配置','Service addresses are configured directly by administrators'));expect(mcpReads).toBe(0)
   await mcp.getByRole('button',{name:label('重新检查','Check again'),exact:true}).click()
   await expect(mcp.getByRole('button')).toBeEnabled();expect(mcpReads).toBe(0)
   mcpReady=true;await mcp.getByRole('button',{name:label('重新检查','Check again'),exact:true}).click()

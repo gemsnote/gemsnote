@@ -16,7 +16,6 @@ import (
 type Store struct {
 	DB            *sql.DB
 	Keys          ai.Keyring
-	Policy        ai.OutboundPolicy
 	Remote        Remote
 	ClientVersion string
 }
@@ -25,7 +24,7 @@ func (s Store) remote() Remote {
 	if s.Remote != nil {
 		return s.Remote
 	}
-	return HTTPRemote{Policy: s.Policy, Version: s.ClientVersion}
+	return HTTPRemote{Version: s.ClientVersion}
 }
 
 type serviceRow struct {
@@ -90,7 +89,7 @@ func (s Store) Save(ctx context.Context, in ServiceInput) (Service, error) {
 	if err := validateService(in); err != nil {
 		return Service{}, err
 	}
-	if _, _, err := s.Policy.Validate(in.Endpoint); err != nil {
+	if err := validateEndpoint(in.Endpoint); err != nil {
 		return Service{}, err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -203,7 +202,7 @@ func (s Store) Test(ctx context.Context, id string, version int64) ([]Tool, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout())
 	defer cancel()
-	if _, _, err = s.Policy.Validate(r.Endpoint); err != nil {
+	if err = validateEndpoint(r.Endpoint); err != nil {
 		return nil, err
 	}
 	if r.Mode == "personal" {

@@ -952,7 +952,6 @@ components:
           - mcpRemoteUnavailable
           - mcpLimitExceeded
           - mcpToolNotAllowed
-          - mcpEndpointNotAllowed
           - mcpOperationFailed
           - mcpTimeout
       required:

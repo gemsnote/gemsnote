@@ -8,10 +8,9 @@
 
 服务端需要 PostgreSQL、Redis 及 Go 1.25+。官方 Go MCP SDK 固定为 `v1.7.0`，网关参数使用 [JSON Schema v6](https://github.com/santhosh-tekuri/jsonschema/tree/v6.0.2) `v6.0.2` 验证，禁用外部资源加载并固定默认 Draft 2020-12。启动时通过独立迁移 `mcp-services-and-calls`、`mcp-service-controls` 建表和补齐控制字段；无需手工执行 SQL，曾运行第一版开发网关的数据库也能补齐字段。
 
-MCP 默认启用，无需功能开关。管理员可直接添加公共 HTTPS 服务，不需要再配置公共地址白名单。以下可选项放在实际使用的 `app.conf` 公共配置段：
+MCP 默认启用，无需功能开关。管理员可直接添加 HTTP/HTTPS 服务，不需要配置地址白名单。以下可选项放在实际使用的 `app.conf` 公共配置段：
 
 ```ini
-mcp.private_origins=
 mcp.limits={"userConcurrency":2,"serviceConcurrency":8,"userDailyCalls":500,"serviceDailyCalls":5000}
 ```
 
@@ -21,9 +20,9 @@ MCP 复用 `ai.keys`、`ai.active_key` 的部署密钥及轮换机制，使用�
 
 切换 active key 仅改变新写入的凭据和结果使用的密钥版本；已经保存的 MCP 凭据在管理员／用户重新保存前仍需要保留旧主密钥。不能只切换 active key 就删除全部旧密钥。
 
-环境覆盖为 `GEMSNOTE_MCP_PRIVATE_ORIGINS`、`GEMSNOTE_MCP_LIMITS`。Redis 沿用 `mail.redis_url`／`GEMSNOTE_MAIL_REDIS_URL`，使用独立的 `gemsnote:mcp:` key 前缀。所有 Web 实例必须连接同一套数据库、Redis，并使用一致的密钥与 MCP 配置。加密主密钥或 PostgreSQL 未就绪时，接口返回配置不可用；Redis 不可用时拒绝执行调用。
+环境覆盖为 `GEMSNOTE_MCP_LIMITS`。Redis 沿用 `mail.redis_url`／`GEMSNOTE_MAIL_REDIS_URL`，使用独立的 `gemsnote:mcp:` key 前缀。所有 Web 实例必须连接同一套数据库、Redis，并使用一致的密钥与 MCP 配置。加密主密钥或 PostgreSQL 未就绪时，接口返回配置不可用；Redis 不可用时拒绝执行调用。
 
-只有管理员能添加或修改 MCP 服务地址，普通用户只能启用这些服务。公共 HTTPS 地址在连接时校验所有 DNS 结果并连接到已检查的 IP，默认拒绝内网、回环及特殊用途地址。只有部署者明确允许的内网服务才放入 `mcp.private_origins`，以空格分隔，匹配完整 origin（协议、主机、端口），不按路径或通配域名匹配；该项允许 HTTP，链路本地、云元数据等地址仍被拒绝。MCP 不继承环境 HTTP 代理，不启用 AI 的 Fake-IP 例外。目标查询参数、用户信息和重定向均被拒绝，SDK 只能访问管理员固定的 MCP 地址。AI 模型的出站白名单不受此调整影响。
+只有管理员能添加或修改 MCP 服务地址，普通用户只能启用这些服务。网关直接使用管理员保存的 HTTP/HTTPS 地址，通过系统 DNS 解析并连接，支持系统 TUN/Fake-IP 代理及 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`，不执行 origin 白名单、DNS/IP 分类过滤或单独的内网授权。仍验证 URL 格式和 TLS 证书；目标查询参数、URL 内嵌凭据和重定向不被接受，SDK 只能访问管理员固定的 MCP 地址。AI 模型的出站规则保持不变。
 
 ## 管理员与用户操作
 

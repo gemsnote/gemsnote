@@ -16,7 +16,7 @@
 
 Docker 构建不需要本地 `app.conf`，该路径不进入构建上下文；Dockerfile 会从默认模板生成容器内的实际配置。Release 打包同样从模板生成普通的 `app.conf`，避免 Windows 解压后的符号链接兼容问题。实际部署时修改密码、密钥和站点地址；模板与 Docker 副本需同步维护公共设置。
 
-MCP 默认启用，复用现有 AI 加密主密钥及 Redis。管理员可直接在网页中添加公共 HTTPS 服务；内网服务需由部署者通过 `mcp.private_origins` 显式授权。具体步骤、公共／个人凭据流程和限制见 [MCP 配置与接口](development/MCP.md)。
+MCP 默认启用，复用现有 AI 加密主密钥及 Redis。服务地址由管理员在网页中直接配置，支持 HTTP/HTTPS，使用系统 DNS 和代理设置，不另设地址白名单或 DNS/IP 过滤。具体步骤、公共／个人凭据流程和限制见 [MCP 配置与接口](development/MCP.md)。
 
 ## 部署前准备
 

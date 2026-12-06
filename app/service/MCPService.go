@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/garyburd/redigo/redis"
@@ -22,8 +21,7 @@ func MCPStore() (mcp.Store, error) {
 	if err != nil {
 		return mcp.Store{}, mcp.ErrUnavailable
 	}
-	policy := ai.OutboundPolicy{AllowPublicHTTPS: true, PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_MCP_PRIVATE_ORIGINS"))}
-	s, ok := db.MCPStore(keys, policy)
+	s, ok := db.MCPStore(keys)
 	if !ok {
 		return mcp.Store{}, mcp.ErrUnavailable
 	}
@@ -96,7 +94,7 @@ return 1`
 // Expired result bodies are removed even if deployment keys are unavailable.
 // The cleanup path needs a database, but no decryption key or remote connection.
 func StartMCPCleanup() {
-	s, ok := db.MCPStore(ai.Keyring{}, ai.OutboundPolicy{})
+	s, ok := db.MCPStore(ai.Keyring{})
 	if !ok {
 		return
 	}

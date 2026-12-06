@@ -95,7 +95,7 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
     assert request(f"/api2/admin/mcp/services/{unrestricted['id']}",patch,method="PATCH",token=other)[0]==403
     unrestricted=api(f"/api2/admin/mcp/services/{unrestricted['id']}",patch,method="PATCH",token=admin)["Service"]
     api(f"/api2/admin/mcp/services/{unrestricted['id']}",{"version":unrestricted["version"]},method="DELETE",token=admin)
-    for endpoint in ("http://mcp.example/mcp","https://mcp.example/mcp?token=secret","https://secret@mcp.example/mcp"):
+    for endpoint in ("file:///etc/passwd","https://mcp.example/mcp?token=secret","https://secret@mcp.example/mcp"):
         assert request("/api2/admin/mcp/services",{**public_input,"endpoint":endpoint},token=admin)[0]==400
     assert fixture.calls==[],"saving a public address executed a remote tool"
     public = api("/api2/admin/mcp/services", {"name": "Fixture public", "mode": "public", "auth": "bearer", "endpoint": fixture.origin, "credential": "fixture-public", "enabled": True}, token=admin)["Service"]
@@ -142,7 +142,6 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
         assert all("endpoint" not in c["service"] for c in data["Services"])
     api(f"/api2/mcp/services/{pid}/credential", method="DELETE", token=other)
     assert request("/api2/mcp/tools", {"serviceIds": [pid]}, token=other)[0] == 403
-    assert request("/api2/admin/mcp/services", {"name": "denied URL", "mode": "public", "auth": "none", "endpoint": "http://169.254.169.254/latest"}, token=admin)[0] == 400
     quota=api("/api2/admin/mcp/services",{"name":"Fixture quota","mode":"personal","auth":"bearer","endpoint":fixture.origin,"enabled":True,"dailyCalls":1},token=admin)["Service"]
     api(f"/api2/admin/mcp/services/{quota['id']}/test",{"version":quota["version"]},token=admin)
     assert request(f"/api2/mcp/services/{quota['id']}/connection",{"version":quota["version"],"enabled":True,"credential":"fixture-alice"},method="PUT",token=admin)[0]==429
@@ -172,7 +171,7 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
         api(f"/api2/admin/mcp/services/{definition['id']}",{"version":definition["version"]},method="DELETE",token=admin)
     api(f"/api2/admin/mcp/services/{service}", {"version": public["version"]}, method="DELETE", token=admin)
     api(f"/api2/admin/mcp/services/{pid}", {"version": personal["version"]}, method="DELETE", token=admin)
-    print("MCP real API2: admin role, JSON PUT/PATCH/DELETE, public approval, personal isolation, atomic credential update, idempotency and SSRF passed", flush=True)
+    print("MCP real API2: admin role, JSON PUT/PATCH/DELETE, public approval, personal isolation, atomic credential update, idempotency and fixed-endpoint transport passed", flush=True)
     if keep_live:
         definition=api('/api2/admin/mcp/services',{'name':'MCP Browser live','mode':'public','auth':'bearer','credential':'fixture-public','endpoint':fixture.origin,'enabled':True},token=admin)['Service']
         tool=api(f"/api2/admin/mcp/services/{definition['id']}/test",{'version':definition['version']},token=admin)['Tools'][0]

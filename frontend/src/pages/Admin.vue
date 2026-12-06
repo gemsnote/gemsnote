@@ -172,7 +172,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
     <section v-else id="mcp-settings" class="card mcp-setup" aria-labelledby="mcp-heading">
       <h2 id="mcp-heading">{{t('MCP 服务')}}</h2>
       <p role="status">{{t('MCP 服务端配置尚未就绪。')}}</p>
-      <p>{{t('MCP 默认启用。请配置加密主密钥、PostgreSQL 和 Redis，重启服务后重新检查。公共 HTTPS 服务可直接添加，内网服务需配置 mcp.private_origins。')}}</p>
+      <p>{{t('MCP 默认启用。请配置加密主密钥、PostgreSQL 和 Redis，重启服务后重新检查。服务地址由管理员直接配置。')}}</p>
       <div class="mcp-setup-actions"><a href="https://github.com/gemsnote/gemsnote/blob/main/docs/development/MCP.md" target="_blank" rel="noopener noreferrer">{{t('查看 MCP 部署配置')}}</a><button type="button" :disabled="mcpChecking" @click="checkMCP">{{t(mcpChecking?'正在检查…':'重新检查')}}</button></div>
       <p v-if="mcpError" role="alert" class="error">{{mcpError}}</p>
     </section>

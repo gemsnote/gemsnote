@@ -2,15 +2,17 @@ package mcp
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
-	"github.com/gemsnote/gemsnote/internal/ai"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -23,8 +25,35 @@ type Remote interface {
 }
 
 type HTTPRemote struct {
-	Policy  ai.OutboundPolicy
 	Version string
+}
+
+// Endpoints are configured by administrators. Validate URL syntax only; MCP
+// uses the system resolver and proxy settings without an IP or origin filter.
+func validateEndpoint(raw string) error {
+	if len(raw) > 2048 {
+		return ErrInvalid
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || (u.Scheme != "https" && u.Scheme != "http") || strings.ContainsAny(u.Host, "\\%\r\n") {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func newHTTPClient(endpoint string) (*http.Client, error) {
+	if err := validateEndpoint(endpoint); err != nil {
+		return nil, err
+	}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
+		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second,
+		MaxResponseHeaderBytes: 32 << 10,
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrDenied }}, nil
 }
 
 type boundedBody struct {
@@ -122,14 +151,11 @@ func (t fixedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (h HTTPRemote) connect(ctx context.Context, s Service, secret string) (*sdk.ClientSession, func(), error) {
-	client, err := h.Policy.Client(s.Endpoint)
+	client, err := newHTTPClient(s.Endpoint)
 	if err != nil {
 		return nil, nil, err
 	}
 	base := client.Transport
-	if transport, ok := base.(*http.Transport); ok {
-		transport.MaxResponseHeaderBytes = 32 << 10
-	}
 	client.Transport = fixedTransport{base: base, service: s, secret: secret, ctx: ctx}
 	client.Timeout = s.Timeout()
 	transport := &sdk.StreamableClientTransport{Endpoint: s.Endpoint, HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true}

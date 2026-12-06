@@ -75,7 +75,7 @@ async function savePolicies(){
         </div>
         <label class="field">{{tr('说明','Description')}}<textarea v-model="draft.description" maxlength="2000"/></label>
         <label class="field">{{tr('固定 MCP 地址','Fixed MCP endpoint')}}<input v-model="draft.endpoint" type="url" required maxlength="2048" placeholder="https://mcp.example.com/mcp"></label>
-        <p class="field-help">{{tr('支持公共 HTTPS 地址；内网服务须由部署配置 mcp.private_origins 允许。仅支持 Streamable HTTP。','Public HTTPS addresses are supported; private services must be permitted by mcp.private_origins. Streamable HTTP only.')}}</p>
+        <p class="field-help">{{tr('支持 HTTP/HTTPS 地址，按系统网络及代理设置连接。仅支持 Streamable HTTP。','HTTP/HTTPS addresses use system networking and proxy settings. Streamable HTTP only.')}}</p>
        </section>
 
        <section class="mcp-section">
