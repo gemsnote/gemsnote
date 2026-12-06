@@ -34,6 +34,10 @@ const paths:Record<string,string>={
   unlock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0',
   warning:'M12 3.6L21.5 20h-19z M12 9v5 M12 16.8v.2',
   markdown:'M4 6v12 M4 6l3.5 6L11 6v12 M17 6v9 M14 12l3 3 3-3',
+  folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  'panel-left':'M3 5h18v14H3z M9 5v14',
+  'panel-left-close':'M3 5h18v14H3z M9 5v14 M7 10l-2 2 2 2',
+  sparkles:'M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z M18.3 15.4l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z',
 }
 const d=computed(()=>paths[props.name]||'')
 </script>

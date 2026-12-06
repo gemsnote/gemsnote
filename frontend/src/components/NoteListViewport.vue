@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 const props=defineProps<{items:any[]}>()
 const root=ref<HTMLElement>(),top=ref(0),height=ref(600)
-const rowHeight=112,overscan=6
+const rowHeight=108,overscan=6
 const virtual=computed(()=>props.items.length>300)
 const start=computed(()=>virtual.value?Math.max(0,Math.floor(top.value/rowHeight)-overscan):0)
 const end=computed(()=>virtual.value?Math.min(props.items.length,start.value+Math.ceil(height.value/rowHeight)+overscan*2):props.items.length)
@@ -21,5 +21,5 @@ watch([()=>props.items[0]?.NoteId,()=>props.items.length],()=>{top.value=0;if(ro
 </div>
 </template>
 <style>
-.virtual-note-list .note-row{height:var(--note-row-height);box-sizing:border-box}.virtual-note-list .note-item{height:100%;box-sizing:border-box}.virtual-note-list .note-item p{margin:6px 0}.virtual-note-list .note-item small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.virtual-note-list .note-row{height:var(--note-row-height);box-sizing:border-box}.virtual-note-list .note-item{height:100%;box-sizing:border-box}
 </style>

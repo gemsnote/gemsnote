@@ -467,15 +467,18 @@ onBeforeUnmount(() => {
 
 <template>
   <aside class="web-ai" :class="{ expanded }">
-    <button
-      v-if="!expanded"
-      class="ai-toggle"
-      :aria-label="tr('AI 助手', 'AI assistant')"
-      @click="open"
-    >
-      AI
-    </button>
-    <section v-else role="region" :aria-label="tr('AI 助手', 'AI assistant')">
+    <template v-if="!expanded">
+      <Teleport to="#ai-toggle-slot">
+        <button
+          class="ai-toggle"
+          :aria-label="tr('AI 助手', 'AI assistant')"
+          @click="open"
+        >
+          <UiIcon name="sparkles" /><span class="ai-toggle-label">{{ tr("AI 助手", "AI assistant") }}</span>
+        </button>
+      </Teleport>
+    </template>
+    <section v-else class="web-ai-panel" role="region" :aria-label="tr('AI 助手', 'AI assistant')">
       <div class="divider">
         <button
           class="close"
@@ -685,25 +688,37 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .web-ai {
-  position: absolute;
-  right: 1rem;
-  bottom: 3rem;
-  z-index: 20;
+  display: contents;
 }
 .ai-toggle {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--accent-contrast);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ai-toggle .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.ai-toggle:hover {
+  filter: brightness(1.06);
 }
 .web-ai.expanded {
-  position: static;
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
+  border-top: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
 }
-.web-ai section {
+.web-ai-panel {
   display: flex;
   flex-direction: column;
   height: 55vh;

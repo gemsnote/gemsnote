@@ -28,7 +28,25 @@ const aiApplying=ref(false)
 const route=useRoute(),router=useRouter(),boot=ref<any>({}),notes=ref<any[]>([]),current=ref<any>(null),authenticated=ref(false)
 const notebook=ref(''),notebookSearch=ref(''),search=ref(''),tagFilter=ref(''),trash=ref(false),starred=ref(false),sharedOwner=ref(''),sharingRecipient=ref('')
 const title=ref(''),content=ref(''),tags=ref(''),dirty=ref(false),saving=ref(false),error=ref(''),preview=ref(false),panel=ref(''),destination=ref(''),shareEmail=ref(''),histories=ref<any[]>([]),members=ref<any[]>([]),attachments=ref<any[]>([]),sort=ref<'UpdatedTime'|'CreatedTime'|'Title'>('UpdatedTime'),sortAsc=ref(false),sidebar=ref(false)
-const notebooksVisible=ref(true),notesVisible=ref(true),notebooksWidth=ref(230),notesWidth=ref(290),bookMenu=ref(''),compact=ref(false)
+const notebooksVisible=ref(true),notesVisible=ref(true),notebooksWidth=ref(230),notesWidth=ref(290),bookMenu=ref('')
+const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
+const globalSearchInput=ref<HTMLInputElement>()
+function focusGlobalSearch(){globalSearchInput.value?.focus();globalSearchInput.value?.select()}
+function globalSearchTyping(){searchAllNotebooks.value=true;starred.value=false;scheduleSearch()}
+function clearGlobalSearch(){if(!search.value)return;search.value='';clearTimeout(searchTimer);void load()}
+function toggleSpace(){notebooksVisible.value?hideNotebooks():showNotebooks()}
+const relativeFormatter=computed(()=>new Intl.RelativeTimeFormat(language.value,{numeric:'auto'}))
+function relativeTime(value:string|number|undefined){
+ const time=typeof value==='number'?value:Date.parse(String(value||''))
+ if(!Number.isFinite(time))return''
+ const diff=Date.now()-time,minute=60_000,hour=3_600_000,day=86_400_000
+ if(diff<minute)return tr('刚刚','just now')
+ if(diff<hour)return relativeFormatter.value.format(-Math.floor(diff/minute),'minute')
+ if(diff<day)return relativeFormatter.value.format(-Math.floor(diff/hour),'hour')
+ if(diff<7*day)return relativeFormatter.value.format(-Math.floor(diff/day),'day')
+ return formatDate(value as string|number)
+}
+const noteCharCount=computed(()=>String(content.value||'').replace(/\s+/g,'').length)
 const expandedNotebooks=ref<Set<string>>(new Set())
 const searchAllNotebooks=ref(false)
 const noteSelection=ref<NoteSelection>({ids:new Set(),anchor:''})
@@ -101,7 +119,7 @@ function showBookMove(id:string){bookMenu.value='';movingBook.value=id;bookDesti
 async function moveBook(){if(movingBookBusy.value)return;movingBookBusy.value=true;try{await request('/notebook/moveNotebook',{notebookId:movingBook.value,parentNotebookId:bookDestination.value});movingBook.value='';await bootstrap()}catch(e){error.value=errorMessage(e)}finally{movingBookBusy.value=false}}
 const sortMenu=ref<HTMLDetailsElement>()
 let layoutReady=false
-function updateCompact(){compact.value=window.innerWidth<=1100}
+
 const imageInput=ref<HTMLInputElement>(),attachInput=ref<HTMLInputElement>(),sharedQueueMsg=ref('')
 const isSharedNote=computed(()=>!!current.value&&(!!current.value.Note.IsShared||current.value.Note.UserId!==boot.value.User?.UserId))
 const shareBusy=ref(false)
@@ -376,7 +394,7 @@ async function downloadBook(id:string){
 }
 
 function leave(e:BeforeUnloadEvent){if(dirty.value||saving.value||importDialog.value?.pending){e.preventDefault();e.returnValue=''}}
-function shortcut(e:KeyboardEvent){if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();if(sortMenu.value)sortMenu.value.open=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
+function shortcut(e:KeyboardEvent){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();focusGlobalSearch();return}if(e.key==='Escape'){bookMenu.value='';clearNoteSelection();if(sortMenu.value)sortMenu.value.open=false}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();flush()}}
 function closeBookMenu(e:PointerEvent){bookMenu.value='';selectionMenu.value=null;if(sortMenu.value&&!sortMenu.value.contains(e.target as Node))sortMenu.value.open=false}
 function handleSyncResult(result:any){
  const value=result?.detail||result||{}
@@ -403,8 +421,8 @@ async function pollMedia(){
 }
 onMounted(()=>{mediaTimer=setTimeout(pollMedia,1000)})
 onBeforeUnmount(()=>{mediaUnmounted=true;clearTimeout(mediaTimer)})
-onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);updateCompact();window.addEventListener('resize',updateCompact);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);window.addEventListener('pointerdown',closeBookMenu);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}})
-onBeforeUnmount(()=>{delete (window as any).__gemsnoteBeforeLogout;delete (window as any).__gemsnoteBeforeReset;delete (window as any).__gemsnoteAfterReset;delete (window as any).__gemsnoteSyncNow;clearTimeout(saveTimer);clearTimeout(searchTimer);stopResize?.();runtimeUnsubscribers.splice(0).forEach(unsubscribe=>unsubscribe());document.body.classList.remove('panel-resizing');window.removeEventListener('sync-result',handleSyncResult as EventListener);window.removeEventListener('resize',updateCompact);window.removeEventListener('beforeunload',leave);window.removeEventListener('keydown',shortcut);window.removeEventListener('pointerdown',closeBookMenu)})
+onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);window.addEventListener('pointerdown',closeBookMenu);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}})
+onBeforeUnmount(()=>{delete (window as any).__gemsnoteBeforeLogout;delete (window as any).__gemsnoteBeforeReset;delete (window as any).__gemsnoteAfterReset;delete (window as any).__gemsnoteSyncNow;clearTimeout(saveTimer);clearTimeout(searchTimer);stopResize?.();runtimeUnsubscribers.splice(0).forEach(unsubscribe=>unsubscribe());document.body.classList.remove('panel-resizing');window.removeEventListener('sync-result',handleSyncResult as EventListener);window.removeEventListener('beforeunload',leave);window.removeEventListener('keydown',shortcut);window.removeEventListener('pointerdown',closeBookMenu)})
 onBeforeRouteLeave(async(to)=>{if(to.path!=='/login'&&importDialog.value?.pending&&!await confirmAction(t('关闭后将无法继续本次导入，已导入内容会保留。确认关闭？')))return false;return await flush()})
 watch(()=>route.params.noteId,id=>{if(id&&id!==current.value?.Note.NoteId)open(String(id));else if(!id)flush().then(ok=>{if(ok)current.value=null})})
 watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
@@ -415,20 +433,28 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </script>
 <template>
 <main v-if="!authenticated" class="auth-shell" aria-busy="true"></main>
-<div v-else class="shell workspace" :class="{'mobile-list-open':mobileNotesVisible}">
-<aside class="notebooks" :class="{mobileOpen:sidebar,collapsed:!notebooksVisible}" :style="{width:(notebooksVisible?notebooksWidth:64)+'px'}">
-<header class="panel-header">
-<button v-if="!notebooksVisible" class="space-brand collapsed-brand" :title="t('展开我的空间')" :aria-label="t('展开我的空间')" @click="showNotebooks"><img :src="brandMark" alt=""></button>
-<RouterLink v-else to="/note" class="space-brand" :title="t('珠玑笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
-<div v-if="notebooksVisible" class="panel-actions"><button class="icon-button" @click="addBook()" :title="t('新建笔记本')" :aria-label="t('新建笔记本')"><UiIcon name="plus"/></button><button class="icon-button desktop-only" @click="hideNotebooks" :title="t('收起我的空间')" :aria-label="t('收起我的空间')"><UiIcon name="chevron-left"/></button></div>
+<div v-else class="app-shell">
+<header class="topbar">
+<RouterLink to="/note" class="space-brand topbar-brand" :title="t('珠玑笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
+<button class="topbar-toggle" :title="t(notebooksVisible?'隐藏我的空间':'展开我的空间')" :aria-label="t(notebooksVisible?'隐藏我的空间':'展开我的空间')" :aria-expanded="notebooksVisible" @click="toggleSpace"><UiIcon :name="notebooksVisible?'panel-left-close':'panel-left'"/></button>
+<div class="global-search">
+<UiIcon name="search"/>
+<input ref="globalSearchInput" class="global-search-input" v-model="search" type="search" :placeholder="tr('搜索全部笔记…','Search all notes…')" :aria-label="tr('全局搜索','Global search')" @input="globalSearchTyping" @keydown.enter.prevent="runSearch" @keydown.esc.prevent="clearGlobalSearch">
+<kbd v-if="!search" aria-hidden="true">⌘K</kbd>
+</div>
+<Navigation workspace :admin="boot.IsAdmin" :user="boot.User" :pending="syncPending" :desktop="boot.Desktop" @synced="bootstrap"/>
 </header>
-<div v-if="notebooksVisible" class="notebook-scroll">
+<div class="shell workspace" :class="{'mobile-list-open':mobileNotesVisible}">
+<aside v-if="notebooksVisible" class="notebooks" :class="{mobileOpen:sidebar}" :style="{width:notebooksWidth+'px'}">
+<div class="side-head"><span>{{t('我的空间')}}</span><div class="panel-actions"><button class="icon-button" @click="addBook()" :title="t('新建笔记本')" :aria-label="t('新建笔记本')"><UiIcon name="plus"/></button></div></div>
+<div class="notebook-scroll">
 <p v-if="exporting" role="status">{{t('正在导出…')}}</p>
 <p v-if="error&&!current" class="error" role="alert">{{error}}</p>
 <p v-if="exportNotice&&!current" role="status">{{exportNotice}}</p>
 <input class="notebook-search" v-model="notebookSearch" :placeholder="t('搜索笔记本')" :aria-label="t('搜索笔记本')">
 <button :class="{selected:!notebook&&!trash&&!starred&&!sharedOwner&&!sharingRecipient}" @click="select()">{{t('所有笔记')}} <small>{{totalNotes}}</small></button>
 <button :class="{selected:starred}" @click="select('','',false,true)"><UiIcon name="star" filled class="inline"/>{{t('已加星')}} <small>{{boot.TotalStarred||0}}</small></button>
+<h3 v-if="filteredBooks.length" class="side-group">{{tr('笔记本','Notebooks')}}</h3>
 <div v-for="n in filteredBooks" :key="n.NotebookId" class="notebook-row" :class="{selected:notebook===n.NotebookId,'notebook-drop-target':dropBook===n.NotebookId,'notebook-drop-after':dropAfter}" :draggable="!bookOrderBusy" @dragstart="draggingBook=n.NotebookId;$event.dataTransfer?.setData('text/plain',n.NotebookId)" @dragend="draggingBook='';dropBook=''" @dragover="dragOverBook(n,$event)" @drop.prevent="reorderBook(n)" :style="{paddingLeft:4+n.depth*16+'px'}">
 <button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true"><UiIcon v-if="hasChildren(n)" :name="expandedNotebooks.has(n.NotebookId)?'chevron-down':'chevron-right'"/></span> <span class="private-title" :title="n.Title"><UiIcon v-if="privateBook(n.NotebookId)" name="lock"/>{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
 <button class="notebook-more" aria-haspopup="menu" :aria-expanded="bookMenu===n.NotebookId" :aria-label="t('{name} 菜单',{name:n.Title})" @pointerdown.stop @click.stop="bookMenu=bookMenu===n.NotebookId?'':n.NotebookId"><UiIcon name="more"/></button>
@@ -443,16 +469,16 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button role="menuitem" :aria-label="t('导出笔记本（ZIP）')" :disabled="exporting" @click="downloadBook(n.NotebookId)">{{t('导出')}}</button>
 </div>
 </div>
-<h3>{{t('共享给我')}}</h3>
+<h3 class="side-group">{{t('共享给我')}}</h3>
 <p v-if="boot.SharedCache==='unsupported'" class="muted">{{t('服务端不支持共享离线缓存')}}</p>
 <div v-for="(books,owner) in boot.SharedNotebooks" :key="String(owner)">
 <button v-for="n in flatten(books)" :key="n.NotebookId" @click="select(n.IsDefault?'':n.NotebookId,String(owner))" :title="n.Title||t('共享笔记')"><UiIcon name="share" class="inline"/>{{n.Title||t('共享笔记')}}</button>
 </div>
 <p v-if="!Object.keys(boot.SharedNotebooks||{}).length" class="muted">{{t('暂无共享内容')}}</p>
-<h3>{{t('我共享的')}}</h3>
+<h3 class="side-group">{{t('我共享的')}}</h3>
 <button v-for="u in boot.Sharing?.Recipients||[]" :key="u.UserId" :class="{selected:sharingRecipient===u.UserId}" @click="select('','',false,false,u.UserId)" :title="u.Username"><UiIcon name="share" class="inline"/>{{u.Username}} <small>{{u.NoteIds.length}}</small></button>
 <p v-if="!boot.Sharing?.Recipients?.length" class="muted">{{t('暂无共享内容')}}</p>
-<h3>{{t('标签')}}</h3>
+<h3 class="side-group">{{t('标签')}}</h3>
 <input class="tag-filter" v-model="tagSearch" type="search" :placeholder="t('过滤标签')" :aria-label="t('过滤标签')">
 <p v-if="!tagSearch.trim()&&(boot.Tags||[]).length>10" class="muted">{{t('显示笔记最多的 10 个标签，其他请过滤查找')}}</p>
 <div class="tags sidebar-tags">
@@ -461,11 +487,10 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </div>
 <button @click="select('','',true)">{{t('回收站')}}</button>
 </div>
-<Navigation workspace :collapsed="!notebooksVisible" :admin="boot.IsAdmin" :user="boot.User" :pending="syncPending" :desktop="boot.Desktop" @synced="bootstrap"/>
-<div v-if="notebooksVisible" class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节我的空间宽度')" :aria-valuenow="notebooksWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notebooks',-10)" @keydown.arrow-right.prevent="resizeBy('notebooks',10)" @pointerdown.prevent="resizePanel('notebooks',$event)"></div>
+<div class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节我的空间宽度')" :aria-valuenow="notebooksWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notebooks',-10)" @keydown.arrow-right.prevent="resizeBy('notebooks',10)" @pointerdown.prevent="resizePanel('notebooks',$event)"></div>
 </aside>
 <section v-if="notesVisible" class="note-list" :style="{width:notesWidth+'px'}">
-<header class="panel-header">
+<div class="list-head">
 <details ref="sortMenu" class="note-sort-menu">
 <summary class="icon-button" :title="t('排序方式')" :aria-label="t('排序方式')" aria-haspopup="menu"><UiIcon name="sort"/></summary>
 <div class="note-sort-options" role="menu">
@@ -477,14 +502,14 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button type="button" role="menuitemradio" :aria-checked="sort==='Title'&&sortAsc" @click="setSort('Title',true)">{{t('标题：升序')}}</button>
 </div>
 </details>
-<button v-if="compact" class="mobile-toggle" :title="t('我的空间')" :aria-label="t('我的空间')" @click="notebooksVisible?sidebar=!sidebar:showNotebooks()"><UiIcon name="menu"/></button>
 <h2 :title="notesHeading">{{notesHeading}}</h2>
+<span class="list-count">{{sorted.length}}</span>
 <div class="note-header-actions">
 <button class="icon-button" @click="create(false)" :disabled="trash" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><UiIcon name="plus"/></button>
 <button class="icon-button" @click="create(true)" :disabled="trash" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><UiIcon name="markdown"/></button>
 <button class="icon-button desktop-only" @click="hideNotes" :title="t('隐藏笔记栏')" :aria-label="t('隐藏笔记栏')"><UiIcon name="chevron-left"/></button>
 </div>
-</header>
+</div>
 <div class="note-search-row">
 <input class="note-search" v-model="search" type="search" :placeholder="t('搜索笔记')" :aria-label="t('搜索笔记')" @input="scheduleSearch" @keydown.enter.prevent="runSearch">
 <label v-if="!sharedOwner" class="search-scope"><input type="checkbox" v-model="searchAllNotebooks" @change="runSearch">{{t('搜索所有笔记本')}}</label>
@@ -500,8 +525,8 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button v-if="!sharedOwner&&!trash&&!n.IsShared" class="star-button" :aria-label="t(n.IsStar?'取消加星':'加星')" @click="setStar(n)"><UiIcon name="star" :filled="n.IsStar"/></button>
 <button class="note-item" :class="{selected:noteSelection.ids.has(n.NoteId),current:current?.Note.NoteId===n.NoteId}" :aria-pressed="noteSelection.ids.has(n.NoteId)" :aria-current="current?.Note.NoteId===n.NoteId?'true':undefined" @mousedown="($event.ctrlKey||$event.metaKey||$event.shiftKey)&&$event.preventDefault()" @click="selectNoteRow(n,$event)" @contextmenu.prevent="noteContextMenu(n,$event)">
 <strong :title="n.Title||t('未命名')"><UiIcon v-if="privateNote(n)" name="lock" class="private-lock"/><span v-if="n.IsDirty" class="note-pending-dot" :aria-label="t('有未同步的更改')"></span>{{n.Title||t('未命名')}}</strong>
-<p>{{n.Desc||t('暂无摘要')}}</p>
-<small><span class="note-format">{{n.IsMarkdown?'MD':'RT'}}</span> {{formatDate(n.UpdatedTime)}} {{n.Perm===0?t('· 只读'):''}}</small>
+<p class="note-desc">{{n.Desc||t('暂无摘要')}}</p>
+<div class="note-meta"><span v-for="tag in (n.Tags||[]).slice(0,2)" :key="tag" class="note-tag">{{tag}}</span><span class="note-time">{{relativeTime(n.UpdatedTime)}}</span><span class="note-format">{{n.IsMarkdown?'MD':'RT'}}</span><span v-if="n.Perm===0" class="note-readonly">{{t('只读')}}</span></div>
 </button>
 </div>
 </template>
@@ -514,14 +539,22 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <p v-if="error" role="alert" class="error">{{error}} <button @click="error=''">{{t('关闭')}}</button>
 </p>
 <template v-if="current">
-<header class="toolbar">
-<div class="toolbar-title-wrap"><UiIcon v-if="current.AIPrivate||privateNote(current.Note)" name="lock" class="private-lock"/><input class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')"></div>
+<header class="doc-head">
+<div class="doc-crumb"><span class="crumb-book"><UiIcon name="folder"/>{{currentNotebookTitle}}</span><span v-if="isSharedNote&&sharedBy" class="crumb-shared">{{t('共享自：')}}{{sharedBy}}</span><span class="note-id" :title="current.Note.NoteId">{{current.Note.NoteId}}</span></div>
+<div class="doc-title-row">
+<UiIcon v-if="current.AIPrivate||privateNote(current.Note)" name="lock" class="private-lock"/>
+<input class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')">
 <span v-if="isSharedNote" class="shared-cache-label">{{sharedCacheLabel}}</span>
+<button class="icon-button mobile-only" :title="tr('返回笔记列表','Back to notes')" :aria-label="tr('返回笔记列表','Back to notes')" @click="showNotes"><UiIcon name="chevron-left"/></button>
+</div>
+<div class="toolbar">
 <div class="toolbar-actions">
 <button v-if="writable" class="title-icon-button" :title="t(preview?'编辑':'预览')" :aria-label="t(preview?'编辑':'预览')" @click="preview=!preview"><UiIcon :name="preview?'edit':'preview'"/></button>
+<span v-if="writable||attachments.length" class="group-sep" aria-hidden="true"></span>
 <button v-if="writable&&!trash" class="title-icon-button" :title="t('图片')" :aria-label="t('图片')" @click="chooseImage"><UiIcon name="image"/></button>
 <button v-if="writable&&!trash" class="title-icon-button" :title="t('附件')+(attachments.length?` (${attachments.length})`:'')" :aria-label="t('附件')" @click="panel='attachments'"><UiIcon name="attachment"/></button>
 <button v-else-if="attachments.length" class="title-icon-button" :title="t('附件')+` (${attachments.length})`" :aria-label="t('附件')" @click="panel='attachments'"><UiIcon name="attachment"/></button>
+<span v-if="own&&!trash" class="group-sep" aria-hidden="true"></span>
 <button v-if="own&&!trash" class="title-icon-button" :title="t('移动/复制')" :aria-label="t('移动/复制')" @click="panel='move'"><UiIcon name="move"/></button>
 <button v-else-if="isSharedNote" class="title-icon-button" :title="t('移动/复制')" :aria-label="t('移动/复制')" @click="destination='';panel='move'"><UiIcon name="move"/></button>
 <button v-if="own&&!trash" class="title-icon-button" :title="t('共享')" :aria-label="t('共享')" @click="showShare"><UiIcon name="share"/></button>
@@ -529,10 +562,14 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button v-if="own" class="title-icon-button" :title="t('历史')" :aria-label="t('历史')" @click="history"><UiIcon name="history"/></button>
 <button class="title-icon-button" :disabled="exporting" :title="t('导出')" :aria-label="t('导出')" @click="download"><UiIcon name="export"/></button>
 <button v-if="trash&&own" class="title-icon-button" :title="t('恢复')" :aria-label="t('恢复')" @click="restore"><UiIcon name="restore"/></button>
+<span v-if="own||writable" class="group-sep" aria-hidden="true"></span>
 <button v-if="own||writable" class="title-icon-button" :title="t('删除')" :aria-label="t('删除')" @click="remove"><UiIcon name="delete"/></button>
 </div>
+<span class="toolbar-spacer"></span>
+<span id="ai-toggle-slot" class="ai-toggle-slot"></span>
 <input ref="imageInput" class="visually-hidden" type="file" accept="image/*" :aria-label="t('选择图片')" @change="uploadImage">
 <input ref="attachInput" class="visually-hidden" type="file" :aria-label="t('选择附件')" @change="uploadAttach">
+</div>
 </header>
 <div class="note-info-line" :aria-label="t('笔记基本信息')">
 <span :title="currentNotebookTitle">{{t('笔记本：')}}{{currentNotebookTitle}}</span>
@@ -541,13 +578,12 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <span>{{t('格式：')}}{{current.Note.IsMarkdown?'MD':'RT'}}</span>
 <span v-if="sharedRecipients" :title="sharedRecipients">{{t('已共享给：')}}{{sharedRecipients}}</span>
 <span v-if="sharedBy" :title="sharedBy">{{t('共享自：')}}{{sharedBy}}</span>
-<span class="note-id" :title="current.Note.NoteId">{{current.Note.NoteId}}</span>
 </div>
 <NotePreview v-if="preview||!writable" :key="current.Note.NoteId" :content="content" :markdown="current.Note.IsMarkdown" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @error.capture="imageUnavailable"/>
 <RichEditor v-else-if="!current.Note.IsMarkdown" :key="`${current.Note.NoteId}:${language}:${current.BlockExternalMedia||current.Note.BlockExternalMedia}`" v-model="content" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @update:model-value="changed"/>
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
-<div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/></div>
+<div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/><span class="note-stats">{{noteCharCount}} {{tr('字','chars')}}<template v-if="current.Note.UpdatedTime"> · {{relativeTime(current.Note.UpdatedTime)}}</template></span></div>
 <WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :mcp-configured="boot.MCP?.Configured===true" :mcp-probe-supported="boot.Desktop&&boot.MCP?.ProbeSupported===true" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
 <section v-if="panel" class="dialog-backdrop" @click.self="panel=''">
 <div class="dialog" role="dialog" aria-modal="true">
@@ -627,5 +663,6 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </div>
 </div></section>
 </div>
+</div>
 </template>
-<style scoped>.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.note-row .note-item{padding-left:40px}.star-button{position:absolute;z-index:1;left:8px;top:13px;padding:3px;border:0;background:transparent;color:var(--warning);cursor:pointer}.star-button .ui-icon{width:16px;height:16px}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
+<style scoped>.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>

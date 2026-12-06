@@ -69,7 +69,7 @@ try {
   await expect(page.locator('.note-list')).toContainText('Older shared note')
   expect(notePages).toEqual([1,2,3])
   catalogue=[own]
-  await page.getByRole('button',{name:'♧ Author shares',exact:true}).click()
+  await page.getByRole('button',{name:'Author shares',exact:true}).click()
   await expect(page.locator('.note-item')).toHaveCount(1)
   await expect(page.locator('.note-format')).toHaveText('MD')
   await page.locator('.note-item').click()
@@ -77,7 +77,8 @@ try {
   await expect(page.locator('.note-info-line')).toContainText((lang==='zh-CN'?'共享自：':'Shared by: ')+'Original author')
   await expect(page.getByRole('button',{name:lang==='zh-CN'?'编辑':'Edit',exact:true})).toHaveCount(0)
   // Locate via the toolbar to keep translated button text assertions explicit.
-  const action=page.locator('.toolbar-actions button').filter({hasText:lang==='zh-CN'?'移动/复制':/Move.*copy/i})
+  const action=page.locator('.toolbar-actions').getByRole('button',{name:lang==='zh-CN'?'移动/复制':/Move.*copy/i})
+  await expect(action).toHaveCount(1)
   await action.click()
   const dialog=page.getByRole('dialog')
   await dialog.getByRole('button',{name:'My notebook',exact:true}).click()
