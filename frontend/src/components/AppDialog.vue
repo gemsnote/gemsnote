@@ -32,6 +32,6 @@ watch(activeDialog, async request=>{
 
 <style scoped>
 .app-dialog{border:0;margin:auto;max-height:90vh;overflow:auto}
-.app-dialog::backdrop{background:#172e3266}
+.app-dialog::backdrop{background:var(--backdrop)}
 .delete-notes-option{display:flex;align-items:center;gap:8px}.delete-notes-option input{width:auto}
 </style>

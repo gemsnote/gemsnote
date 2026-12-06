@@ -44,4 +44,4 @@ onBeforeUnmount(() => { generation++; renderer.value?.dispose() })
  <template v-if="renderer"><Teleport v-for="target in targets" :key="target.id" :to="target.element"><MermaidDiagram :source="target.source" :renderer="renderer"/></Teleport></template>
 </div>
 </template>
-<style scoped>.media-policy{padding:.5rem;background:#e9eee8;border:1px solid #b7c7c0;font-size:.85rem}.media-policy small{display:block}.rendered :deep(img[data-blocked-media]){min-width:2rem;min-height:1rem;background:#e9eee8}</style>
+<style scoped>.media-policy{padding:.5rem;background:var(--surface-3);border:1px solid var(--border-strong);font-size:.85rem}.media-policy small{display:block}.rendered :deep(img[data-blocked-media]){min-width:2rem;min-height:1rem;background:var(--surface-3)}</style>

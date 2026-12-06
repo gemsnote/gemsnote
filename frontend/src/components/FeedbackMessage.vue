@@ -7,6 +7,6 @@ defineProps<{ feedback?: { text: string; error: boolean } }>()
 </template>
 
 <style scoped>
-.feedback-message { margin: .75rem 0 0; padding: .65rem .8rem; border-radius: 6px; color: #176b46; background: #edf5ef; overflow-wrap: anywhere }
-.feedback-message.failed { color: #b42318; background: #fff0eb }
+.feedback-message { margin: .75rem 0 0; padding: .65rem .8rem; border-radius: 6px; color: var(--success); background: var(--success-soft); overflow-wrap: anywhere }
+.feedback-message.failed { color: var(--danger); background: var(--danger-soft) }
 </style>

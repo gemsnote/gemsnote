@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { RouterLink } from "vue-router";
+import UiIcon from "./UiIcon.vue";
 import { captureAIClient, type AIRequest } from "../ai";
 import type { Params } from "../api";
 import {
@@ -481,7 +482,7 @@ onBeforeUnmount(() => {
           :aria-label="tr('收起', 'Close')"
           @click="collapse"
         >
-          ×
+          <UiIcon name="close" />
         </button>
       </div>
       <div class="conversation" aria-live="polite">
@@ -501,7 +502,7 @@ onBeforeUnmount(() => {
               :title="tr('编辑消息', 'Edit message')"
               @click="editMessage(index)"
             >
-              ✎
+              <UiIcon name="edit" />
             </button>
             <button
               type="button"
@@ -510,7 +511,7 @@ onBeforeUnmount(() => {
               :title="tr('重发消息', 'Resend message')"
               @click="resend(index)"
             >
-              ↻
+              <UiIcon name="refresh" />
             </button>
           </div>
           <div v-if="editingIndex === index" class="message-edit">
@@ -693,14 +694,14 @@ onBeforeUnmount(() => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: #193b35;
-  color: white;
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 .web-ai.expanded {
   position: static;
   flex-shrink: 0;
-  background: white;
-  color: #193b35;
+  background: var(--surface);
+  color: var(--text);
 }
 .web-ai section {
   display: flex;
@@ -714,7 +715,7 @@ onBeforeUnmount(() => {
   line-height: 1.35;
 }
 .divider {
-  border-top: 1px solid #b7c7c0;
+  border-top: 1px solid var(--border-strong);
   display: flex;
   justify-content: flex-end;
   flex-shrink: 0;
@@ -742,7 +743,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .user {
-  background: #e9eee8;
+  background: var(--surface-3);
   padding: 0.28rem 0.35rem;
   border-radius: 0.35rem;
 }
@@ -760,7 +761,7 @@ onBeforeUnmount(() => {
 .message-actions button {
   border: 0;
   background: transparent;
-  color: #315d50;
+  color: var(--accent-ink);
   padding: 0.08rem 0.2rem;
   font-size: 14px;
   line-height: 1;
@@ -776,7 +777,7 @@ onBeforeUnmount(() => {
 }
 form {
   padding: 0.35rem;
-  border-top: 1px solid #ddd;
+  border-top: 1px solid var(--border);
 }
 textarea {
   box-sizing: border-box;
@@ -797,7 +798,7 @@ textarea {
 }
 .permission,
 .changes {
-  border: 1px solid #b7c7c0;
+  border: 1px solid var(--border-strong);
   padding: 0.35rem;
   margin: 0.35rem 0;
 }
@@ -810,13 +811,13 @@ textarea {
   gap: 0.35rem;
 }
 .diff pre:first-child {
-  background: #fceeed;
+  background: var(--danger-soft);
 }
 .diff pre:last-child {
-  background: #e9f4ec;
+  background: var(--success-soft);
 }
 .error {
-  color: #b42318;
+  color: var(--danger);
 }
 .status {
   font-size: 12px;

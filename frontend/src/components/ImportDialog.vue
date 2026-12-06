@@ -84,5 +84,5 @@ onBeforeUnmount(()=>{disposed=true;sequence++;stop.value=true;cancelWorker()})
 </div></section>
 </template>
 <style scoped>
-.import-backdrop{z-index:105}.import-dialog p{overflow-wrap:anywhere}.import-dialog label{display:grid;gap:6px}.import-dialog input,.import-dialog progress{width:100%;box-sizing:border-box}.import-error{color:#a53030}.import-dialog progress{accent-color:#235c48}
+.import-backdrop{z-index:105}.import-dialog p{overflow-wrap:anywhere}.import-dialog label{display:grid;gap:6px}.import-dialog input,.import-dialog progress{width:100%;box-sizing:border-box}.import-error{color:var(--danger)}.import-dialog progress{accent-color:var(--accent)}
 </style>

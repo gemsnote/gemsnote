@@ -5,6 +5,7 @@ import {request,resolveAvatarUrl} from '../api'
 import {signImageSrc} from '../signedImages'
 import {language,languages,setLanguage,t} from '../i18n'
 import brandMark from '../assets/gemsnote_s.png'
+import UiIcon from './UiIcon.vue'
 
 const props=defineProps<{admin?:boolean,user?:{Username?:string;Email?:string;Logo?:string},workspace?:boolean,collapsed?:boolean,pending?:boolean,backOnly?:boolean,desktop?:boolean}>()
 const emit=defineEmits<{synced:[]}>()
@@ -139,21 +140,21 @@ async function logout(event:MouseEvent){
 <template>
   <nav :class="workspace?['space-footer',{collapsed}]:'settings-nav'" :aria-label="t('全局导航')">
     <RouterLink v-if="!workspace" to="/note" class="settings-brand" :title="t('返回笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
-    <button v-if="workspace&&desktop" class="footer-sync" :class="{'has-pending':pending}" :disabled="syncing" :aria-busy="syncing" :title="pending?t('有未同步的更改'):t('立即同步')" :aria-label="t('立即同步')" @click="runImmediateSync">↻<span v-if="pending" class="sync-pending-dot" aria-hidden="true"></span></button>
+    <button v-if="workspace&&desktop" class="footer-sync" :class="{'has-pending':pending}" :disabled="syncing" :aria-busy="syncing" :title="pending?t('有未同步的更改'):t('立即同步')" :aria-label="t('立即同步')" @click="runImmediateSync"><UiIcon name="refresh"/><span v-if="pending" class="sync-pending-dot" aria-hidden="true"></span></button>
     <RouterLink v-if="!workspace&&backOnly" to="/note" class="settings-back">{{t('返回')}}</RouterLink>
     <div v-else class="user-menu" @focusout="focusOut" @keydown.escape="close">
       <button class="avatar-button" :aria-expanded="menuOpen" aria-haspopup="menu" :aria-label="t('用户菜单')" @click="menuOpen=!menuOpen"><img v-if="avatarSrc" :src="avatarSrc" alt=""><span v-else>{{initials}}</span></button>
       <div v-if="menuOpen" class="user-popover" role="menu">
-        <button v-if="desktop" class="sync-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="syncOpen" @click="syncOpen=!syncOpen;languageOpen=false">{{t('同步')}} <span aria-hidden="true">{{syncOpen?'▾':'▸'}}</span></button>
+        <button v-if="desktop" class="sync-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="syncOpen" @click="syncOpen=!syncOpen;languageOpen=false">{{t('同步')}} <UiIcon :name="syncOpen?'chevron-down':'chevron-right'"/></button>
         <div v-if="desktop&&syncOpen" class="sync-options" role="menu" :aria-label="t('同步')">
           <button role="menuitem" :disabled="syncing" @click="runSync('full')">{{t('完全同步')}}</button>
           <button role="menuitem" :disabled="syncing" @click="close();resetPrompt=true">{{t('重新同步')}}</button>
         </div>
         <RouterLink v-if="admin&&!desktop" to="/admin" role="menuitem" @click="close">{{t('管理')}}</RouterLink>
         <RouterLink to="/member" role="menuitem" @click="close">{{t('账号')}}</RouterLink>
-        <button class="language-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="languageOpen" @click="languageOpen=!languageOpen;syncOpen=false">{{t('语言')}} <span aria-hidden="true">{{languageOpen?'▾':'▸'}}</span></button>
+        <button class="language-trigger" role="menuitem" aria-haspopup="menu" :aria-expanded="languageOpen" @click="languageOpen=!languageOpen;syncOpen=false">{{t('语言')}} <UiIcon :name="languageOpen?'chevron-down':'chevron-right'"/></button>
         <div v-if="languageOpen" class="language-options" role="menu" :aria-label="t('语言')">
-          <button v-for="item in languages" :key="item.code" role="menuitemradio" :aria-checked="language===item.code" @click="chooseLanguage(item.code)"><span>{{item.name}}</span><span v-if="language===item.code" aria-hidden="true">✓</span></button>
+          <button v-for="item in languages" :key="item.code" role="menuitemradio" :aria-checked="language===item.code" @click="chooseLanguage(item.code)"><span>{{item.name}}</span><UiIcon v-if="language===item.code" name="check"/></button>
         </div>
         <button class="about-trigger" role="menuitem" @click="showAbout">{{t('关于')}}</button>
         <a href="/api2/logout" role="menuitem" @click="logout">{{t('退出')}}</a>

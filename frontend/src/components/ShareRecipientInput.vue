@@ -24,5 +24,5 @@ function keydown(event:KeyboardEvent){
 </div>
 </template>
 <style scoped>
-.share-recipient-input{position:relative}.share-recipient-input input{width:100%;box-sizing:border-box}.share-recipient-input ul{position:absolute;top:100%;left:0;right:0;z-index:20;max-height:220px;overflow:auto;list-style:none;padding:4px;margin:3px 0;background:white;border:1px solid #d9e0da;border-radius:8px;box-shadow:0 4px 16px #193b3526}.share-recipient-input li{padding:8px;cursor:pointer;overflow-wrap:anywhere;border-radius:5px}.share-recipient-input li:hover,.share-recipient-input li.active{background:#dbe9dd;color:#193b35}
+.share-recipient-input{position:relative}.share-recipient-input input{width:100%;box-sizing:border-box}.share-recipient-input ul{position:absolute;top:100%;left:0;right:0;z-index:20;max-height:220px;overflow:auto;list-style:none;padding:4px;margin:3px 0;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-2)}.share-recipient-input li{padding:8px;cursor:pointer;overflow-wrap:anywhere;border-radius:5px}.share-recipient-input li:hover,.share-recipient-input li.active{background:var(--accent-soft);color:var(--accent-ink)}
 </style>

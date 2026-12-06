@@ -48,5 +48,5 @@ async function clear(row:MCPConnection){
  </section>
 </template>
 <style scoped>
-.mcp-row{padding:12px 0;border-top:1px solid #ddd}.mcp-row p{margin:6px 0}.actions{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}.credential-form{padding:14px;background:#edf3ef;border-radius:6px}.mcp-services small{display:block}.error{white-space:pre-wrap}
+.mcp-row{padding:12px 0;border-top:1px solid var(--border)}.mcp-row p{margin:6px 0}.actions{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}.credential-form{padding:14px;background:var(--surface-3);border-radius:var(--radius-sm)}.mcp-services small{display:block}.error{white-space:pre-wrap}
 </style>

@@ -6,6 +6,7 @@ import {language} from '../i18n'
 import {errorMessage} from '../errors'
 import {confirmAction} from '../dialogs'
 import {aiProviders,profileProvider} from '../aiProviders'
+import UiIcon from './UiIcon.vue'
 
 type ModelCapability={id:string;reasoningLevels:string[];source:string}
 type Protocol={id:string;label:string;defaultBaseUrl:string;reasoningLevels:string[];models?:ModelCapability[]}
@@ -46,7 +47,7 @@ async function remove(p:Profile){if(!await confirmAction(tr('删除此模型配�
  <section class="ai-profiles">
   <h2>{{tr('AI 模型配置','AI model configurations')}}</h2>
   <button :disabled="busy||!protocols.length" @click="add">{{tr('添加','Add')}}</button>
-  <ul><li v-for="p in profiles" :key="p.id"><button class="profile-row" :disabled="busy" @click="edit(p)"><span>{{p.label}}{{p.default?' ★':''}}</span><span>{{profileProvider(p).name}}</span><span>{{p.model}}</span></button></li></ul>
+  <ul><li v-for="p in profiles" :key="p.id"><button class="profile-row" :disabled="busy" @click="edit(p)"><span>{{p.label}}<UiIcon v-if="p.default" name="star" filled class="inline"/></span><span>{{profileProvider(p).name}}</span><span>{{p.model}}</span></button></li></ul>
   <Teleport to="body"><dialog v-if="dialog" ref="dialogElement" class="ai-profile-dialog" :aria-label="draft.id?tr('编辑模型','Edit model'):tr('新增模型','Add model')" @cancel.prevent="!busy&&close()"><form @submit.prevent="save">
    <fieldset :disabled="busy||!protocols.length">
     <legend>{{draft.id?tr('编辑模型','Edit model'):tr('新增模型','Add model')}}</legend>
@@ -68,6 +69,6 @@ async function remove(p:Profile){if(!await confirmAction(tr('删除此模型配�
 </template>
 
 <style scoped>
-ul{list-style:none;padding:0}li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.6rem 0}li span{flex:1;overflow-wrap:anywhere}fieldset{border:0;padding:0;min-width:0}label{display:block;margin:.6rem 0}.default{display:flex;align-items:center;gap:.5rem}.default input{width:auto}.actions{display:flex;gap:.5rem}.error{color:#b42318}.success{color:#193b35}
-.profile-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.6rem;width:100%;text-align:left;padding:.8rem}.ai-profile-dialog{margin:auto;border:0;background:white;color:#193b35;border-radius:.6rem;padding:1.2rem;width:min(560px,calc(100% - 2rem));max-height:90dvh;overflow:auto;box-sizing:border-box}.ai-profile-dialog::backdrop{background:#0006}.ai-profile-dialog input,.ai-profile-dialog select{width:100%;box-sizing:border-box}.ai-profile-dialog .default input{width:auto}.spacer{flex:1}.delete{color:#b42318}
+ul{list-style:none;padding:0}li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.6rem 0}li span{flex:1;overflow-wrap:anywhere}fieldset{border:0;padding:0;min-width:0}label{display:block;margin:.6rem 0}.default{display:flex;align-items:center;gap:.5rem}.default input{width:auto}.actions{display:flex;gap:.5rem}.error{color:var(--danger)}.success{color:var(--text)}
+.profile-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.6rem;width:100%;text-align:left;padding:.8rem}.ai-profile-dialog{margin:auto;border:0;background:var(--surface);color:var(--text);border-radius:.6rem;padding:1.2rem;width:min(560px,calc(100% - 2rem));max-height:90dvh;overflow:auto;box-sizing:border-box}.ai-profile-dialog::backdrop{background:var(--backdrop)}.ai-profile-dialog input,.ai-profile-dialog select{width:100%;box-sizing:border-box}.ai-profile-dialog .default input{width:auto}.spacer{flex:1}.delete{color:var(--danger)}
 </style>

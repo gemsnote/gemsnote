@@ -208,12 +208,12 @@ async function deleteUser(group: Group, member: GroupUser) {
 </template>
 
 <style scoped>
-.profile-avatar { display: grid; place-items: center; width: 72px; height: 72px; padding: 0; border-radius: 50%; overflow: hidden; background: #e9eee8; color: #193b35; font-size: 28px }
+.profile-avatar { display: grid; place-items: center; width: 72px; height: 72px; padding: 0; border-radius: 50%; overflow: hidden; background: var(--surface-3); color: var(--accent-ink); font-size: 28px }
 .profile-avatar img { width: 100%; height: 100%; object-fit: cover }
 .username-row { display: flex; align-items: stretch; gap: .5rem }
 .username-row input { flex: 1; min-width: 0 }
 .username-save { display: grid; place-items: center; flex: 0 0 44px; padding: 8px }
 label[for="account-username"] { margin-bottom: 8px }
 .inline-form, .actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }
-.group { padding: 1rem 0; border-top: 1px solid #e5e7eb }.group header { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }.group h3 { margin: 0; margin-right: .25rem }.actions { margin-left: auto }.members { list-style: none; padding: 0; margin: .75rem 0 }.members li { display: flex; align-items: center; gap: .75rem; padding: .35rem 0 }.members .muted { flex: 1 }.danger { color: #b42318 }
+.group { padding: 1rem 0; border-top: 1px solid var(--border-soft) }.group header { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }.group h3 { margin: 0; margin-right: .25rem }.actions { margin-left: auto }.members { list-style: none; padding: 0; margin: .75rem 0 }.members li { display: flex; align-items: center; gap: .75rem; padding: .35rem 0 }.members .muted { flex: 1 }.danger { color: var(--danger) }
 </style>

@@ -114,7 +114,7 @@ const sharedCacheLabel=computed(()=>{if(!isSharedNote.value)return'';const state
 function cacheStateLabel(a:any){switch(a.CacheState){case 'ready':return t('已缓存');case 'pending':return t('未下载');case 'failed':return t('下载失败');case 'missing':return t('文件已丢失');default:return''}}
 const retryingAttachment=ref('')
 async function retryAttachment(attachId:string){if(retryingAttachment.value)return;retryingAttachment.value=attachId;try{await request('/desktop/attachments/retry',{attachId});if(current.value)await attachmentsFor(current.value.Note.NoteId)}catch(e){error.value=errorMessage(e)}finally{retryingAttachment.value=''}}
-function imageUnavailable(event:Event){const img=event.target;if(!(img instanceof HTMLImageElement)||img.dataset.unavailable)return;img.dataset.unavailable='true';img.alt=t('图片无法加载');img.title=t('图片无法加载');img.style.maxWidth='160px';img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" rx="6" fill="#edf1ee"/><path d="M25 55V25h40v30H25l12-14 10 10 8-8 10 12M75 25v18m0 7v4" fill="none" stroke="#52665c" stroke-width="3"/></svg>')}
+function imageUnavailable(event:Event){const img=event.target;if(!(img instanceof HTMLImageElement)||img.dataset.unavailable)return;img.dataset.unavailable='true';img.alt=t('图片无法加载');img.title=t('图片无法加载');img.style.maxWidth='160px';const tokens=getComputedStyle(document.documentElement);const paper=tokens.getPropertyValue('--surface-3').trim()||'#edf1ee';const ink=tokens.getPropertyValue('--text-2').trim()||'#52665c';img.src='data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" rx="6" fill="${paper}"/><path d="M25 55V25h40v30H25l12-14 10 10 8-8 10 12M75 25v18m0 7v4" fill="none" stroke="${ink}" stroke-width="3"/></svg>`)}
 async function queueSharedDownload(attachId:string){try{await request('/attach/queueSharedDownload',{attachId});sharedQueueMsg.value=t('已加入离线下载队列，稍后自动下载');attachmentsFor(current.value?.Note.NoteId||'')}catch(e){error.value=errorMessage(e)}}
 let saveTimer:ReturnType<typeof setTimeout>|undefined,searchTimer:ReturnType<typeof setTimeout>|undefined,loadId=0,notesLoadId=0,savePromise:Promise<boolean>|undefined
 const runtimeUnsubscribers:Array<()=>void>=[]
@@ -420,7 +420,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <header class="panel-header">
 <button v-if="!notebooksVisible" class="space-brand collapsed-brand" :title="t('展开我的空间')" :aria-label="t('展开我的空间')" @click="showNotebooks"><img :src="brandMark" alt=""></button>
 <RouterLink v-else to="/note" class="space-brand" :title="t('珠玑笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
-<div v-if="notebooksVisible" class="panel-actions"><button class="icon-button" @click="addBook()" :title="t('新建笔记本')" :aria-label="t('新建笔记本')">＋</button><button class="icon-button desktop-only" @click="hideNotebooks" :title="t('收起我的空间')" :aria-label="t('收起我的空间')">‹</button></div>
+<div v-if="notebooksVisible" class="panel-actions"><button class="icon-button" @click="addBook()" :title="t('新建笔记本')" :aria-label="t('新建笔记本')"><UiIcon name="plus"/></button><button class="icon-button desktop-only" @click="hideNotebooks" :title="t('收起我的空间')" :aria-label="t('收起我的空间')"><UiIcon name="chevron-left"/></button></div>
 </header>
 <div v-if="notebooksVisible" class="notebook-scroll">
 <p v-if="exporting" role="status">{{t('正在导出…')}}</p>
@@ -428,10 +428,10 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <p v-if="exportNotice&&!current" role="status">{{exportNotice}}</p>
 <input class="notebook-search" v-model="notebookSearch" :placeholder="t('搜索笔记本')" :aria-label="t('搜索笔记本')">
 <button :class="{selected:!notebook&&!trash&&!starred&&!sharedOwner&&!sharingRecipient}" @click="select()">{{t('所有笔记')}} <small>{{totalNotes}}</small></button>
-<button :class="{selected:starred}" @click="select('','',false,true)">★ {{t('已加星')}} <small>{{boot.TotalStarred||0}}</small></button>
+<button :class="{selected:starred}" @click="select('','',false,true)"><UiIcon name="star" filled class="inline"/>{{t('已加星')}} <small>{{boot.TotalStarred||0}}</small></button>
 <div v-for="n in filteredBooks" :key="n.NotebookId" class="notebook-row" :class="{selected:notebook===n.NotebookId,'notebook-drop-target':dropBook===n.NotebookId,'notebook-drop-after':dropAfter}" :draggable="!bookOrderBusy" @dragstart="draggingBook=n.NotebookId;$event.dataTransfer?.setData('text/plain',n.NotebookId)" @dragend="draggingBook='';dropBook=''" @dragover="dragOverBook(n,$event)" @drop.prevent="reorderBook(n)" :style="{paddingLeft:4+n.depth*16+'px'}">
-<button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true">{{hasChildren(n)?(expandedNotebooks.has(n.NotebookId)?'▾':'▸'):'▱'}}</span> <span class="private-title" :title="n.Title"><UiIcon v-if="privateBook(n.NotebookId)" name="lock"/>{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
-<button class="notebook-more" aria-haspopup="menu" :aria-expanded="bookMenu===n.NotebookId" :aria-label="t('{name} 菜单',{name:n.Title})" @pointerdown.stop @click.stop="bookMenu=bookMenu===n.NotebookId?'':n.NotebookId">⋯</button>
+<button class="notebook-select" @click="selectBook(n)"><span class="tree-toggle" :aria-hidden="true"><UiIcon v-if="hasChildren(n)" :name="expandedNotebooks.has(n.NotebookId)?'chevron-down':'chevron-right'"/></span> <span class="private-title" :title="n.Title"><UiIcon v-if="privateBook(n.NotebookId)" name="lock"/>{{n.Title}}</span><small>{{n.NumberNotes}}</small></button>
+<button class="notebook-more" aria-haspopup="menu" :aria-expanded="bookMenu===n.NotebookId" :aria-label="t('{name} 菜单',{name:n.Title})" @pointerdown.stop @click.stop="bookMenu=bookMenu===n.NotebookId?'':n.NotebookId"><UiIcon name="more"/></button>
 <div v-if="bookMenu===n.NotebookId" class="notebook-menu" role="menu" @pointerdown.stop>
 <button role="menuitem" :aria-label="t('新增子笔记本')" @click="addBook(n.NotebookId)">{{t('新增')}}</button>
 <button role="menuitem" @click="bookAction(n.NotebookId)">{{t('重命名')}}</button>
@@ -446,11 +446,11 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <h3>{{t('共享给我')}}</h3>
 <p v-if="boot.SharedCache==='unsupported'" class="muted">{{t('服务端不支持共享离线缓存')}}</p>
 <div v-for="(books,owner) in boot.SharedNotebooks" :key="String(owner)">
-<button v-for="n in flatten(books)" :key="n.NotebookId" @click="select(n.IsDefault?'':n.NotebookId,String(owner))" :title="n.Title||t('共享笔记')">♧ {{n.Title||t('共享笔记')}}</button>
+<button v-for="n in flatten(books)" :key="n.NotebookId" @click="select(n.IsDefault?'':n.NotebookId,String(owner))" :title="n.Title||t('共享笔记')"><UiIcon name="share" class="inline"/>{{n.Title||t('共享笔记')}}</button>
 </div>
 <p v-if="!Object.keys(boot.SharedNotebooks||{}).length" class="muted">{{t('暂无共享内容')}}</p>
 <h3>{{t('我共享的')}}</h3>
-<button v-for="u in boot.Sharing?.Recipients||[]" :key="u.UserId" :class="{selected:sharingRecipient===u.UserId}" @click="select('','',false,false,u.UserId)" :title="u.Username">♧ {{u.Username}} <small>{{u.NoteIds.length}}</small></button>
+<button v-for="u in boot.Sharing?.Recipients||[]" :key="u.UserId" :class="{selected:sharingRecipient===u.UserId}" @click="select('','',false,false,u.UserId)" :title="u.Username"><UiIcon name="share" class="inline"/>{{u.Username}} <small>{{u.NoteIds.length}}</small></button>
 <p v-if="!boot.Sharing?.Recipients?.length" class="muted">{{t('暂无共享内容')}}</p>
 <h3>{{t('标签')}}</h3>
 <input class="tag-filter" v-model="tagSearch" type="search" :placeholder="t('过滤标签')" :aria-label="t('过滤标签')">
@@ -467,7 +467,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <section v-if="notesVisible" class="note-list" :style="{width:notesWidth+'px'}">
 <header class="panel-header">
 <details ref="sortMenu" class="note-sort-menu">
-<summary class="icon-button" :title="t('排序方式')" :aria-label="t('排序方式')" aria-haspopup="menu">☰</summary>
+<summary class="icon-button" :title="t('排序方式')" :aria-label="t('排序方式')" aria-haspopup="menu"><UiIcon name="sort"/></summary>
 <div class="note-sort-options" role="menu">
 <button type="button" role="menuitemradio" :aria-checked="sort==='UpdatedTime'&&!sortAsc" @click="setSort('UpdatedTime',false)">{{t('修改时间：降序')}}</button>
 <button type="button" role="menuitemradio" :aria-checked="sort==='UpdatedTime'&&sortAsc" @click="setSort('UpdatedTime',true)">{{t('修改时间：升序')}}</button>
@@ -477,12 +477,12 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button type="button" role="menuitemradio" :aria-checked="sort==='Title'&&sortAsc" @click="setSort('Title',true)">{{t('标题：升序')}}</button>
 </div>
 </details>
-<button v-if="compact" class="mobile-toggle" :title="t('我的空间')" :aria-label="t('我的空间')" @click="notebooksVisible?sidebar=!sidebar:showNotebooks()">▤</button>
+<button v-if="compact" class="mobile-toggle" :title="t('我的空间')" :aria-label="t('我的空间')" @click="notebooksVisible?sidebar=!sidebar:showNotebooks()"><UiIcon name="menu"/></button>
 <h2 :title="notesHeading">{{notesHeading}}</h2>
 <div class="note-header-actions">
-<button class="icon-button" @click="create(false)" :disabled="trash" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><span aria-hidden="true">＋</span></button>
-<button class="icon-button" @click="create(true)" :disabled="trash" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><span class="markdown-icon" aria-hidden="true">M＋</span></button>
-<button class="icon-button desktop-only" @click="hideNotes" :title="t('隐藏笔记栏')" :aria-label="t('隐藏笔记栏')">‹</button>
+<button class="icon-button" @click="create(false)" :disabled="trash" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><UiIcon name="plus"/></button>
+<button class="icon-button" @click="create(true)" :disabled="trash" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><UiIcon name="markdown"/></button>
+<button class="icon-button desktop-only" @click="hideNotes" :title="t('隐藏笔记栏')" :aria-label="t('隐藏笔记栏')"><UiIcon name="chevron-left"/></button>
 </div>
 </header>
 <div class="note-search-row">
@@ -491,13 +491,13 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </div>
 <div v-if="selectedNotes.length>1" class="note-selection-bar" role="status">
 <span>{{t('已选中 {count} 篇笔记',{count:selectedNotes.length})}}</span>
-<button class="icon-button" :aria-label="t('所选笔记操作')" @click="showSelectionMenu($event)">⋯</button>
-<button class="icon-button" :aria-label="t('取消选择')" @click="clearNoteSelection">×</button>
+<button class="icon-button" :aria-label="t('所选笔记操作')" @click="showSelectionMenu($event)"><UiIcon name="more"/></button>
+<button class="icon-button" :aria-label="t('取消选择')" @click="clearNoteSelection"><UiIcon name="close"/></button>
 </div>
 <NoteListViewport :items="sorted" :aria-label="t('笔记列表')">
 <template #default="{item:n}">
 <div class="note-row">
-<button v-if="!sharedOwner&&!trash&&!n.IsShared" class="star-button" :aria-label="t(n.IsStar?'取消加星':'加星')" @click="setStar(n)">{{n.IsStar?'★':'☆'}}</button>
+<button v-if="!sharedOwner&&!trash&&!n.IsShared" class="star-button" :aria-label="t(n.IsStar?'取消加星':'加星')" @click="setStar(n)"><UiIcon name="star" :filled="n.IsStar"/></button>
 <button class="note-item" :class="{selected:noteSelection.ids.has(n.NoteId),current:current?.Note.NoteId===n.NoteId}" :aria-pressed="noteSelection.ids.has(n.NoteId)" :aria-current="current?.Note.NoteId===n.NoteId?'true':undefined" @mousedown="($event.ctrlKey||$event.metaKey||$event.shiftKey)&&$event.preventDefault()" @click="selectNoteRow(n,$event)" @contextmenu.prevent="noteContextMenu(n,$event)">
 <strong :title="n.Title||t('未命名')"><UiIcon v-if="privateNote(n)" name="lock" class="private-lock"/><span v-if="n.IsDirty" class="note-pending-dot" :aria-label="t('有未同步的更改')"></span>{{n.Title||t('未命名')}}</strong>
 <p>{{n.Desc||t('暂无摘要')}}</p>
@@ -577,7 +577,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <p v-if="!attachments.length" class="muted">{{t('暂无附件')}}</p>
 <ul class="attachments">
 <li v-for="attachment in attachments" :key="attachment.AttachId">
-<span v-if="attachment.CacheState==='missing'" class="missing-attachment" :title="attachment.Title">⚠ {{attachment.Title}}</span>
+<span v-if="attachment.CacheState==='missing'" class="missing-attachment" :title="attachment.Title"><UiIcon name="warning"/>{{attachment.Title}}</span>
 <a v-else :href="`/api2/attachments/download?attachId=${attachment.AttachId}`">{{attachment.Title}}</a>
 <small v-if="attachment.CacheState!=='missing'">{{Math.ceil((attachment.Size||0)/1024)}} KB</small>
 <small v-if="isSharedNote||attachment.CacheState==='missing'" class="muted">{{cacheStateLabel(attachment)}}</small>
@@ -628,4 +628,4 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 </div></section>
 </div>
 </template>
-<style scoped>.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.note-row .note-item{padding-left:40px}.star-button{position:absolute;z-index:1;left:8px;top:13px;padding:3px;border:0;background:transparent;color:#b17b18;font-size:18px;cursor:pointer}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #edf0e9}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
+<style scoped>.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.note-row .note-item{padding-left:40px}.star-button{position:absolute;z-index:1;left:8px;top:13px;padding:3px;border:0;background:transparent;color:var(--warning);cursor:pointer}.star-button .ui-icon{width:16px;height:16px}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>

@@ -29,8 +29,8 @@ function imageURL() { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComp
 </div></Teleport>
 </template>
 <style scoped>
-.mermaid-diagram{margin:1em 0;padding:12px;border:1px solid #d5ded9;border-radius:8px;background:#fff;color:#203d34;max-width:100%;overflow:hidden}
+.mermaid-diagram{margin:1em 0;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--diagram-surface);color:var(--diagram-ink);max-width:100%;overflow:hidden}
 .diagram-image{display:block;background:transparent;border:0;padding:0;max-width:100%;cursor:zoom-in}.diagram-image img{display:block;max-width:100%;height:auto}
 summary{cursor:pointer;font-size:.85em;margin-top:8px}pre{overflow:auto;white-space:pre;font-size:.85em}p{font-size:.9em}
-.diagram-backdrop{position:fixed;inset:0;z-index:1500;background:#0008;display:grid;place-items:center}.diagram-dialog{width:94vw;height:90vh;display:flex;flex-direction:column;background:white;border-radius:8px;padding:16px}.diagram-dialog header{display:flex;justify-content:space-between;align-items:center;gap:16px}.diagram-dialog label{display:flex;align-items:center;gap:8px}.diagram-scroll{overflow:auto;flex:1;margin-top:12px}.diagram-scroll img{max-width:none}
+.diagram-backdrop{position:fixed;inset:0;z-index:1500;background:var(--backdrop);display:grid;place-items:center}.diagram-dialog{width:94vw;height:90vh;display:flex;flex-direction:column;background:var(--surface);border-radius:var(--radius-md);padding:16px}.diagram-dialog header{display:flex;justify-content:space-between;align-items:center;gap:16px}.diagram-dialog label{display:flex;align-items:center;gap:8px}.diagram-scroll{overflow:auto;flex:1;margin-top:12px}.diagram-scroll img{max-width:none}
 </style>

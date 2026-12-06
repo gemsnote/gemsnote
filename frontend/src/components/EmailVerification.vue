@@ -65,6 +65,6 @@ onUnmounted(()=>{clearTimeout(timer);abort.abort()})
 </template>
 <style scoped>
 .current-email{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;overflow-wrap:anywhere}
-.verification-link{padding:0;border:0;background:none;color:#246f58;text-decoration:underline;font-size:inherit}
-.failed{color:#b42318}.success{color:#176b46}
+.verification-link{padding:0;border:0;background:none;color:var(--link);text-decoration:underline;font-size:inherit}
+.failed{color:var(--danger)}.success{color:var(--success)}
 </style>

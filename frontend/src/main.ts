@@ -7,6 +7,7 @@ import Workspace from './pages/Workspace.vue'
 import Account from './pages/Account.vue'
 import Admin from './pages/Admin.vue'
 import VerifyEmail from './pages/VerifyEmail.vue'
+import './tokens.css'
 import './styles.css'
 import {t} from './i18n'
 const router = createRouter({ history: createWebHistory(), routes: [
