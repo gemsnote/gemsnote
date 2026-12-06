@@ -2,10 +2,36 @@
 import mermaid from 'mermaid'
 import DOMPurify from 'dompurify'
 
+// Diagrams are rendered as paper artifacts: a fixed light palette that matches
+// the app brand in both UI themes, so the exported SVG never depends on the
+// viewer's colour scheme. Keep this list in sync with frontend/src/tokens.css.
+const themeVariables = {
+  fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+  background: '#ffffff',
+  primaryColor: '#eef4ee', primaryBorderColor: '#235c48', primaryTextColor: '#1e312b',
+  secondaryColor: '#f2f6ef', secondaryBorderColor: '#cdd6cc', secondaryTextColor: '#1e312b',
+  tertiaryColor: '#fbfcfa', tertiaryBorderColor: '#dfe4da', tertiaryTextColor: '#1e312b',
+  mainBkg: '#eef4ee', nodeBorder: '#235c48', nodeTextColor: '#1e312b',
+  lineColor: '#7b877f', textColor: '#1e312b',
+  titleColor: '#1e312b', edgeLabelBackground: '#ffffff',
+  clusterBkg: '#f6f8f4', clusterBorder: '#d7ded4',
+  actorBkg: '#eef4ee', actorBorder: '#235c48', actorTextColor: '#1e312b', actorLineColor: '#cdd6cc',
+  signalColor: '#51655b', signalTextColor: '#1e312b',
+  labelBoxBkgColor: '#eef4ee', labelBoxBorderColor: '#235c48', labelTextColor: '#1e312b',
+  loopTextColor: '#24543f',
+  noteBkgColor: '#f2f6ef', noteBorderColor: '#235c48', noteTextColor: '#1e312b',
+  sectionBkgColor: '#f2f6ef', sectionBkgColor2: '#fbfcfa',
+  taskBkgColor: '#dbe9dd', taskBorderColor: '#235c48', taskTextColor: '#1e312b',
+  activeTaskBkgColor: '#235c48', activeTaskBorderColor: '#164332', activeTaskTextColor: '#ffffff',
+  gridColor: '#e3e8e0', doneTaskBkgColor: '#c8d9cc', doneTaskBorderColor: '#235c48',
+  critBkgColor: '#fff0eb', critBorderColor: '#a33f2b', todayLineColor: '#a33f2b',
+  classText: '#1e312b',
+}
 const options = {
-  startOnLoad: false, securityLevel: 'strict' as const, theme: 'default' as const,
+  startOnLoad: false, securityLevel: 'strict' as const, theme: 'base' as const,
   htmlLabels: false, suppressErrorRendering: true, maxTextSize: 20000, maxEdges: 200,
-  fontFamily: 'Arial, sans-serif',
+  fontFamily: themeVariables.fontFamily,
+  themeVariables,
   flowchart: {htmlLabels: false},
 }
 const host = document.getElementById('graph')!

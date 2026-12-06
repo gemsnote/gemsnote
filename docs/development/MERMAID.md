@@ -20,7 +20,9 @@ flowchart LR
 - 渲染 iframe 只有 `allow-scripts`，不开放同源权限。资源文档的 CSP 拒绝网络连接、外部图片/字体、表单提交与外部脚本。渲染器不接收账号、token 或客户端 bridge。
 - 禁用笔记内的 Mermaid 配置指令和配置 frontmatter，不开放 HTML 标签、外部图像或点击链接。
 - 每个预览实例最多处理 32 个图块，每块最多 20,000 字符、500 行，图的连边上限为 200；超过限制保留源码并提示。加载超时 20 秒，单次绘图等待上限 30 秒。复杂图仍可能较慢，这些限制不能等同于严格的 CPU 隔离。
-- 图表背景固定白色，主题固定为 default；三端使用同一渲染版本与配置，系统字体差异可能导致文字布局略有不同。
+- 图表按“纸张”处理：固定浅色底与品牌配色（`theme: 'base'` + `themeVariables`，色值取自 `frontend/src/tokens.css`），不跟随 UI 明暗主题切换，因此深色界面下图表仍是可读的浅色卡片。
+- 三端共用同一渲染版本与配置。改动 `frontend/mermaid/renderer.ts` 后必须同时重建 Web 与移动端资源（`npm run build` 与 `npm run build:mermaid:mobile`），`tests/mermaid.mjs` 会逐字节比对 `frontend/dist/assets/mermaid/index.html` 与 `mobile-app/assets/mermaid/index.html`。
+- 系统字体差异可能导致文字布局略有不同。
 
 ## 构建与维护
 
