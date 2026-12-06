@@ -150,7 +150,7 @@ async function savePolicies(){
 .pill.off { background: var(--surface-3); color: var(--text-2) }
 
 /* Configuration dialog: fixed header, scrolling body, pinned actions. */
-.mcp-panel { width: min(760px, calc(100vw - 32px)); max-height: 88vh; display: flex; flex-direction: column; padding: 0; overflow: hidden }
+.mcp-panel { width: min(760px, calc(100vw - 32px)); max-height: 88vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-3) }
 .mcp-title { margin: 0; padding: 18px 24px 14px; font-size: 16px; border-bottom: 1px solid var(--border-soft) }
 .mcp-form { display: flex; flex-direction: column; flex: 1; min-height: 0 }
 .mcp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 12px }
