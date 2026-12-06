@@ -34,6 +34,9 @@ try {
   const bounds=await Promise.all(['.server-address input','.profile-card','.password-card','.groups'].map(selector=>page.locator(selector).boundingBox()))
   for(const box of bounds){expect(Math.abs(box.x-bounds[0].x)).toBeLessThan(1);expect(Math.abs(box.width-bounds[0].width)).toBeLessThan(1)}
   const group=page.locator('.group').filter({has:page.getByRole('heading',{name:'My group'})})
+  await expect(group.locator('.members')).toHaveCount(0)
+  await group.locator('.group-toggle').click()
+  await expect(group.locator('.group-toggle')).toHaveAttribute('aria-expanded','true')
   const input=group.locator('input')
   const button=group.getByRole('button',{name:lang==='zh-CN'?'添加用户':'Add user',exact:true})
   await expect(input).toHaveAttribute('type','text')
@@ -46,6 +49,8 @@ try {
   await input.fill('alice@example.test');await button.click()
   await expect(group.getByRole('alert')).toHaveText(lang==='zh-CN'?'该用户已在此分组中。':'This user is already in the group.')
   await expect(group.locator('.members li')).toHaveCount(1)
+  // Groups are collapsible now, so the card is taller than the viewport.
+  await group.getByRole('alert').scrollIntoViewIfNeeded()
   await expect(group.getByRole('alert')).toBeInViewport()
   const buttonBounds=await button.boundingBox(), messageBounds=await group.getByRole('alert').boundingBox()
   expect(messageBounds.y).toBeGreaterThanOrEqual(buttonBounds.y+buttonBounds.height)

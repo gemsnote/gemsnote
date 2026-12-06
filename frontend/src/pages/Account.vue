@@ -8,6 +8,8 @@ import EmailVerification from '../components/EmailVerification.vue'
 import FeedbackMessage from '../components/FeedbackMessage.vue'
 import AIProfiles from '../components/AIProfiles.vue'
 import MCPServices from '../components/MCPServices.vue'
+import UiIcon from '../components/UiIcon.vue'
+import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import {confirmAction} from '../dialogs'
 import {t} from '../i18n'
 
@@ -33,6 +35,10 @@ const avatarInput = ref<HTMLInputElement>()
 const avatarSrc = ref('')
 watch(() => user.value.Logo, async logo => { avatarSrc.value = await signImageSrc(resolveAvatarUrl(logo || '')) }, { immediate: true })
 const groups = ref<Group[]>([])
+const groupDialogOpen = ref(false), expandedGroup = ref('')
+function openGroupDialog() { newGroupTitle.value = ''; clearMessage('groups'); groupDialogOpen.value = true }
+function closeGroupDialog() { groupDialogOpen.value = false; newGroupTitle.value = ''; clearMessage('groups') }
+function toggleGroup(group: Group) { expandedGroup.value = expandedGroup.value === group.GroupId ? '' : group.GroupId }
 const newGroupTitle = ref('')
 const addUserIdentities = ref<Record<string, string>>({})
 const editingGroupId = ref('')
@@ -114,7 +120,7 @@ async function addGroup() {
   clearMessage('groups')
   const title = newGroupTitle.value.trim()
   if (!title) { setMessage('groups', t('请输入分组名称'), true); return }
-  try { await request('/member/group/addGroup', { title }); newGroupTitle.value = ''; setMessage('groups', t('分组已创建')); await loadGroups() } catch (error) { showError('groups', error) }
+  try { await request('/member/group/addGroup', { title }); groupDialogOpen.value = false; newGroupTitle.value = ''; setMessage('groups', t('分组已创建')); await loadGroups() } catch (error) { showError('groups', error) }
 }
 function startRename(group: Group) { clearMessage(`group:${group.GroupId}`); editingGroupId.value = group.GroupId; editingGroupTitle.value = group.Title }
 async function renameGroup(group: Group) {
@@ -183,21 +189,43 @@ async function deleteUser(group: Group, member: GroupUser) {
         </form>
       </section>
       <section class="card groups">
-        <h2>{{t('用户分组')}}</h2><p class="muted">{{t('将已有账号加入分组后，可在分享笔记或笔记本时选择整个分组。')}}</p>
-        <form class="inline-form" @submit.prevent="addGroup"><input v-model="newGroupTitle" maxlength="100" :placeholder="t('新分组名称')" :aria-label="t('新分组名称')"><button class="primary">{{t('新建分组')}}</button></form>
+        <div class="card-head"><div><h2>{{t('用户分组')}}</h2><p class="muted">{{t('将已有账号加入分组后，可在分享笔记或笔记本时选择整个分组。')}}</p></div><button class="primary" @click="openGroupDialog">{{t('新建分组')}}</button></div>
         <FeedbackMessage :feedback="feedback.groups" />
         <FeedbackMessage :feedback="feedback.groupsLoad" />
         <p v-if="!groups.length" class="muted">{{t('尚无分组。')}}</p>
-        <article v-for="group in groups" :key="group.GroupId" class="group">
-          <header>
-            <form v-if="editingGroupId === group.GroupId" class="inline-form" @submit.prevent="renameGroup(group)"><input v-model="editingGroupTitle" maxlength="100" :aria-label="t('分组名称')"><button>{{t('保存')}}</button><button type="button" @click="editingGroupId = ''">{{t('取消')}}</button></form>
-            <template v-else><h3>{{ group.Title }}</h3><span class="muted">{{ group.Users?.length || 0 }} {{t('位成员')}}</span><span v-if="!owned(group)" class="muted">{{t('（他人分组）')}}</span><div v-if="owned(group)" class="actions"><button @click="startRename(group)">{{t('改名')}}</button><button class="danger" @click="deleteGroup(group)">{{t('删除')}}</button></div></template>
-          </header>
-          <ul v-if="group.Users?.length" class="members"><li v-for="member in group.Users" :key="member.UserId"><span>{{ member.Username || member.Email }}</span><span class="muted">{{ member.Email }}</span><button v-if="owned(group)" class="danger" @click="deleteUser(group, member)">{{t('移除')}}</button></li></ul>
-          <p v-else class="muted">{{t('暂无成员。')}}</p>
-          <form v-if="owned(group)" class="inline-form" @submit.prevent="addUser(group)"><input v-model="addUserIdentities[group.GroupId]" type="text" autocomplete="off" autocapitalize="none" :spellcheck="false" :placeholder="t('已有用户的用户名或邮箱')" :aria-label="`${group.Title} · ${t('已有用户的用户名或邮箱')}`"><button>{{t('添加用户')}}</button></form>
-          <FeedbackMessage :feedback="feedback[`group:${group.GroupId}`]" />
-        </article>
+        <div class="group-list">
+          <article v-for="group in groups" :key="group.GroupId" class="group" :class="{open:expandedGroup===group.GroupId}">
+            <header>
+              <h3 class="group-heading"><button class="group-toggle" type="button" :aria-expanded="expandedGroup===group.GroupId" :aria-controls="`group-members-${group.GroupId}`" @click="toggleGroup(group)"><UiIcon :name="expandedGroup===group.GroupId?'chevron-down':'chevron-right'"/><span>{{group.Title}}</span></button></h3>
+              <span class="muted">{{group.Users?.length||0}} {{t('位成员')}}</span>
+              <span v-if="!owned(group)" class="muted">{{t('（他人分组）')}}</span>
+              <div v-if="owned(group)&&editingGroupId!==group.GroupId" class="actions">
+                <button class="icon-button" :title="t('改名')" :aria-label="`${t('改名')} · ${group.Title}`" @click="startRename(group)"><UiIcon name="edit"/></button>
+                <button class="icon-button danger" :title="t('删除')" :aria-label="`${t('删除')} · ${group.Title}`" @click="deleteGroup(group)"><UiIcon name="delete"/></button>
+              </div>
+              <form v-if="editingGroupId===group.GroupId" class="inline-form rename-form" @submit.prevent="renameGroup(group)"><input v-model="editingGroupTitle" maxlength="100" :aria-label="t('分组名称')"><button class="icon-button" type="submit" :title="t('保存')" :aria-label="t('保存')"><UiIcon name="check"/></button><button class="icon-button" type="button" :title="t('取消')" :aria-label="t('取消')" @click="editingGroupId=''"><UiIcon name="close"/></button></form>
+            </header>
+            <div v-if="expandedGroup===group.GroupId" :id="`group-members-${group.GroupId}`" class="group-body">
+              <ul v-if="group.Users?.length" class="members"><li v-for="member in group.Users" :key="member.UserId"><span>{{member.Username||member.Email}}</span><span class="muted">{{member.Email}}</span><button v-if="owned(group)" class="icon-button danger" :title="t('移除')" :aria-label="`${t('移除')} ${member.Username||member.Email}`" @click="deleteUser(group,member)"><UiIcon name="close"/></button></li></ul>
+              <p v-else class="muted">{{t('暂无成员。')}}</p>
+              <form v-if="owned(group)" class="inline-form add-member" @submit.prevent="addUser(group)"><input v-model="addUserIdentities[group.GroupId]" type="text" autocomplete="off" autocapitalize="none" :spellcheck="false" :placeholder="t('已有用户的用户名或邮箱')" :aria-label="`${group.Title} · ${t('已有用户的用户名或邮箱')}`"><button>{{t('添加用户')}}</button></form>
+              <FeedbackMessage :feedback="feedback[`group:${group.GroupId}`]" />
+            </div>
+          </article>
+        </div>
+        <DialogRoot :open="groupDialogOpen" @update:open="value=>{if(!value)closeGroupDialog()}">
+          <DialogPortal>
+            <DialogOverlay class="dialog-overlay"/>
+            <DialogContent class="choice-dialog dialog-surface" :aria-label="t('新建分组')">
+              <DialogTitle as-child><h2>{{t('新建分组')}}</h2></DialogTitle>
+              <form @submit.prevent="addGroup">
+                <label>{{t('分组名称')}}<input v-model="newGroupTitle" maxlength="100" :aria-label="t('新分组名称')" required></label>
+                <FeedbackMessage :feedback="feedback.groups" />
+                <div class="choice-dialog-actions"><button type="button" @click="closeGroupDialog">{{t('取消')}}</button><button class="primary">{{t('创建')}}</button></div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </DialogRoot>
       </section>
       <AIProfiles v-if="aiConfigured" />
       <MCPServices v-if="mcpConfigured" />
@@ -215,5 +243,31 @@ async function deleteUser(group: Group, member: GroupUser) {
 .username-save { display: grid; place-items: center; flex: 0 0 44px; padding: 8px }
 label[for="account-username"] { margin-bottom: 8px }
 .inline-form, .actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }
-.group { padding: 1rem 0; border-top: 1px solid var(--border-soft) }.group header { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }.group h3 { margin: 0; margin-right: .25rem }.actions { margin-left: auto }.members { list-style: none; padding: 0; margin: .75rem 0 }.members li { display: flex; align-items: center; gap: .75rem; padding: .35rem 0 }.members .muted { flex: 1 }.danger { color: var(--danger) }
+.card-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap }
+.card-head h2 { margin: 0 }
+.card-head p { margin: 4px 0 0 }
+.card-head > button { margin-left: auto; flex: none }
+.group-list { margin-top: 6px }
+.group { border-bottom: 1px solid var(--border-soft) }
+.group:last-child { border-bottom: 0 }
+.group header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0 }
+.group-heading { margin: 0; font-size: 14px; font-weight: 600; min-width: 0 }
+.group-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; margin-left: -6px; border: 0; background: transparent; border-radius: var(--radius-sm); font: inherit; color: inherit; cursor: pointer; text-align: left }
+.group-toggle:hover { background: var(--surface-hover) }
+.group-toggle .ui-icon { width: 14px; height: 14px; color: var(--text-muted) }
+.group-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.group header > .muted { font-size: 11.5px }
+.actions { display: flex; align-items: center; gap: 2px; margin-left: auto }
+.actions .icon-button { min-width: 28px; padding: 4px; color: var(--text-muted) }
+.actions .icon-button:hover { color: var(--text) }
+.rename-form { flex: 1; min-width: 240px }
+.rename-form input { flex: 1; min-width: 0; height: 32px; padding: 0 9px; font-size: 13px }
+.group-body { padding: 0 0 10px 20px }
+.members { list-style: none; padding: 0; margin: 4px 0 8px }
+.members li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px }
+.members .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.members .icon-button { min-width: 26px; padding: 3px; color: var(--text-muted) }
+.members .icon-button:hover { color: var(--danger) }
+.add-member input { height: 32px; padding: 0 9px; font-size: 13px }
+.danger { color: var(--danger) }
 </style>

@@ -4,6 +4,7 @@ import {captureAIClient} from '../ai'
 import {language,formatDate} from '../i18n'
 import {errorMessage} from '../errors'
 import {confirmAction} from '../dialogs'
+import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),rows=ref<MCPService[]>([]),draft=ref<MCPService>(),credential=ref(''),clearCredential=ref(false),busy=ref(false),problem=ref(''),notice=ref(''),tools=ref<MCPTool[]>([]),policies=ref<MCPPolicy[]>([])
@@ -43,6 +44,7 @@ async function test(){
  try{const result=await client.request(`/admin/mcp/services/${draft.value.id}/test`,{version:draft.value.version});tools.value=result.Tools||[];notice.value=result.Authenticated?tr('连接成功，请确认允许使用的工具及风险。','Connected. Review permitted tools and their risks.'):tr('配置有效。个人服务需要用户提供凭据后才能验证连接。','Configuration valid. Users must supply their credentials to verify this personal service.')}
  catch(e){problem.value=errorMessage(e)}finally{try{await details();await load()}catch(e){if(!problem.value)problem.value=errorMessage(e)}busy.value=false}
 }
+function closeEditor(){draft.value=undefined;credential.value='';clearCredential.value=false}
 function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p={name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest};policies.value.push(p)}return p}
 async function savePolicies(){
  if(!draft.value||busy.value||dirty.value)return
@@ -52,33 +54,141 @@ async function savePolicies(){
 }
 </script>
 <template>
- <section class="card"><h2>{{tr('MCP 服务','MCP services')}}</h2><button @click="edit()">{{tr('添加服务','Add service')}}</button>
-  <table><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td><button :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td>{{s.enabled?tr('启用','Enabled'):tr('停用','Disabled')}}</td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
-  <div v-if="draft" class="mcp-editor" role="dialog" aria-modal="true" :aria-label="tr('MCP 服务配置','MCP service configuration')"><div class="mcp-panel"><form @submit.prevent="save">
-   <h3>{{tr('MCP 服务配置','MCP service configuration')}}</h3>
-   <fieldset :disabled="busy"><label>{{tr('名称','Name')}}<input v-model="draft.name" required maxlength="120"></label><label>{{tr('说明','Description')}}<textarea v-model="draft.description" maxlength="2000"/></label>
-    <label>{{tr('类型','Type')}}<select v-model="draft.mode" @change="credential='';clearCredential=false;if(draft.mode==='personal'&&draft.auth==='none')draft.auth='bearer'"><option value="public">{{tr('公共服务：管理员凭据','Public: administrator credential')}}</option><option value="personal">{{tr('个人服务：用户凭据','Personal: user credential')}}</option></select></label>
-    <label>{{tr('固定 MCP 地址','Fixed MCP endpoint')}}<input v-model="draft.endpoint" type="url" required maxlength="2048"></label>
-    <small>{{tr('支持公共 HTTPS 地址；内网服务须由部署配置 mcp.private_origins 允许。仅支持 Streamable HTTP。','Public HTTPS addresses are supported; private services must be permitted by mcp.private_origins. Streamable HTTP only.')}}</small>
-    <label>{{tr('认证方式','Authentication')}}<select v-model="draft.auth" @change="credential='';clearCredential=false"><option v-if="draft.mode==='public'" value="none">{{tr('无认证','None')}}</option><option value="bearer">Bearer Token</option><option value="header">API Key Header</option></select></label>
-    <label v-if="draft.auth==='header'">{{tr('请求头名称','Header name')}}<input v-model="draft.header" required placeholder="X-API-Key" maxlength="80"></label>
-    <template v-if="draft.mode==='public'&&draft.auth!=='none'"><label>{{tr('公共凭据（不回显，留空保留）','Public credential (never displayed; leave empty to retain)')}}<input v-model="credential" type="password" autocomplete="new-password" maxlength="16384"></label><label><input v-model="clearCredential" type="checkbox">{{tr('清除公共凭据（需同时停用）','Clear public credential (also disable service)')}}</label></template>
-    <template v-if="draft.mode==='personal'"><label>{{tr('凭据字段名称','Credential field label')}}<input v-model="draft.credentialLabel" maxlength="120"></label><label>{{tr('凭据获取说明','Credential instructions')}}<textarea v-model="draft.credentialHelp" maxlength="2000"/></label></template>
-    <label><input v-model="draft.enabled" type="checkbox">{{tr('全局启用','Globally enabled')}}</label>
-    <h4>{{tr('服务限额','Service limits')}}</h4><div class="service-controls"><label>{{tr('调用超时（秒）','Call timeout (seconds)')}}<input v-model.number="draft.timeoutSeconds" type="number" min="0" max="30" step="1" required></label><label>{{tr('服务并发上限','Service concurrency limit')}}<input v-model.number="draft.concurrency" type="number" min="0" max="128" step="1" required></label><label>{{tr('每日调用上限','Daily call limit')}}<input v-model.number="draft.dailyCalls" type="number" min="0" max="1000000" step="1" required></label></div><small>{{tr('0 表示继承部署默认值。超时可设为 5–30 秒；实际额度不会超过部署者设置的上限。','0 inherits deployment defaults. Timeout accepts 5–30 seconds. Effective quotas cannot exceed operator limits.')}}</small>
-   </fieldset>
-  <div v-if="draft.id"><p>{{checkLabel(draft.lastCheckStatus)}} <small v-if="draft.lastCheckedAt">{{formatDate(draft.lastCheckedAt)}}</small></p><p v-if="dirty">{{tr('请先保存配置，再测试连接或保存工具策略。','Save configuration changes before testing or saving tool policies.')}}</p><button type="button" :disabled="busy||dirty" @click="test">{{tr('测试连接／刷新工具','Test connection / refresh tools')}}</button>
-   <p v-if="draft.mode==='personal'">{{tr('每个用户以自己的凭据发现工具。未分类工具始终逐次确认。','Each user discovers tools using their own credential. Unclassified tools always require confirmation.')}}</p>
-   <template v-if="draft.mode==='personal'"><label><input v-model="restrictTools" type="checkbox" :disabled="busy||dirty">{{tr('仅允许下列勾选的工具','Allow only the checked tools below')}}</label><small>{{tr('未开启时允许用户发现的所有工具，明确禁用的名称除外。工具名必须完整匹配，不支持通配符。','Otherwise allow discovered tools except explicitly denied names. Names must match exactly; no wildcards.')}}</small><div class="personal-tool-add"><input v-model="newToolName" :disabled="busy||dirty" maxlength="128" :aria-label="tr('完整工具名','Exact tool name')" @keydown.enter.prevent="addPersonalRule"><button type="button" :disabled="busy||dirty" @click="addPersonalRule">{{tr('添加工具规则','Add tool rule')}}</button></div><div v-for="p in policies" :key="p.name" class="tool-policy"><label><input v-model="p.allowed" type="checkbox" :disabled="busy||dirty">{{p.name}}</label><button type="button" :disabled="busy||dirty" @click="policies=policies.filter(item=>item.name!==p.name)">{{tr('移除规则','Remove rule')}}</button></div></template>
-   <template v-else><div v-for="tool in tools" :key="tool.name" class="tool-policy"><label><input v-model="rule(tool).allowed" type="checkbox" :disabled="busy||dirty">{{tool.name}}</label><select v-model="rule(tool).risk" :disabled="busy||dirty"><option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option><option value="read">{{tr('已确认只读','Verified read-only')}}</option><option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option></select><details><summary>{{tr('说明及参数','Description and schema')}}</summary><p>{{tool.description}}</p><pre>{{JSON.stringify(tool.inputSchema,null,2)}}</pre></details></div></template>
-   <button v-if="tools.length||draft.mode==='personal'" type="button" :disabled="busy||dirty" @click="savePolicies">{{tr('保存工具策略','Save tool policies')}}</button>
-  </div><p v-if="notice" role="status">{{notice}}</p><p v-if="problem" class="error" role="alert">{{problem}}</p>
-   <div class="mcp-actions"><button v-if="draft.id" class="danger" type="button" :disabled="busy" @click="remove">{{tr('删除','Delete')}}</button><span/><button :disabled="busy">{{tr('保存','Save')}}</button><button type="button" :disabled="busy" @click="draft=undefined;credential=''">{{tr('取消','Cancel')}}</button></div>
-  </form>
-  </div></div><p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
+ <section class="card">
+  <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><button class="primary" @click="edit()">{{tr('添加服务','Add service')}}</button></div>
+  <table class="mcp-table"><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td><button class="row-link" :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td><span class="pill" :class="s.enabled?'on':'off'">{{s.enabled?tr('启用','Enabled'):tr('停用','Disabled')}}</span></td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
+  <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
+
+  <DialogRoot v-if="draft" :open="true" @update:open="value=>{if(!value&&!busy)closeEditor()}">
+   <DialogPortal>
+    <DialogOverlay class="dialog-overlay"/>
+    <DialogContent class="mcp-panel dialog-surface" :aria-label="tr('MCP 服务配置','MCP service configuration')">
+     <DialogTitle as-child><h2 class="mcp-title">{{tr('MCP 服务配置','MCP service configuration')}}</h2></DialogTitle>
+     <form class="mcp-form" @submit.prevent="save">
+      <div class="mcp-scroll">
+      <fieldset :disabled="busy" class="mcp-fields">
+       <section class="mcp-section">
+        <h3>{{tr('基本信息','Basics')}}</h3>
+        <div class="field-grid">
+         <label class="field">{{tr('名称','Name')}}<input v-model="draft.name" required maxlength="120"></label>
+         <label class="field">{{tr('类型','Type')}}<select v-model="draft.mode" @change="credential='';clearCredential=false;if(draft.mode==='personal'&&draft.auth==='none')draft.auth='bearer'"><option value="public">{{tr('公共服务：管理员凭据','Public: administrator credential')}}</option><option value="personal">{{tr('个人服务：用户凭据','Personal: user credential')}}</option></select></label>
+        </div>
+        <label class="field">{{tr('说明','Description')}}<textarea v-model="draft.description" maxlength="2000"/></label>
+        <label class="field">{{tr('固定 MCP 地址','Fixed MCP endpoint')}}<input v-model="draft.endpoint" type="url" required maxlength="2048" placeholder="https://mcp.example.com/mcp"></label>
+        <p class="field-help">{{tr('支持公共 HTTPS 地址；内网服务须由部署配置 mcp.private_origins 允许。仅支持 Streamable HTTP。','Public HTTPS addresses are supported; private services must be permitted by mcp.private_origins. Streamable HTTP only.')}}</p>
+       </section>
+
+       <section class="mcp-section">
+        <h3>{{tr('认证与凭据','Authentication')}}</h3>
+        <div class="field-grid">
+         <label class="field">{{tr('认证方式','Authentication')}}<select v-model="draft.auth" @change="credential='';clearCredential=false"><option v-if="draft.mode==='public'" value="none">{{tr('无认证','None')}}</option><option value="bearer">Bearer Token</option><option value="header">API Key Header</option></select></label>
+         <label v-if="draft.auth==='header'" class="field">{{tr('请求头名称','Header name')}}<input v-model="draft.header" required placeholder="X-API-Key" maxlength="80"></label>
+        </div>
+        <template v-if="draft.mode==='public'&&draft.auth!=='none'">
+         <label class="field">{{tr('公共凭据（不回显，留空保留）','Public credential (never displayed; leave empty to retain)')}}<input v-model="credential" type="password" autocomplete="new-password" maxlength="16384"></label>
+         <label class="check-row"><input v-model="clearCredential" type="checkbox">{{tr('清除公共凭据（需同时停用）','Clear public credential (also disable service)')}}</label>
+        </template>
+        <template v-if="draft.mode==='personal'">
+         <div class="field-grid">
+          <label class="field">{{tr('凭据字段名称','Credential field label')}}<input v-model="draft.credentialLabel" maxlength="120"></label>
+          <label class="field">{{tr('凭据获取说明','Credential instructions')}}<input v-model="draft.credentialHelp" maxlength="2000"></label>
+         </div>
+         <p class="field-help">{{tr('每位用户在自己的账号中使用此处描述的名称填写凭据。','Each user supplies the credential in their own account using this label.')}}</p>
+        </template>
+        <label class="check-row"><input v-model="draft.enabled" type="checkbox">{{tr('全局启用','Globally enabled')}}</label>
+       </section>
+
+       <section class="mcp-section">
+        <h3>{{tr('服务限额','Service limits')}}</h3>
+        <div class="field-grid three">
+         <label class="field">{{tr('调用超时（秒）','Call timeout (seconds)')}}<input v-model.number="draft.timeoutSeconds" type="number" min="0" max="30" step="1" required></label>
+         <label class="field">{{tr('服务并发上限','Service concurrency limit')}}<input v-model.number="draft.concurrency" type="number" min="0" max="128" step="1" required></label>
+         <label class="field">{{tr('每日调用上限','Daily call limit')}}<input v-model.number="draft.dailyCalls" type="number" min="0" max="1000000" step="1" required></label>
+        </div>
+        <p class="field-help">{{tr('0 表示继承部署默认值。超时可设为 5–30 秒；实际额度不会超过部署者设置的上限。','0 inherits deployment defaults. Timeout accepts 5–30 seconds. Effective quotas cannot exceed operator limits.')}}</p>
+       </section>
+
+       <section v-if="draft.id" class="mcp-section">
+        <h3>{{tr('连接与工具','Connection and tools')}}</h3>
+        <div class="status-row"><span class="pill" :class="draft.lastCheckStatus==='connected'?'on':'off'">{{checkLabel(draft.lastCheckStatus)}}</span><small v-if="draft.lastCheckedAt">{{formatDate(draft.lastCheckedAt)}}</small><button type="button" class="small-button" :disabled="busy||dirty" @click="test">{{tr('测试连接／刷新工具','Test connection / refresh tools')}}</button></div>
+        <p v-if="dirty" class="field-help">{{tr('请先保存配置，再测试连接或保存工具策略。','Save configuration changes before testing or saving tool policies.')}}</p>
+        <p v-if="draft.mode==='personal'" class="field-help">{{tr('每个用户以自己的凭据发现工具。未分类工具始终逐次确认。','Each user discovers tools using their own credential. Unclassified tools always require confirmation.')}}</p>
+        <template v-if="draft.mode==='personal'">
+         <label class="check-row"><input v-model="restrictTools" type="checkbox" :disabled="busy||dirty">{{tr('仅允许下列勾选的工具','Allow only the checked tools below')}}</label>
+         <p class="field-help">{{tr('未开启时允许用户发现的所有工具，明确禁用的名称除外。工具名必须完整匹配，不支持通配符。','Otherwise allow discovered tools except explicitly denied names. Names must match exactly; no wildcards.')}}</p>
+         <div class="tool-add"><input v-model="newToolName" :disabled="busy||dirty" maxlength="128" :aria-label="tr('完整工具名','Exact tool name')" :placeholder="tr('完整工具名','Exact tool name')" @keydown.enter.prevent="addPersonalRule"><button type="button" :disabled="busy||dirty" @click="addPersonalRule">{{tr('添加工具规则','Add tool rule')}}</button></div>
+         <ul class="tool-rules"><li v-for="p in policies" :key="p.name"><label class="check-row"><input v-model="p.allowed" type="checkbox" :disabled="busy||dirty">{{p.name}}</label><button type="button" class="small-button" :disabled="busy||dirty" @click="policies=policies.filter(item=>item.name!==p.name)">{{tr('移除规则','Remove rule')}}</button></li></ul>
+        </template>
+        <template v-else>
+         <div v-for="tool in tools" :key="tool.name" class="tool-policy"><div class="tool-head"><label class="check-row"><input v-model="rule(tool).allowed" type="checkbox" :disabled="busy||dirty">{{tool.name}}</label><select v-model="rule(tool).risk" :disabled="busy||dirty"><option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option><option value="read">{{tr('已确认只读','Verified read-only')}}</option><option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option></select></div><details><summary>{{tr('说明及参数','Description and schema')}}</summary><p>{{tool.description}}</p><pre>{{JSON.stringify(tool.inputSchema,null,2)}}</pre></details></div>
+        </template>
+        <button v-if="tools.length||draft.mode==='personal'" type="button" class="small-button" :disabled="busy||dirty" @click="savePolicies">{{tr('保存工具策略','Save tool policies')}}</button>
+       </section>
+      </fieldset>
+      </div>
+      <div class="mcp-messages"><p v-if="notice" role="status">{{notice}}</p><p v-if="problem" class="error" role="alert">{{problem}}</p></div>
+      <footer class="mcp-actions"><button v-if="draft.id" class="danger" type="button" :disabled="busy" @click="remove">{{tr('删除','Delete')}}</button><span class="spacer"/><button type="button" :disabled="busy" @click="closeEditor">{{tr('取消','Cancel')}}</button><button class="primary" :disabled="busy">{{tr('保存','Save')}}</button></footer>
+     </form>
+    </DialogContent>
+   </DialogPortal>
+  </DialogRoot>
  </section>
 </template>
 <style scoped>
-.mcp-editor{position:fixed;inset:0;background:var(--backdrop);z-index:100;display:grid;place-items:center;padding:24px}.mcp-panel{background:var(--surface);border-radius:var(--radius-lg);padding:24px;width:min(720px,100%);max-height:90vh;overflow:auto}.mcp-panel fieldset{padding:0;border:0}.mcp-actions{display:flex;gap:8px;margin:16px 0}.mcp-actions span{flex:1}.danger{color:var(--danger)}.tool-policy{padding:10px 0;border-top:1px solid var(--border)}.mcp-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.mcp-panel small{display:block}.mcp-panel label{display:block;margin:8px 0}
-.service-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.service-controls input{width:100%}.personal-tool-add{display:flex;gap:8px;margin-top:12px}.personal-tool-add input{flex:1;min-width:0}
+.card-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px }
+.card-head h2 { margin: 0 }
+.card-head p { margin: 4px 0 0 }
+.card-head > button { margin-left: auto; flex: none }
+.mcp-table { width: 100%; border-collapse: collapse; margin-top: 8px }
+.mcp-table th { font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border) }
+.mcp-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-soft); font-size: 13px; vertical-align: top }
+.mcp-table td small { display: block; color: var(--text-faint); font-size: 11px }
+.row-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--link); cursor: pointer; text-align: left }
+.row-link:hover { text-decoration: underline }
+.pill { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--radius-pill); font-size: 11px; white-space: nowrap }
+.pill.on { background: var(--success-soft); color: var(--success) }
+.pill.off { background: var(--surface-3); color: var(--text-2) }
+
+/* Configuration dialog: fixed header, scrolling body, pinned actions. */
+.mcp-panel { width: min(760px, calc(100vw - 32px)); max-height: 88vh; display: flex; flex-direction: column; padding: 0; overflow: hidden }
+.mcp-title { margin: 0; padding: 18px 24px 14px; font-size: 16px; border-bottom: 1px solid var(--border-soft) }
+.mcp-form { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+.mcp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 12px }
+.mcp-fields { margin: 0; padding: 0; border: 0; min-width: 0 }
+.mcp-section { padding: 10px 0 2px; border-top: 1px solid var(--border-soft) }
+.mcp-section:first-child { border-top: 0 }
+.mcp-section h3 { margin: 0 0 4px; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted) }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px }
+.field-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.field { display: grid; gap: 5px; margin: 8px 0; font-size: 12.5px; color: var(--text-2); min-width: 0 }
+.field input, .field select, .field textarea { width: 100% }
+.field textarea { min-height: 62px; resize: vertical }
+.field-help { margin: 2px 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--text-muted) }
+.check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; color: var(--text-2) }
+.check-row input { width: auto; margin: 0 }
+.status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px }
+.status-row small { color: var(--text-faint); font-size: 11px }
+.small-button { font-size: 12px; padding: 5px 9px }
+.tool-add { display: flex; gap: 8px; margin: 4px 0 8px }
+.tool-add input { flex: 1; min-width: 0; height: 32px; padding: 0 9px; font-size: 13px }
+.tool-rules { list-style: none; margin: 0 0 8px; padding: 0 }
+.tool-rules li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border-soft) }
+.tool-rules li .check-row { flex: 1; min-width: 0; margin: 6px 0 }
+.tool-policy { border-top: 1px solid var(--border-soft); padding: 6px 0 }
+.tool-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.tool-head .check-row { flex: 1; min-width: 0; margin: 4px 0 }
+.tool-head select { width: auto; min-width: 180px }
+.tool-policy details { margin-top: 4px }
+.tool-policy summary { cursor: pointer; font-size: 11.5px; color: var(--text-muted) }
+.tool-policy pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; background: var(--surface-sunken); padding: 8px; border-radius: var(--radius-sm) }
+.mcp-messages { padding: 6px 24px; background: var(--surface) }
+.mcp-messages p { margin: 8px 0 0 }
+.mcp-actions { display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--border); background: var(--surface-2) }
+.mcp-actions .spacer { flex: 1 }
+.danger { color: var(--danger) }
+@media (max-width: 700px) {
+  .field-grid, .field-grid.three { grid-template-columns: minmax(0, 1fr) }
+  .mcp-panel { width: calc(100vw - 16px); max-height: 92vh }
+  .mcp-title, .mcp-scroll, .mcp-actions, .mcp-messages { padding-left: 16px; padding-right: 16px }
+}
 </style>

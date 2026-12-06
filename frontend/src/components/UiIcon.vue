@@ -33,7 +33,7 @@ const paths:Record<string,string>={
   lock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4',
   unlock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0',
   warning:'M12 3.6L21.5 20h-19z M12 9v5 M12 16.8v.2',
-  markdown:'M4 6v12 M4 6l3.5 6L11 6v12 M17 6v9 M14 12l3 3 3-3',
+  markdown:'M4 6v12 M4 6l3.5 6L11 6v12 M17 10v8 M13 14h8',
   folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   'file-text':'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   tag:'M4 10.5V5h5.5l9 9-5.5 5.5z M7.5 8a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1',

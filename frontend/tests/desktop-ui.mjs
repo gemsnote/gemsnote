@@ -155,7 +155,7 @@ try {
     expect(await email.evaluate(input => input.validationMessage)).toBe('')
 
     // Confirmation labels and title must be app-localized, with no WebView dialog.
-    const deleteGroup = page.getByRole('button', { name: chinese ? '删除' : 'Delete', exact: true })
+    const deleteGroup = page.locator('.group').getByRole('button', { name: chinese ? /^删除 · / : /^Delete · / })
     await deleteGroup.click()
     await dialog.getByRole('button', { name: chinese ? '取消' : 'Cancel', exact: true }).click()
     expect(deletedCount).toBe(0)
