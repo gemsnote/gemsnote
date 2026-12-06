@@ -2,11 +2,63 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
 )
+
+func TestPublicHTTPSPolicyDoesNotRelaxAIOrigins(t *testing.T) {
+	p := OutboundPolicy{AllowPublicHTTPS: true}
+	for _, raw := range []string{"https://mcp.example/mcp", "https://other.example:8443/path"} {
+		if _, private, err := p.Validate(raw); err != nil || private {
+			t.Fatalf("public HTTPS endpoint rejected: %s private=%v err=%v", raw, private, err)
+		}
+		if _, _, err := (OutboundPolicy{}).Validate(raw); err != ErrEndpoint {
+			t.Fatal("default AI policy no longer requires an origin allowlist", raw, err)
+		}
+	}
+	for _, raw := range []string{"http://mcp.example/mcp", "https://secret@mcp.example/mcp", "https://mcp.example/mcp?key=secret", "https://mcp.example/mcp#fragment"} {
+		if _, _, err := p.Validate(raw); err != ErrEndpoint {
+			t.Fatal("unsafe public endpoint accepted", raw, err)
+		}
+	}
+	p.PrivateOrigins = []string{"http://internal.example:8080"}
+	if _, private, err := p.Validate("http://internal.example:8080/mcp"); err != nil || !private {
+		t.Fatal("explicit private origin rejected", private, err)
+	}
+}
+
+func TestPublicHTTPSStillRejectsPrivateAndMixedDNS(t *testing.T) {
+	for _, address := range []string{"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "::1", "::ffff:127.0.0.1", "fd00::1", "169.254.169.254", "100.100.100.200", "fd00:ec2::254", "198.18.0.1", "100.64.0.1"} {
+		t.Run(address, func(t *testing.T) {
+			for _, mixed := range []bool{false, true} {
+				p := OutboundPolicy{AllowPublicHTTPS: true, Lookup: func(context.Context, string) ([]netip.Addr, error) {
+					ips := []netip.Addr{netip.MustParseAddr(address)}
+					if mixed {
+						ips = append([]netip.Addr{netip.MustParseAddr("8.8.8.8")}, ips...)
+					}
+					return ips, nil
+				}}
+				client, err := p.Client("https://mcp.example/mcp")
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Exercise the actual dial policy without sending a network request.
+				transport := client.Transport.(*http.Transport)
+				conn, err := transport.DialContext(context.Background(), "tcp", "mcp.example:443")
+				if conn != nil {
+					conn.Close()
+				}
+				client.CloseIdleConnections()
+				if !errors.Is(err, ErrEndpoint) {
+					t.Fatalf("unsafe DNS accepted: mixed=%v err=%v", mixed, err)
+				}
+			}
+		})
+	}
+}
 
 func TestOutboundRejectsUnapprovedOrigins(t *testing.T) {
 	p := OutboundPolicy{Origins: []string{"https://models.example"}}

@@ -86,6 +86,18 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
         assert response.status==413 and json.loads(response.read())=={'Ok':False,'Msg':'mcpLimitExceeded'},'chunked request bypassed MCP input bound'
     finally:conn.close()
     assert api("/api2/admin/mcp/services",token=admin)["Services"]==[]
+    # No MCP feature switch or public origin allowlist is configured. Only an
+    # administrator may register public HTTPS endpoints; saving makes no call.
+    public_input={"name":"Public HTTPS without allowlist","mode":"public","auth":"none","endpoint":"https://mcp.example/mcp","enabled":True}
+    assert request("/api2/admin/mcp/services",public_input,token=other)[0]==403
+    unrestricted=api("/api2/admin/mcp/services",public_input,token=admin)["Service"]
+    patch={**unrestricted,"endpoint":"https://another.example:8443/mcp"}
+    assert request(f"/api2/admin/mcp/services/{unrestricted['id']}",patch,method="PATCH",token=other)[0]==403
+    unrestricted=api(f"/api2/admin/mcp/services/{unrestricted['id']}",patch,method="PATCH",token=admin)["Service"]
+    api(f"/api2/admin/mcp/services/{unrestricted['id']}",{"version":unrestricted["version"]},method="DELETE",token=admin)
+    for endpoint in ("http://mcp.example/mcp","https://mcp.example/mcp?token=secret","https://secret@mcp.example/mcp"):
+        assert request("/api2/admin/mcp/services",{**public_input,"endpoint":endpoint},token=admin)[0]==400
+    assert fixture.calls==[],"saving a public address executed a remote tool"
     public = api("/api2/admin/mcp/services", {"name": "Fixture public", "mode": "public", "auth": "bearer", "endpoint": fixture.origin, "credential": "fixture-public", "enabled": True}, token=admin)["Service"]
     service = public["id"]
     assert "credential" not in public

@@ -398,7 +398,7 @@ def main():
                    "GEMSNOTE_AI_LIMITS": "", "GEMSNOTE_AI_ATTACHMENT_ORIGINS": "https://old-notes.example:2443",
                    "GEMSNOTE_DB_URL": f"postgres://ai_test:ai_test@127.0.0.1:{pg_port}/ai_test?sslmode=disable",
                    "GEMSNOTE_MAIL_REDIS_URL": f"redis://127.0.0.1:{redis_port}/0", "GEMSNOTE_DATABASE_DIR": str(root / "database")}
-            env.update({"GEMSNOTE_MCP_ENABLED": "true" if mcp_fixture else "false", "GEMSNOTE_MCP_ORIGINS": "", "GEMSNOTE_MCP_PRIVATE_ORIGINS": mcp_fixture.origin if mcp_fixture else ""})
+            env.update({"GEMSNOTE_MCP_PRIVATE_ORIGINS": mcp_fixture.origin if mcp_fixture else ""})
             if go_race_test:
                 # Bind owned containers to the exact DSNs required by the Go
                 # safety guards. Never count skipped integration tests as run.
@@ -505,7 +505,7 @@ def main():
                     containers.append(name)
                     fixture_env = {name: process_env[name] for name in (
                         "GEMSNOTE_AI_ENABLED", "GEMSNOTE_AI_KEYS", "GEMSNOTE_AI_ACTIVE_KEY", "GEMSNOTE_AI_ORIGINS",
-                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_LIMITS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL", "GEMSNOTE_MCP_ENABLED", "GEMSNOTE_MCP_ORIGINS", "GEMSNOTE_MCP_PRIVATE_ORIGINS")}
+                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_LIMITS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL", "GEMSNOTE_MCP_PRIVATE_ORIGINS")}
                     fixture_env["GEMSNOTE_DATABASE_DIR"] = "/opt/gemsnote/database"
                     env_file = temp / ("container-"+secrets.token_hex(4)+".env")
                     env_file.write_text("".join(f"{key}={value}\n" for key, value in fixture_env.items()))

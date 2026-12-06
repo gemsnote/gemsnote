@@ -9,7 +9,12 @@ import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
 
 const roleBusy=ref(false)
-const mcpConfigured=ref(false)
+const mcpConfigured=ref(false),mcpChecking=ref(false),mcpError=ref('')
+async function checkMCP(){
+ if(mcpChecking.value)return
+ mcpChecking.value=true;mcpError.value=''
+ try{const bootstrap=await request('/web/bootstrap');mcpConfigured.value=bootstrap.MCP?.Configured===true}catch(error){mcpError.value=errorMessage(error)}finally{mcpChecking.value=false}
+}
 const data = ref<any>({ Users: [], Settings: {} })
 const router = useRouter()
 const user = ref<any>({})
@@ -55,7 +60,10 @@ async function saveSettings(){
  finally{settingsSaving.value=false}
 }
 
-const creating = ref(false)
+const creating = ref(false), createError=ref('')
+const newUserDialog=ref<HTMLDialogElement>()
+function openUserDialog(){username.value='';email.value='';createError.value='';newUserDialog.value?.showModal()}
+function closeUserDialog(){if(creating.value)return;newUserDialog.value?.close();username.value='';email.value='';createError.value=''}
 const created = ref<{username:string;email:string;userId:string;taskId:string;state:string;error:string}|null>(null)
 let mailTimer:ReturnType<typeof setTimeout>|undefined
 const mailAbort=new AbortController()
@@ -73,17 +81,17 @@ async function checkInvitation() {
 }
 async function createUser() {
  if(creating.value)return
- creating.value=true
+ creating.value=true;createError.value=''
  try {
   const name=username.value.trim(),address=email.value.trim()
   const result=await request('/web/adminRegister',{username:name,email:address})
   clearTimeout(mailTimer)
   created.value={username:name,email:address,userId:result.UserId,taskId:result.TaskId,state:result.MailError?'failed':'queued',error:result.MailError?errorMessage(result.MailError):''}
-  username.value='';email.value=''
+  username.value='';email.value='';newUserDialog.value?.close()
   message.value=t('用户已创建，请用户通过验证邮件设置密码。')
   if(result.TaskId)mailTimer=setTimeout(checkInvitation,1000)
   await load()
- }catch(error){message.value=errorMessage(error)}
+ }catch(error){createError.value=errorMessage(error)}
  finally{creating.value=false}
 }
 
@@ -119,9 +127,11 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
 
 <template>
   <div class="shell settings-shell"><Navigation admin :user="user" back-only/><main class="settings">
-    <h1>{{t('系统管理')}}</h1><p role="status">{{ message }}</p>
-    <section class="card"><h2>{{t('用户管理')}}</h2>
-      <form class="inline" @submit.prevent="page=1;load()"><input v-model="keywords" :placeholder="t('搜索用户')"><button>{{t('搜索')}}</button></form>
+    <h1>{{t('系统管理')}}</h1>
+    <nav class="admin-sections" :aria-label="t('管理页面导航')"><a href="#user-management">{{t('用户管理')}}</a><a href="#site-settings">{{t('站点与邮件')}}</a><a href="#mcp-settings">{{t('MCP 服务')}}</a></nav>
+    <p role="status">{{ message }}</p>
+    <section id="user-management" class="card"><h2>{{t('用户管理')}}</h2>
+      <form class="user-search" role="search" @submit.prevent="page=1;load()"><input v-model="keywords" :placeholder="t('搜索用户')" :aria-label="t('搜索用户')"><button type="submit">{{t('搜索')}}</button></form>
       <table><thead><tr><th>{{t('用户名')}}</th><th>{{t('邮箱')}}</th><th>{{t('角色')}}</th><th>{{t('状态')}}</th><th>{{t('操作')}}</th></tr></thead><tbody>
         <tr v-for="u in data.Users" :key="u.UserId">
           <td>{{u.Username}}</td><td>{{u.Email}}<small v-if="u.Verified" class="email-state">{{t('邮箱已验证')}}</small><button v-else type="button" class="email-state email-link" :disabled="resendBusy||u.Flag==='D'||['queued','sending'].includes(verification[u.UserId]?.state)" :title="t('重发验证邮件')" @click="resendVerification(u)">{{t('邮箱未验证')}}</button>
@@ -134,16 +144,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
         </tr>
       </tbody></table>
       <div class="inline"><button :disabled="page===1" @click="page--;load()">{{t('上一页')}}</button><span>{{page}}</span><button :disabled="data.Users.length<20" @click="page++;load()">{{t('下一页')}}</button></div>
-      <form v-if="resetId" class="inline" @submit.prevent="action('/web/adminResetPwd',{userId:resetId,pwd:resetPwd})"><label>{{t('新密码')}}<input v-model="resetPwd" type="password" required></label><button>{{t('确认重置')}}</button><button type="button" @click="resetId=''">{{t('取消')}}</button></form>
-    </section>
-    <section class="card"><h2>{{t('添加用户（管理）')}}</h2>
-      <form @submit.prevent="createUser">
-        <label>{{t('用户名')}}<input v-model.trim="username" required minlength="4" pattern="[A-Za-z0-9_\-]+" autocomplete="off" :disabled="creating"></label>
-        <small>{{t('用户名至少4位，只能包含字母、数字、下划线和连字符')}}</small>
-        <label>{{t('邮箱')}}<input v-model.trim="email" type="email" required :disabled="creating"></label>
-        <small class="invitation-help">{{t('用户验证邮箱后自行设置密码，无需管理员指定密码。')}}</small>
-        <button class="create-user-button" :disabled="creating">{{t('创建用户')}}</button>
-      </form>
+      <div class="user-list-actions"><button type="button" @click="openUserDialog">{{t('添加用户')}}</button></div>
       <div v-if="created" class="created-invitation" role="status">
         <p>{{created.username}} · {{created.email}}</p>
         <p v-if="created.state==='queued'||created.state==='sending'">{{t('验证邮件正在发送，请稍候。')}}</p>
@@ -151,8 +152,9 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
         <template v-else-if="created.state==='failed'"><p class="error">{{t('账号已创建，但验证邮件发送失败。')}} {{t(created.error)}}</p><p>{{t('请检查邮件配置。用户可通过登录页的找回密码重新获取链接，无需重复创建账号。')}}</p></template>
         <button type="button" @click="dismissInvitation">{{t('关闭')}}</button>
       </div>
+      <form v-if="resetId" class="inline" @submit.prevent="action('/web/adminResetPwd',{userId:resetId,pwd:resetPwd})"><label>{{t('新密码')}}<input v-model="resetPwd" type="password" required></label><button>{{t('确认重置')}}</button><button type="button" @click="resetId=''">{{t('取消')}}</button></form>
     </section>
-    <section class="card"><h2>{{t('站点与邮件')}}</h2><form @submit.prevent="saveSettings" @input="settingsResult='';settingsError=''" :aria-busy="settingsSaving"><fieldset class="settings-fields" :disabled="settingsSaving">
+    <section id="site-settings" class="card"><h2>{{t('站点与邮件')}}</h2><form @submit.prevent="saveSettings" @input="settingsResult='';settingsError=''" :aria-busy="settingsSaving"><fieldset class="settings-fields" :disabled="settingsSaving">
       <label>{{t('站点 URL')}}<input v-model="data.Settings.siteUrl" type="url"></label>
       <label>{{t('邮件服务器')}}<input v-model="data.Settings.emailHost"></label><label>{{t('邮件端口')}}<input v-model="data.Settings.emailPort"></label>
       <label>{{t('邮件账号')}}<input v-model="data.Settings.emailUsername"></label><label>{{t('邮件密码')}}<input v-model="data.Settings.emailPassword" type="password" :placeholder="t('留空保持原值')"></label>
@@ -166,11 +168,39 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
       <p v-if="settingsResult" role="status" class="settings-saved">{{t(settingsResult)}}</p>
       <p v-if="settingsError" role="alert" class="error">{{t('设置保存失败')}}：{{settingsError}}</p>
     </form></section>
-    <MCPAdmin v-if="mcpConfigured" />
+    <MCPAdmin v-if="mcpConfigured" id="mcp-settings" />
+    <section v-else id="mcp-settings" class="card mcp-setup" aria-labelledby="mcp-heading">
+      <h2 id="mcp-heading">{{t('MCP 服务')}}</h2>
+      <p role="status">{{t('MCP 服务端配置尚未就绪。')}}</p>
+      <p>{{t('MCP 默认启用。请配置加密主密钥、PostgreSQL 和 Redis，重启服务后重新检查。公共 HTTPS 服务可直接添加，内网服务需配置 mcp.private_origins。')}}</p>
+      <div class="mcp-setup-actions"><a href="https://github.com/gemsnote/gemsnote/blob/main/docs/development/MCP.md" target="_blank" rel="noopener noreferrer">{{t('查看 MCP 部署配置')}}</a><button type="button" :disabled="mcpChecking" @click="checkMCP">{{t(mcpChecking?'正在检查…':'重新检查')}}</button></div>
+      <p v-if="mcpError" role="alert" class="error">{{mcpError}}</p>
+    </section>
+    <dialog ref="newUserDialog" class="dialog new-user-dialog" aria-labelledby="new-user-title" @cancel.prevent="closeUserDialog">
+      <h2 id="new-user-title">{{t('添加用户')}}</h2>
+      <form @submit.prevent="createUser" :aria-busy="creating">
+        <label>{{t('用户名')}}<input v-model.trim="username" required minlength="4" pattern="[A-Za-z0-9_\-]+" autocomplete="off" :disabled="creating" autofocus></label>
+        <small>{{t('用户名至少4位，只能包含字母、数字、下划线和连字符')}}</small>
+        <label>{{t('邮箱')}}<input v-model.trim="email" type="email" required :disabled="creating"></label>
+        <small class="invitation-help">{{t('用户验证邮箱后自行设置密码，无需管理员指定密码。')}}</small>
+        <p v-if="createError" role="alert" class="error">{{createError}}</p>
+        <div class="dialog-actions"><button type="button" :disabled="creating" @click="closeUserDialog">{{t('取消')}}</button><button class="primary" :disabled="creating">{{t('创建用户')}}</button></div>
+      </form>
+    </dialog>
   </main></div>
 </template>
 
 <style scoped>
+.admin-sections{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:16px}
+.user-search{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap}
+.user-search input{flex:1;width:0;min-width:0}
+.user-search button{flex:none;white-space:nowrap}
+.user-list-actions{margin-top:16px}
+.new-user-dialog{border:0;box-shadow:0 12px 48px #172e3233}
+.new-user-dialog::backdrop{background:#172e3260}
+.dialog-actions,.mcp-setup-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:18px}
+.mcp-setup-actions{justify-content:space-between;flex-wrap:wrap}
+.card{scroll-margin-top:16px}
 .settings-fields{border:0;padding:0;margin:0;min-width:0}
 .settings-saved{color:#176b46;background:#e4f2e6;border-radius:6px;padding:10px;margin-bottom:0}
 .email-state{display:block;margin-top:4px;overflow-wrap:anywhere}
@@ -181,5 +211,4 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(boots
 .status-toggle.is-disabled{color:#c53030}
 .status-toggle svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .invitation-help{display:block;margin-top:6px}
-.create-user-button{display:block;margin-top:12px}
 </style>

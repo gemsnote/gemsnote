@@ -11,12 +11,14 @@ try{
   const page=await browser.newPage({locale:language})
   await page.addInitScript(lang=>localStorage.setItem('gemsnote:language',lang),language)
   const users=[{UserId:'self',Username:'current-admin',Email:'self@example.test',Role:'admin',Flag:'A',Verified:true},{UserId:'other',Username:'other-user',Email:'other@example.test',Role:'user',Flag:'A'}]
-  let changes=0,flagChanges=0,createdUser=null,failRole=false,resends=0,failResend=false,failSettings=false,releaseSave
+  let changes=0,flagChanges=0,createdUser=null,failRole=false,resends=0,failResend=false,failSettings=false,releaseSave,mcpReady=false,mcpReads=0,failCreate=false,createCount=0
+  const searches=[]
   await page.route('**/api2/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname
    let data={Ok:true}
-   if(path==='/api2/bootstrap')data={User:users[0],IsAdmin:true}
-   if(path==='/api2/admin/data')data={Users:users,Settings:{}}
+   if(path==='/api2/bootstrap')data={User:users[0],IsAdmin:true,MCP:{Configured:mcpReady}}
+   if(path==='/api2/admin/data'){searches.push(req.postDataJSON());data={Users:users,Settings:{}}}
+   if(path==='/api2/admin/mcp/services'){mcpReads++;data={Ok:true,Services:[]}}
    if(path==='/api2/web/adminSettings'){
     await new Promise(resolve=>releaseSave=resolve)
     data=failSettings?{Ok:false,Msg:'noAuth'}:{Ok:true}
@@ -28,6 +30,7 @@ try{
     users[1].Role=params.role;changes++
    }
    if(path==='/api2/web/adminRegister'){
+    createCount++;if(failCreate){await route.fulfill({json:{Ok:false,Msg:'noAuth'}});return}
     expect(req.headers()['accept-language']).toBe(language)
     createdUser=Object.fromEntries(new URLSearchParams(req.postData()))
     expect(createdUser.username).toBe('new-user');expect(createdUser.email).toBe('new@example.test');expect(createdUser.pwd).toBeUndefined()
@@ -49,6 +52,27 @@ try{
   })
   await page.goto(base+'/admin')
   const label=(zh,en)=>language==='zh-CN'?zh:en
+  // The search action stays beside the input even on a narrow viewport.
+  const search=page.getByRole('search'),searchInput=search.getByRole('textbox'),searchButton=search.getByRole('button',{name:label('搜索','Search'),exact:true})
+  for(const width of [1280,640]){
+   await page.setViewportSize({width,height:900})
+   const inputBox=await searchInput.boundingBox(),buttonBox=await searchButton.boundingBox()
+   expect(Math.abs(inputBox.y-buttonBox.y)).toBeLessThan(2)
+   expect(buttonBox.x).toBeGreaterThanOrEqual(inputBox.x+inputBox.width)
+  }
+  await page.setViewportSize({width:1280,height:900})
+  await searchInput.fill('other');await searchButton.click();await expect.poll(()=>searches.at(-1)?.keywords).toBe('other')
+  await searchInput.fill('');await searchInput.press('Enter');await expect.poll(()=>searches.at(-1)?.keywords).toBe('')
+  // Unconfigured MCP remains discoverable without issuing rejected admin requests.
+  await page.getByRole('navigation',{name:label('管理页面导航','Administration sections')}).getByRole('link',{name:label('MCP 服务','MCP services'),exact:true}).click()
+  const mcp=page.locator('#mcp-settings')
+  await expect(mcp.getByRole('status')).toContainText(label('MCP 服务端配置尚未就绪','The MCP server configuration is not ready'))
+  await expect(mcp).toContainText(label('MCP 默认启用','MCP is enabled by default'))
+  await expect(mcp).toContainText('mcp.private_origins');expect(mcpReads).toBe(0)
+  await mcp.getByRole('button',{name:label('重新检查','Check again'),exact:true}).click()
+  await expect(mcp.getByRole('button')).toBeEnabled();expect(mcpReads).toBe(0)
+  mcpReady=true;await mcp.getByRole('button',{name:label('重新检查','Check again'),exact:true}).click()
+  await expect(mcp.getByRole('button',{name:label('添加服务','Add service'),exact:true})).toBeVisible();expect(mcpReads).toBe(1)
   const self=page.getByRole('row').filter({hasText:'current-admin'})
   await expect(self.getByRole('combobox')).toBeDisabled()
   await expect(self.getByRole('combobox')).toHaveValue('admin')
@@ -90,13 +114,24 @@ try{
   await expect(other.getByRole('status')).toContainText(label('无法连接邮件任务队列','The mail queue is unavailable'))
   await expect(resend).toBeEnabled()
 
-  const form=page.locator('form').filter({has:page.getByRole('button',{name:label('创建用户','Create user'),exact:true})})
-  await expect(form.locator('input')).toHaveCount(2)
+  const addUser=page.getByRole('button',{name:label('添加用户','Add user'),exact:true})
+  const dialog=page.getByRole('dialog',{name:label('添加用户','Add user'),exact:true})
+  await expect(dialog).not.toBeVisible()
+  await addUser.click();await expect(dialog).toBeVisible()
+  await dialog.getByLabel(label('用户名','Username'),{exact:true}).fill('cancelled-user')
+  await dialog.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
+  await expect(dialog).not.toBeVisible();expect(createCount).toBe(0)
+  await addUser.click();await expect(dialog.getByLabel(label('用户名','Username'),{exact:true})).toHaveValue('')
+  const form=dialog.locator('form');await expect(form.locator('input')).toHaveCount(2)
   await form.getByLabel(label('用户名','Username'),{exact:true}).fill('new-user')
   await form.getByLabel(label('邮箱','Email'),{exact:true}).fill('new@example.test')
-  await form.getByRole('button',{name:label('创建用户','Create user'),exact:true}).click()
+  failCreate=true;await form.getByRole('button',{name:label('创建用户','Create user'),exact:true}).click()
+  await expect(form.getByRole('alert')).toBeVisible();await expect(dialog).toBeVisible()
+  await expect(form.getByLabel(label('用户名','Username'),{exact:true})).toHaveValue('new-user')
+  failCreate=false;await form.getByRole('button',{name:label('创建用户','Create user'),exact:true}).click()
+  await expect(dialog).not.toBeVisible()
   await expect(page.getByText(label('验证邮件已发送，请用户点击链接验证邮箱并设置密码。','Verification email sent. Ask the user to verify their email and set a password using the link.'),{exact:true})).toBeVisible()
-  await expect(form.getByLabel(label('用户名','Username'),{exact:true})).toHaveValue('')
+  expect(createCount).toBe(2)
   const settings=page.locator('form').filter({has:page.getByLabel(label('邮件服务器','Mail server'),{exact:true})})
   await settings.getByLabel(label('邮件密码','Mail password'),{exact:true}).fill('temporary-test-password')
   await settings.getByRole('button',{name:label('保存设置','Save settings'),exact:true}).click()

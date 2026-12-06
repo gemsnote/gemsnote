@@ -21,7 +21,7 @@
 | 配置、凭据、策略和账号撤销生效 | `TestAdmissionAndRevocationFailClosed`、SDK 执行前检查测试 | 接收调用与发现后再次授权；用户、会话、服务、连接、个人凭据和策略撤销均停止等待；删除服务拒绝后续调用 |
 | 写操作超时、重复、取消不自动重放 | `TestPublicApprovalAndDurableIdempotency`、`TestCancelAndUnknownResultNeverReplay`；真实 HTTP 取消；浏览器响应丢失测试 | 用户内 ID + 参数／版本摘要；重复 ID 换参数 409；结果未知不重试；刷新后查询已有结果；未核对前不重放消息 |
 | 取消不被误称为业务回滚 | 持久 receipt、`Store.Cancel` 及助手提示 | HTTP 返回 `stopRequested`；跨实例读取取消标记；结果未知保持未知，不保证第三方撤销 |
-| 出站范围不由用户或模型决定 | `HTTPRemote`、复用的 `ai.OutboundPolicy`；`TestHTTPResponseLimitsAndRedirects`、AI 出站测试 | 独立 origin 白名单、DNS 校验与固定 IP、固定 URL、禁重定向、不使用环境代理、系统头与控制字符拒绝 |
+| 出站范围不由普通用户或模型决定 | `HTTPRemote`、复用的 `ai.OutboundPolicy`；`TestHTTPResponseLimitsAndRedirects`、AI 出站测试 | 管理员配置公共 HTTPS 地址，内网需独立 origin 授权；DNS 校验与固定 IP、固定 URL、禁重定向、不使用环境代理、系统头与控制字符拒绝 |
 | 限额与超时真实执行 | `scripts/test-mcp.sh`、`TestMCPSharedAdmission`、`TestPerServiceExecutionDeadline`、`TestSelectedServiceLimitSurvivesGlobalToggle` | Redis 用户／服务两级原子额度、服务上限不能扩大部署额度、Redis 故障拒绝调用、每服务超时、全局停用再启用不会突破用户已选 20 服务上限 |
 | 不可信 schema 和大响应有界 | `schema_validation.go`、协议测试、真实 HTTP 大请求 | 外部／动态／循环 schema 拒绝；正则长度、重复展开及长字符串计算预算有界；响应头、解压后响应及多页目录总量有界；普通及 chunked 入站请求在 Revel 解析前限制；文本截断保留 UTF-8 且明确标记；不抓取资源链接与图片 |
 | 参数数值不改变目标记录，校验计算量有界 | `TestArgumentsPreserveNumbersWithoutUnboundedExponents`、`TestHTTPCallPreservesExactNumericArguments`、`TestValidationWorkBoundIncludesBooleanBranches` 与前端数值测试 | 64 位整数／高精度小数在实际 RPC 中保持原值；精确 const 校验；极端指数、schema/数据组合爆炸和浏览器不安全整数拒绝 |
@@ -29,6 +29,8 @@
 | 文档、路由和响应一致 | `MCP_OPENAPI.yaml`、`scripts/test-ai.py` 的合同校验 | 全部 14 个 HTTP 动作均有实际成功响应验证，同时验证观察到的 400/401/403/404/409/413/429/502 错误；维护者新增动作必须同步测试 |
 
 自动化命令见 [MCP 配置与接口](MCP.md#限制与验证)。CI 已加入隔离存储测试、MCP 管理／账户浏览器测试和真实 HTTP／客户端链路。普通笔记及原 AI 流程仍需随这些检查一起回归，不能只跑新增包后就认定服务端无回归。
+
+2026-12-06 默认启用调整已通过源码回归：无需开关或公共地址白名单即可通过真实 API2 添加、修改公共 HTTPS 服务，普通用户仍无管理权限。`TestPublicHTTPSPolicyDoesNotRelaxAIOrigins`、`TestPublicHTTPSStillRejectsPrivateAndMixedDNS` 覆盖 AI 白名单不变、HTTP／URL 凭据拒绝、内网及混合 DNS 拒绝。服务端相关包、一次性 PostgreSQL/Redis MCP race 测试、全部 14 个 MCP HTTP 动作与原 AI HTTP 回归均通过；前端 141 项单元测试、构建及中英文管理页／MCP 浏览器回归通过。本轮未重建下述旧验证镜像，也未调用实际第三方 MCP。
 
 ## 本地容器验证
 
@@ -50,7 +52,7 @@ python3 scripts/test-ai.py
 
 按维护者后续要求，已继续原生客户端接入。以下清单作为三端人工试用建议，不再阻止客户端开发；请使用测试账号和测试 MCP 服务：
 
-1. 根据 [部署配置](MCP.md#部署配置)启用 MCP，配置独立 origin 白名单和加密主密钥，确认 Redis 可用，再构建／启动包含本次代码的服务。助手试用前，当前账号需已有可用的 AI 模型配置；模型凭据与 MCP 凭据互相独立。
+1. 根据 [部署配置](MCP.md#部署配置)配置加密主密钥并确认 Redis 可用，再构建／启动包含本次代码的服务；MCP 默认启用，公共 HTTPS 服务可直接添加，内网服务需显式授权。助手试用前，当前账号需已有可用的 AI 模型配置；模型凭据与 MCP 凭据互相独立。
 2. 管理端分别创建一个公共服务和一个个人服务。公共服务测试并批准工具；个人服务不得显示成管理员已认证。
 3. 两个账号分别启用公共服务，并为个人服务输入自己的凭据，确认看到的数据属于各自账号。
 4. 助手选择「每次询问／授权只读／完全授权」；验证只读、未知和有副作用工具的确认行为。可先使用无副作用的测试工具。

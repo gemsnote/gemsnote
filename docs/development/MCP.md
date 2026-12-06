@@ -8,11 +8,9 @@
 
 服务端需要 PostgreSQL、Redis 及 Go 1.25+。官方 Go MCP SDK 固定为 `v1.7.0`，网关参数使用 [JSON Schema v6](https://github.com/santhosh-tekuri/jsonschema/tree/v6.0.2) `v6.0.2` 验证，禁用外部资源加载并固定默认 Draft 2020-12。启动时通过独立迁移 `mcp-services-and-calls`、`mcp-service-controls` 建表和补齐控制字段；无需手工执行 SQL，曾运行第一版开发网关的数据库也能补齐字段。
 
-在实际使用的 `app.conf` 公共配置段中设置：
+MCP 默认启用，无需功能开关。管理员可直接添加公共 HTTPS 服务，不需要再配置公共地址白名单。以下可选项放在实际使用的 `app.conf` 公共配置段：
 
 ```ini
-mcp.enabled=true
-mcp.origins=https://mcp.example.com
 mcp.private_origins=
 mcp.limits={"userConcurrency":2,"serviceConcurrency":8,"userDailyCalls":500,"serviceDailyCalls":5000}
 ```
@@ -23,13 +21,13 @@ MCP 复用 `ai.keys`、`ai.active_key` 的部署密钥及轮换机制，使用�
 
 切换 active key 仅改变新写入的凭据和结果使用的密钥版本；已经保存的 MCP 凭据在管理员／用户重新保存前仍需要保留旧主密钥。不能只切换 active key 就删除全部旧密钥。
 
-同名环境覆盖为 `GEMSNOTE_MCP_ENABLED`、`GEMSNOTE_MCP_ORIGINS`、`GEMSNOTE_MCP_PRIVATE_ORIGINS`、`GEMSNOTE_MCP_LIMITS`。Redis 沿用 `mail.redis_url`／`GEMSNOTE_MAIL_REDIS_URL`，使用独立的 `gemsnote:mcp:` key 前缀。所有 Web 实例必须连接同一套数据库、Redis，并使用一致的密钥与 MCP 配置。
+环境覆盖为 `GEMSNOTE_MCP_PRIVATE_ORIGINS`、`GEMSNOTE_MCP_LIMITS`。Redis 沿用 `mail.redis_url`／`GEMSNOTE_MAIL_REDIS_URL`，使用独立的 `gemsnote:mcp:` key 前缀。所有 Web 实例必须连接同一套数据库、Redis，并使用一致的密钥与 MCP 配置。加密主密钥或 PostgreSQL 未就绪时，接口返回配置不可用；Redis 不可用时拒绝执行调用。
 
-白名单以空格分隔，匹配完整 origin（协议、主机、端口），不按路径或通配域名匹配。默认公共 HTTPS 地址仍须显式列入 `mcp.origins`。只有部署者明确允许的内网服务才放入 `mcp.private_origins`，该项允许 HTTP；链路本地、云元数据等地址仍被拒绝。MCP 不继承环境 HTTP 代理，不启用 AI 的 Fake-IP 例外。目标查询参数、用户信息和重定向均被拒绝，SDK 只能访问管理员固定的 MCP 地址。
+只有管理员能添加或修改 MCP 服务地址，普通用户只能启用这些服务。公共 HTTPS 地址在连接时校验所有 DNS 结果并连接到已检查的 IP，默认拒绝内网、回环及特殊用途地址。只有部署者明确允许的内网服务才放入 `mcp.private_origins`，以空格分隔，匹配完整 origin（协议、主机、端口），不按路径或通配域名匹配；该项允许 HTTP，链路本地、云元数据等地址仍被拒绝。MCP 不继承环境 HTTP 代理，不启用 AI 的 Fake-IP 例外。目标查询参数、用户信息和重定向均被拒绝，SDK 只能访问管理员固定的 MCP 地址。AI 模型的出站白名单不受此调整影响。
 
 ## 管理员与用户操作
 
-1. 管理员在 Web「管理 → MCP 服务」添加服务。管理员身份按用户角色判断，与用户名无关。
+1. 管理员在 Web「管理 → MCP 服务」添加服务，也可点击管理页顶部的「MCP 服务」定位该区域。管理员身份按用户角色判断，与用户名无关。初始化配置未就绪时仍显示入口及部署说明，不发送服务管理请求；配置完成并重启后点「重新检查」，即可显示配置列表。
 2. 公共服务由管理员配置凭据。先保存，再测试连接获取工具，勾选允许工具、确认风险并保存工具策略。连接测试只列工具，不执行业务调用。未批准的公共工具不能被调用。
 3. 个人服务只配置基本信息、认证方式和凭据获取说明。管理员测试只能检查配置，明确返回尚未验证个人认证。用户在「账号 → MCP 服务」输入自己的凭据，验证并获取目录成功后，才会原子地保存并启用；失败保留原有有效凭据。
 4. 公共服务用户直接启用；个人服务普通停用保留凭据，「清除凭据」同时停用。删除服务会清理所有用户连接。

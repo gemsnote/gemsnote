@@ -15,9 +15,6 @@ import (
 )
 
 func MCPStore() (mcp.Store, error) {
-	if runtimeconfig.Value("GEMSNOTE_MCP_ENABLED") != "true" {
-		return mcp.Store{}, mcp.ErrUnavailable
-	}
 	if _, err := mcp.ParseLimits(runtimeconfig.Value("GEMSNOTE_MCP_LIMITS")); err != nil {
 		return mcp.Store{}, mcp.ErrUnavailable
 	}
@@ -25,7 +22,7 @@ func MCPStore() (mcp.Store, error) {
 	if err != nil {
 		return mcp.Store{}, mcp.ErrUnavailable
 	}
-	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_MCP_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_MCP_PRIVATE_ORIGINS"))}
+	policy := ai.OutboundPolicy{AllowPublicHTTPS: true, PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_MCP_PRIVATE_ORIGINS"))}
 	s, ok := db.MCPStore(keys, policy)
 	if !ok {
 		return mcp.Store{}, mcp.ErrUnavailable
@@ -96,8 +93,8 @@ return 1`
 	}, nil
 }
 
-// Expired result bodies are removed even if MCP is disabled after use. The
-// cleanup path needs a database, but no decryption key or remote connection.
+// Expired result bodies are removed even if deployment keys are unavailable.
+// The cleanup path needs a database, but no decryption key or remote connection.
 func StartMCPCleanup() {
 	s, ok := db.MCPStore(ai.Keyring{}, ai.OutboundPolicy{})
 	if !ok {
