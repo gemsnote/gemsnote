@@ -1,14 +1,27 @@
 <script setup lang="ts">
-import {onMounted,onBeforeUnmount,ref,computed} from 'vue'
+import {onMounted,onBeforeUnmount,ref,computed,nextTick} from 'vue'
 import {captureAIClient} from '../ai'
 import {language,formatDate} from '../i18n'
 import {errorMessage} from '../errors'
 import {confirmAction} from '../dialogs'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
+import MCPDiscovery from './MCPDiscovery.vue'
+import type {MCPRecommendation} from '../mcpDiscovery'
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),rows=ref<MCPService[]>([]),draft=ref<MCPService>(),credential=ref(''),clearCredential=ref(false),busy=ref(false),problem=ref(''),notice=ref(''),tools=ref<MCPTool[]>([]),policies=ref<MCPPolicy[]>([])
 const savedConfig=ref(''),savedConnection=ref(''),restrictTools=ref(false),newToolName=ref('')
+const discoveryOpen=ref(false)
+async function acceptRecommendation(value:MCPRecommendation){
+ discoveryOpen.value=false
+ await nextTick()
+ await edit()
+ if(!draft.value)return
+ // Only copy reviewed form fields. AI cannot supply credentials, IDs,
+ // enabled flags, tool policies or service quotas.
+ Object.assign(draft.value,{name:value.name,description:value.description,endpoint:value.endpoint,mode:value.mode,auth:value.auth,header:value.header,credentialLabel:value.credentialLabel,credentialHelp:value.credentialHelp})
+ notice.value=tr('已填入 AI 推荐。请核对配置，保存后测试连接并设置工具策略。','AI recommendation filled in. Review the configuration, then save, test the connection and set tool policies.')
+}
 function signature(s:MCPService){return JSON.stringify([s.name,s.description,s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:'',s.credentialLabel,s.credentialHelp,s.enabled,s.timeoutSeconds||0,s.concurrency||0,s.dailyCalls||0])}
 function connectionSignature(s:MCPService){return JSON.stringify([s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:''])}
 const dirty=computed(()=>!!draft.value&&(signature(draft.value)!==savedConfig.value||!!credential.value||clearCredential.value))
@@ -77,10 +90,11 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 </script>
 <template>
  <section class="card">
-  <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><button class="primary" @click="edit()">{{tr('添加服务','Add service')}}</button></div>
+  <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><div class="mcp-entry-actions"><button type="button" :disabled="busy" @click="discoveryOpen=true">{{tr('MCP 发现','Discover MCP')}}</button><button class="primary" :disabled="busy" @click="edit()">{{tr('添加服务','Add service')}}</button></div></div>
   <table class="mcp-table"><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td><button class="row-link" :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td><span class="pill" :class="s.enabled?'on':'off'">{{s.enabled?tr('启用','Enabled'):tr('停用','Disabled')}}</span></td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
   <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
   <p v-if="notice&&!draft" role="status">{{notice}}</p>
+  <MCPDiscovery v-if="discoveryOpen" @close="discoveryOpen=false" @selected="acceptRecommendation"/>
 
   <DialogRoot v-if="draft" :open="true" @update:open="value=>{if(!value&&!busy)closeEditor()}">
    <DialogPortal>
@@ -161,7 +175,7 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 .card-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px }
 .card-head h2 { margin: 0 }
 .card-head p { margin: 4px 0 0 }
-.card-head > button { margin-left: auto; flex: none }
+.mcp-entry-actions { margin-left: auto; flex: none; display:flex;gap:8px;flex-wrap:wrap }
 .mcp-table { width: 100%; border-collapse: collapse; margin-top: 8px }
 .mcp-table th { font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border) }
 .mcp-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-soft); font-size: 13px; vertical-align: top }

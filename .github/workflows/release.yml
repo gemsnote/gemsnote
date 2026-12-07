@@ -88,6 +88,7 @@ jobs:
           node frontend/node_modules/playwright/cli.js install --with-deps chromium
           node frontend/tests/ai-media.mjs
           node frontend/tests/ai-profiles.mjs
+          node frontend/tests/mcp-discovery.mjs
           python -m venv "$RUNNER_TEMP/ai-test-venv"
           "$RUNNER_TEMP/ai-test-venv/bin/pip" install -r scripts/requirements-ai-tests.txt
           for ai_case in openai-chat:default openai-chat:low anthropic-messages:off anthropic-messages:low; do

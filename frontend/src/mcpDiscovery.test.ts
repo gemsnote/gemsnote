@@ -1,0 +1,49 @@
+import {describe,expect,it,vi} from 'vitest'
+import {discoverMCPServices,parseMCPRecommendations} from './mcpDiscovery'
+const candidate=()=>({name:'Search MCP',description:'Search documents',endpoint:'https://mcp.example.test/mcp',mode:'public',auth:'none',header:'',credentialLabel:'',credentialHelp:'',reason:'Finds documentation',setup:'Review the provider documentation.',documentationUrl:'https://example.test/docs/mcp'})
+const message=(suggestions:any[]= [candidate()])=>({role:'assistant',content:'',tool_calls:[{type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions})}}]})
+describe('administrator MCP discovery agent',()=>{
+ it('accepts structured recommendations and copies only configuration fields',()=>{
+  const input={...candidate(),id:'untrusted-id',credential:'untrusted-secret',enabled:true,policies:[{allowed:true}]}
+  const result=parseMCPRecommendations(message([input]))
+  expect(result).toEqual([candidate()]);expect(result[0]).not.toHaveProperty('credential');expect(result[0]).not.toHaveProperty('enabled')
+ })
+ it('accepts JSON and fenced JSON from providers without native tool responses',()=>{
+  for(const content of [JSON.stringify({suggestions:[candidate()]}),'```json\n'+JSON.stringify({suggestions:[candidate()]})+'\n```'])expect(parseMCPRecommendations({role:'assistant',content})).toEqual([candidate()])
+ })
+ it('keeps an unknown endpoint empty for manual administrator confirmation',()=>{
+  expect(parseMCPRecommendations(message([{...candidate(),endpoint:''}]))[0].endpoint).toBe('')
+ })
+ it('does not execute unsolicited tools or accept arbitrary prose as a configuration',()=>{
+  expect(()=>parseMCPRecommendations({role:'assistant',content:'Just add an MCP'})).toThrow('aiInvalidProviderResponse')
+  expect(()=>parseMCPRecommendations({...message(),tool_calls:[{function:{name:'create_service',arguments:'{}'}}]})).toThrow('aiInvalidProviderResponse')
+  expect(()=>parseMCPRecommendations({...message(),tool_calls:[...message().tool_calls,...message().tool_calls]})).toThrow('aiInvalidProviderResponse')
+ })
+ it.each(['javascript:alert(1)','file:///etc/passwd','https://key@example.test/mcp','https://mcp.example.test/mcp?api_key=secret','https://mcp.example.test/mcp#fragment'])('rejects an endpoint the service form cannot use: %s',endpoint=>{
+  expect(()=>parseMCPRecommendations(message([{...candidate(),endpoint}]))).toThrow('aiInvalidProviderResponse')
+ })
+ it('accepts administrator-controlled intranet destinations without an origin allowlist',()=>{
+  expect(parseMCPRecommendations(message([{...candidate(),endpoint:'http://mcp-internal:8080/mcp'}]))[0].endpoint).toBe('http://mcp-internal:8080/mcp')
+ })
+ it('rejects malformed, oversized, unsupported or unauthenticated-personal configurations',()=>{
+  for(const patch of [{name:''},{name:'x'.repeat(121)},{description:'x'.repeat(2001)},{auth:'oauth'},{mode:'personal',auth:'none'},{auth:'header',header:'Authorization'},{auth:'header',header:'X-Key\r\nInjected: evil'},{documentationUrl:'javascript:alert(1)'}])expect(()=>parseMCPRecommendations(message([{...candidate(),...patch}]))).toThrow('aiInvalidProviderResponse')
+  expect(()=>parseMCPRecommendations(message(Array.from({length:9},candidate)))).toThrow('aiInvalidProviderResponse')
+ })
+ it('deduplicates endpoints and accepts an explicit empty result',()=>{
+  expect(parseMCPRecommendations(message([candidate(),candidate()]))).toHaveLength(1);expect(parseMCPRecommendations(message([]))).toEqual([])
+ })
+ it('calls the selected administrator profile through the normal proxy with a JSON tool and no notebook context',async()=>{
+  const proxy=vi.fn(async(..._args:any[])=>({Result:{message:message()}})),signal=new AbortController().signal
+  expect(await discoverMCPServices(proxy,'Search documentation',{id:'profile',version:3},'zh-CN',signal)).toHaveLength(1)
+  const payload=proxy.mock.calls[0]?.[0] as any
+  expect(payload).toMatchObject({profileId:'profile',profileVersion:3,messages:[{role:'system'},{role:'user',content:'Search documentation'}]})
+  expect(payload.conversationId).toMatch(/^[a-f\d]{24}$/);expect(payload.tools.map((t:any)=>t.function.name)).toEqual(['recommend_mcp_services']);expect(payload.messages[0].content).toContain('Simplified Chinese')
+  expect(proxy).toHaveBeenCalledOnce()
+ })
+ it('honors cancellation and refuses an empty capability request',async()=>{
+  const proxy=vi.fn(async()=>({Result:{message:message()}})),controller=new AbortController();controller.abort()
+  await expect(discoverMCPServices(proxy,'Search',{id:'profile',version:1},'en-US',controller.signal)).rejects.toMatchObject({name:'AbortError'})
+  await expect(discoverMCPServices(proxy,' ',{id:'profile',version:1},'en-US',new AbortController().signal)).rejects.toThrow('aiInvalidTask')
+  expect(proxy).not.toHaveBeenCalled()
+ })
+})
