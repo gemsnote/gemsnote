@@ -341,7 +341,6 @@ small, .muted { color: var(--text-muted); font-size: 12px; }
   width: 1px; height: 18px; margin: 0 6px; background: var(--border); flex: none;
 }
 .toolbar-spacer { flex: 1; }
-.ai-toggle-slot { display: inline-flex; align-items: center; }
 .ai-panel-slot { display: contents; }
 .toolbar-icon-spacer, .toolbar button { font-size: 12px; }
 .toolbar .title-icon-button {
@@ -532,7 +531,6 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
   .mobile-only { display: inline-grid !important; }
   .doc-title-row .mobile-only { order: -1; margin-right: 2px; }
   .toolbar-spacer { display: none; }
-  .ai-toggle-slot { margin-left: auto; }
   .toolbar .group-sep { margin: 0 3px; }
   .toolbar .title-icon-button { width: 30px; height: 30px; }
   .ai-toggle { padding: 0 9px; }

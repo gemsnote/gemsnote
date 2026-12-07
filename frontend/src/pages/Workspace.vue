@@ -21,7 +21,7 @@ import NotebookPicker from '../components/NotebookPicker.vue'
 import TagInput from '../components/TagInput.vue'
 import ShareRecipientInput from '../components/ShareRecipientInput.vue'
 import ImportDialog from '../components/ImportDialog.vue'
-import WebAIAssistant from '../components/WebAIAssistant.vue'
+import {setAssistantAccount,assistantContext,attachAssistantWorkspace} from '../globalAssistant'
 import UiIcon from '../components/UiIcon.vue'
 import type {AIRequest} from '../ai'
 import type {ImportJob} from '../importJob'
@@ -302,14 +302,16 @@ async function save():Promise<boolean>{
 async function flush(){tagInput.value?.commit();clearTimeout(saveTimer);if(!await save())return false;return dirty.value?save():true}
 async function prepareHarnessAI(){
  const id=current.value?.Note.NoteId
- if(!id||!own.value||trash.value||!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
- return {noteId:id,usn:current.value.Note.Usn}
+ if(!await flush()||dirty.value||current.value?.Note.NoteId!==id)throw new Error('aiNoteChanged')
+ return {noteId:id,usn:current.value?.Note.Usn}
 }
 async function harnessChanged(id:string){
  if(current.value?.Note.NoteId===id&&!dirty.value){
-  const doc=await request('/web/document',{noteId:id})
+  let doc:any
+  try{doc=await request('/web/document',{noteId:id})}
+  catch(e){if(['notExists','noteIdNotExists','notFound'].includes(errorCode(e))){current.value=null}else throw e}
   if(current.value?.Note.NoteId===id&&!dirty.value){
-   if(doc.Note.IsTrash||doc.Note.IsDeleted){
+   if(!doc||doc.Note.IsTrash||doc.Note.IsDeleted){
     current.value=null
    }else{
     current.value=doc
@@ -333,6 +335,8 @@ async function harnessSave(payload:import('../api').Params,signal:AbortSignal,sa
   aiApplying.value=false
  }
 }
+let detachAssistant=()=>{}
+onBeforeUnmount(()=>detachAssistant())
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
 async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('删除此笔记本？子笔记本需先移动或删除。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
@@ -461,6 +465,8 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
  noteSelection.value={ids:new Set([...noteSelection.value.ids].filter(id=>visible.has(id))),anchor:visible.has(noteSelection.value.anchor)?noteSelection.value.anchor:''}
  selectionMenu.value=null
 })
+watch(boot,value=>{setAssistantAccount(value);detachAssistant();if(value.User)detachAssistant=attachAssistantWorkspace({prepare:prepareHarnessAI,changed:harnessChanged,save:harnessSave})})
+watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:'',notebookId:current.value?.Note.NotebookId||'',selectedNotebookId:notebook.value,selectedNotebookTitle:notebooks.value.find(n=>n.NotebookId===notebook.value)?.Title||'',privateNotebook:!!notebook.value&&privateBook(notebook.value),markdown:!!current.value?.Note.IsMarkdown,private:!!current.value&&(!!current.value.AIPrivate||privateNote(current.value.Note)),writable:!!current.value&&writable.value&&!trash.value}),value=>{assistantContext.value=value},{deep:true})
 </script>
 <template>
 <main v-if="!authenticated" class="auth-shell" aria-busy="true"></main>
@@ -602,7 +608,6 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <button v-if="own||writable" class="title-icon-button" :title="t('删除')" :aria-label="t('删除')" @click="remove"><UiIcon name="delete"/></button>
 </div>
 <span class="toolbar-spacer"></span>
-<span id="ai-toggle-slot" class="ai-toggle-slot"></span>
 <input ref="imageInput" class="visually-hidden" type="file" accept="image/*" :aria-label="t('选择图片')" @change="uploadImage">
 <input ref="attachInput" class="visually-hidden" type="file" :aria-label="t('选择附件')" @change="uploadAttach">
 </div>
@@ -620,7 +625,6 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
 <div class="note-tag-line"><span>{{t('标签')}}</span><TagInput :key="current.Note.NoteId" ref="tagInput" v-model="tags" :suggestions="(boot.Tags||[]).map((tag:any)=>tag.Tag)" :readonly="!writable" @update:model-value="changed"/><span class="note-stats">{{noteCharCount}} {{tr('字','chars')}}<template v-if="current.Note.UpdatedTime"> · {{relativeTime(current.Note.UpdatedTime)}}</template></span></div>
-<WebAIAssistant v-if="(boot.AI?.Configured||(boot.Desktop&&boot.AI?.ProbeSupported))&&own&&!trash" :key="`web:${boot.Host||''}:${boot.User.UserId}:${current.Note.NoteId}`" :note-id="current.Note.NoteId" :account-id="`${boot.Host||''}:${boot.User.UserId}`" :mcp-configured="boot.MCP?.Configured===true" :mcp-probe-supported="boot.Desktop&&boot.MCP?.ProbeSupported===true" :metadata="{id:current.Note.NoteId,title:current.Note.Title,markdown:current.Note.IsMarkdown,private:current.AIPrivate||privateNote(current.Note)}" :prepare="prepareHarnessAI" :changed="harnessChanged" :save="harnessSave"/>
 <DialogRoot :open="!!panel" @update:open="value=>{if(!value)panel=''}">
 <DialogPortal>
 <DialogOverlay class="dialog-overlay"/>

@@ -16,7 +16,7 @@ function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean
    return {Result:{message:{role:'assistant',content:'',tool_calls:calls}}}
   }
   if(path==='/mcp/tools')return {Tools:tools,Total:1}
-  if(path==='/web/document')return {AIPrivate:true,Note:{NoteId:params.noteId,NotebookId:'',Title:'Private reference',Tags:[],Usn:1,IsMarkdown:true},Content:'# Previously read private reference',Writable:true}
+  if(path==='/web/document')return {AIPrivate:!!options.private||!!options.privateIds?.includes(params.noteId),Note:{NoteId:params.noteId,NotebookId:'',Title:'Reference',Tags:[],Usn:1,IsMarkdown:true},Content:'# Previously read reference',Writable:true}
   if(path==='/mcp/calls'){dispatch(params);return {Call:{status:options.status||'completed',result:options.status==='unknown'?undefined:{text:'result',isError:false,truncated:false}}}}
   if(path.startsWith('/mcp/calls/'))return {Call:{status:'completed',result:{text:'recovered',isError:false,truncated:false}}}
   throw new Error(`unexpected test path ${path}`)

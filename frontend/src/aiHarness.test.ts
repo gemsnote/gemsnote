@@ -68,6 +68,24 @@ function fixture() {
   };
 }
 describe("client agent harness", () => {
+  it('updates the default note and system context without losing conversation history',async()=>{
+    const f=fixture();f.replies.splice(0);const agent=new AIHarness(f.request,id,f.ui,()=> 'full');
+    await agent.run('First',{id,version:1},new AbortController().signal,{id,title:'First'});
+    agent.setCurrentNote(other);f.replies.push(f.call('read_note',{}));
+    f.request.mockImplementation(async(path:string,params?:any):Promise<any>=>{
+      if(path==='/web/document')return {...doc(),Note:{...doc().Note,NoteId:params.noteId}};
+      if(path==='/ai/proxy')return {Result:{message:{role:'assistant',content:'',tool_calls:f.replies.length?[f.replies.shift()]:[]}}};
+      throw new Error(path);
+    });
+    await agent.run('Second',{id,version:1},new AbortController().signal,{id:other,title:'Second'});
+    expect(agent.messages[0].content).toContain('"title":"Second"');expect(agent.messages.filter(m=>m.role==='user').map(m=>m.content)).toEqual(['First','Second']);
+    expect(f.request).toHaveBeenCalledWith('/web/document',{noteId:other},expect.anything());
+  });
+  it('checks a note made private before exposing its workspace title',async()=>{
+    const f=fixture();f.stored.AIPrivate=true;f.ui.authorize=vi.fn(async()=>false);
+    await expect(new AIHarness(f.request,id,f.ui,()=> 'full').run('Read',{id,version:1},new AbortController().signal,{id,private:false})).rejects.toThrow('permissionDenied');
+    expect(f.request.mock.calls.some(c=>c[0]==='/ai/proxy')).toBe(false);
+  });
   it("asks separately for private metadata and every private body read even in full mode", async () => {
     const f = fixture();
     f.stored.AIPrivate = true;
@@ -221,9 +239,7 @@ describe("client agent harness", () => {
       new AbortController().signal,
       { id },
     );
-    expect(f.request.mock.calls.some((c) => c[0] === "/web/document")).toBe(
-      false,
-    );
+    expect(f.request).not.toHaveBeenCalledWith('/web/document',{noteId:other},expect.anything());
   });
   it("always confirms destructive tools even with full access", async () => {
     const f = fixture();

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {errorMessage,errorCode} from '../errors'
-import {computed,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {request,resolveAvatarUrl} from '../api'
 import {signImageSrc} from '../signedImages'
 import {language,languages,setLanguage,t} from '../i18n'
@@ -12,6 +12,7 @@ import {
   DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
 } from 'reka-ui'
 import UiIcon from './UiIcon.vue'
+import {assistantAvailable,assistantOpen} from '../globalAssistant'
 
 const props=defineProps<{admin?:boolean,user?:{Username?:string;Email?:string;Logo?:string},workspace?:boolean,collapsed?:boolean,pending?:boolean,backOnly?:boolean,desktop?:boolean}>()
 const emit=defineEmits<{synced:[]}>()
@@ -91,6 +92,7 @@ async function runSync(mode:'full'|'reset'='full'){
   if(syncing.value)return
   syncing.value=true
   close()
+  if(mode==='reset'){assistantOpen.value=false;await nextTick()}
   window.dispatchEvent(new CustomEvent('sync-progress',{detail:{Stage:'start',Current:0,Total:0,Percent:0,Mode:mode}}))
   try{
     if(mode==='reset'){
@@ -131,6 +133,7 @@ async function logout(event:MouseEvent){
   event.preventDefault()
   if(logoutBusy.value)return
   close();logoutBusy.value=true
+  assistantOpen.value=false;await nextTick()
   try{
     // Persist pending editor changes locally; this is not a remote sync.
     const beforeLogout=(window as any).__gemsnoteBeforeLogout
@@ -147,6 +150,7 @@ async function logout(event:MouseEvent){
   <nav :class="workspace?['space-footer',{collapsed}]:'settings-nav'" :aria-label="t('全局导航')">
     <RouterLink v-if="!workspace" to="/note" class="settings-brand" :title="t('返回笔记')"><img :src="brandMark" :alt="t('珠玑笔记')"><span>{{t('珠玑笔记')}}</span></RouterLink>
     <button v-if="workspace&&desktop" class="footer-sync" :class="{'has-pending':pending}" :disabled="syncing" :aria-busy="syncing" :title="pending?t('有未同步的更改'):t('立即同步')" :aria-label="t('立即同步')" @click="runImmediateSync"><UiIcon name="refresh"/><span v-if="pending" class="sync-pending-dot" aria-hidden="true"></span></button>
+    <button v-if="assistantAvailable" class="global-ai-button" :aria-label="t('AI 助手')" :title="t('AI 助手')" :aria-expanded="assistantOpen" @click="assistantOpen=!assistantOpen">AI</button>
     <RouterLink v-if="!workspace&&backOnly" to="/note" class="settings-back">{{t('返回')}}</RouterLink>
     <div v-else class="user-menu">
       <DropdownMenuRoot :open="menuOpen" :modal="false" @update:open="value=>value?menuOpen=true:close()">
@@ -225,3 +229,8 @@ async function logout(event:MouseEvent){
     </DialogPortal>
   </DialogRoot>
 </template>
+
+<style scoped>
+.global-ai-button{display:inline-grid;place-items:center;flex:none;width:38px;height:38px;padding:0;border:1px solid var(--chrome-border);border-radius:50%;background:var(--surface-3);color:var(--accent-ink);font-size:13px;font-weight:700;cursor:pointer}
+.global-ai-button[aria-expanded=true]{background:var(--accent);color:var(--accent-contrast)}
+</style>

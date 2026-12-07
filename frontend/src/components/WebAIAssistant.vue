@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import UiIcon from "./UiIcon.vue";
 import { captureAIClient, type AIRequest } from "../ai";
@@ -19,6 +19,7 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 
 const props = defineProps<{
   noteId: string;
+  open: boolean;
   accountId: string;
   mcpConfigured?:boolean;
   mcpProbeSupported?:boolean;
@@ -31,10 +32,11 @@ const props = defineProps<{
     request: AIRequest,
   ) => Promise<NoteDocument>;
 }>();
+const emit=defineEmits<{'update:open':[value:boolean]}>();
 const tr = (zh: string, en: string) => (language.value === "en-US" ? en : zh);
 const client = captureAIClient();
-const expanded = ref(false),
-  busy = ref(false),
+const expanded=computed({get:()=>props.open,set:value=>emit('update:open',value)});
+const busy = ref(false),
   problem = ref(""),
   prompt = ref(""),
   selected = ref(""),
@@ -57,6 +59,22 @@ const editingIndex = ref(-1),
 const permission = ref<{ description: string; always: boolean }>(),
   remember = ref(false);
 const streaming = ref("");
+const floating=ref<HTMLElement>(),position=ref({x:24,y:70}),activeContext=ref<any>();
+const contextLabel=computed(()=>{
+ const context=(busy.value?activeContext.value:props.metadata) as any;
+ return context?.id?tr('当前笔记：','Current note: ')+context.title:context?.selectedNotebookId?tr('当前笔记本：','Current notebook: ')+context.selectedNotebookTitle:tr('所有笔记和笔记本','All notes and notebooks');
+});
+let endDrag:(()=>void)|undefined,positioned=false;
+function clampPosition(){const box=floating.value?.getBoundingClientRect();position.value={x:Math.max(8,Math.min(position.value.x,window.innerWidth-(box?.width||320)-8)),y:Math.max(8,Math.min(position.value.y,window.innerHeight-(box?.height||300)-8))}}
+function startDrag(event:PointerEvent){
+ if(event.button!==0||(event.target as HTMLElement).closest('button,a,input,select'))return;
+ event.preventDefault();endDrag?.();
+ const initial={...position.value},x=event.clientX,y=event.clientY;
+ const move=(e:PointerEvent)=>{position.value={x:initial.x+e.clientX-x,y:initial.y+e.clientY-y};clampPosition()};
+ const stop=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',stop);window.removeEventListener('pointercancel',stop);endDrag=undefined};
+ endDrag=stop;window.addEventListener('pointermove',move);window.addEventListener('pointerup',stop);window.addEventListener('pointercancel',stop);
+}
+onMounted(()=>window.addEventListener('resize',clampPosition));
 const pendingSave = ref(false);
 const pendingMCP=ref(false);
 const mcpOpen=ref(false),mcpLoading=ref(false),mcpProblem=ref('');
@@ -83,6 +101,11 @@ const phaseText = computed(
         read_note: tr("读取笔记", "Reading note"),
         search_notes: tr("搜索笔记", "Searching notes"),
         list_notebooks: tr("读取笔记本列表", "Listing notebooks"),
+        search_notebooks:tr('搜索笔记本','Searching notebooks'),
+        create_notebook:tr('创建笔记本','Creating notebook'),
+        rename_notebook:tr('重命名笔记本','Renaming notebook'),
+        move_notebook:tr('移动笔记本','Moving notebook'),
+        organize_notebooks:tr('调整笔记本结构','Reorganizing notebooks'),
         edit_note: tr("编辑笔记", "Editing note"),
         copy_content: tr("复制内容", "Copying content"),
         create_note: tr("创建笔记", "Creating note"),
@@ -110,13 +133,14 @@ function collapse() {
   expanded.value = false;
 }
 async function open() {
-  expanded.value = true;
   problem.value = "";
+  if(!positioned){position.value={x:Math.max(8,window.innerWidth-664),y:70};positioned=true}
+  await nextTick();clampPosition();
   try {
     const result = await client.request("/ai/profiles");
     if (disposed) return;
     profiles.value = result.Profiles;
-    if (!selected.value)
+    if (!profiles.value.some(profile=>profile.id===selected.value))
       selected.value =
         (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
     activeProfile = selected.value;
@@ -130,6 +154,7 @@ async function open() {
     if (!disposed) problem.value = errorMessage(error);
   }
 }
+watch(()=>props.open,value=>{if(value)void open();else{stop();mcpOpen.value=false;endDrag?.()}},{immediate:true});
 function authorize(description: string, always = false): Promise<boolean> {
   const scope=readPermissionScope(description);
   if (!always && grants.has(scope)) return Promise.resolve(true);
@@ -148,16 +173,20 @@ function permissionAnswer(allowed: boolean) {
   permission.value = undefined;
 }
 function permissionLabel(description: string) {
+  if(description.startsWith('private-notebook:'))return tr('私有笔记本 · 本次访问需单独授权','Private notebook · confirm this access separately')+' · '+description.slice(17);
   if (description.startsWith("private:"))
     return tr("私有笔记 · 本次读取需单独授权", "Private note · confirm this read separately") + " · " + description.slice(8);
   if (description === "list_notebooks")
     return tr("笔记本列表", "Notebook list");
   if (description === "search_notes")
     return tr("可访问笔记的标题搜索", "Search titles of accessible notes");
+  if(description==='search_notebooks')return tr('搜索笔记本名称和路径','Search notebook names and paths');
   try {
     const item = JSON.parse(description);
     if(item.operation==='mcp_find_tools')return tr('读取所选 MCP 服务的工具目录（名称、说明和参数 schema），作为模型的参考数据。','Read tool names, descriptions and parameter schemas from the selected MCP services as model reference data.')+'\n'+(item.serviceIds||[]).join('\n');
-    if(item.operation==='mcp_call_tool')return [tr('外部 MCP 调用','External MCP call'),`${item.service} · ${item.tool}`,item.identity==='public'?tr('使用管理员配置的公共身份','Uses the administrator-configured shared identity'):tr('使用当前用户的个人身份','Uses your personal identity'),item.privateNoteIds?.length?tr('可能包含私有笔记内容；本次授权与模型读取授权独立。','May include private note content. This consent is separate from model access.'): '',...(item.privateNoteIds||[]),JSON.stringify(item.arguments,null,2)].filter(Boolean).join('\n');
+    if(item.operation==='mcp_call_tool')return [tr('外部 MCP 调用','External MCP call'),`${item.service} · ${item.tool}`,item.identity==='public'?tr('使用管理员配置的公共身份','Uses the administrator-configured shared identity'):tr('使用当前用户的个人身份','Uses your personal identity'),item.privateNoteIds?.length||item.privateNotebookIds?.length?tr('可能包含私有内容；本次授权与模型读取授权独立。','May include private data. This consent is separate from model access.'): '',...(item.privateNoteIds||[]),...(item.privateNotebookIds||[]),JSON.stringify(item.arguments,null,2)].filter(Boolean).join('\n');
+    if(item.operation==='create_notebook')return [tr('创建笔记本','Create notebook'),item.title,tr('上级：','Parent: ')+(item.parent||tr('根目录','Root'))].join('\n');
+    if(['rename_notebook','move_notebook','organize_notebooks'].includes(item.operation))return [tr('确认调整笔记本结构','Review notebook changes'),...item.changes.map((change:any)=>`${change.before} → ${change.after}`),tr('逐项执行；失败或取消时保留已完成的修改。','Changes apply one at a time. Completed changes remain if execution fails or is cancelled.')].join('\n');
     const operation = (
       {
         move_note: tr("移动笔记", "Move note"),
@@ -165,19 +194,8 @@ function permissionLabel(description: string) {
         share_note: tr("共享笔记", "Share note"),
       } as Record<string, string>
     )[item.operation];
-    if (item.operation === "delete_note" && item.noteId === props.noteId)
-      return (
-        operation +
-        " · " +
-        item.note +
-        " · " +
-        tr(
-          "将关闭当前笔记和对话",
-          "This closes the current note and conversation",
-        )
-      );
     if (operation)
-      return [operation, item.note, item.notebookId, item.username]
+      return [operation, item.note, item.destination||item.notebookId, item.username]
         .filter(Boolean)
         .join(" · ");
   } catch {}
@@ -242,7 +260,7 @@ const ui = {
 };
 let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
 let activeProfile = "";
-const cacheKey = `gemsnote:ai-harness:${props.accountId}:${props.noteId}`;
+const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
 try {
   const stored = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
   if (
@@ -330,6 +348,8 @@ async function runText(text: string, fromIndex = -1) {
   try {
     await props.prepare();
     controller.signal.throwIfAborted();
+    activeContext.value={...((props.metadata||{}) as Record<string,unknown>)};
+    harness.setCurrentNote(props.noteId);
     if (fromIndex >= 0) {
       const ordinal =
         messages.value
@@ -347,7 +367,7 @@ async function runText(text: string, fromIndex = -1) {
       prompt.value = "";
     }
     messages.value.push({ role: "user", text });
-    await harness.run(text, profile, controller.signal, props.metadata);
+    await harness.run(text, profile, controller.signal, activeContext.value);
   } catch (error) {
     if (!disposed && !controller.signal.aborted)
       problem.value =
@@ -477,6 +497,7 @@ async function undo() {
   }
 }
 onBeforeUnmount(() => {
+  endDrag?.();window.removeEventListener('resize',clampPosition);
   disposed = true;
   stop();
   persist();
@@ -485,20 +506,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside class="web-ai" :class="{ expanded }">
-    <template v-if="!expanded">
-      <Teleport to="#ai-toggle-slot">
-        <button
-          class="ai-toggle"
-          :aria-label="tr('AI 助手', 'AI assistant')"
-          @click="open"
-        >
-          <UiIcon name="sparkles" /><span class="ai-toggle-label">{{ tr("AI 助手", "AI assistant") }}</span>
-        </button>
-      </Teleport>
-    </template>
-    <section v-else class="web-ai-panel" role="region" :aria-label="tr('AI 助手', 'AI assistant')">
-      <div class="divider">
+  <aside class="web-ai">
+    <Teleport to="body">
+    <section v-if="expanded" ref="floating" class="web-ai-panel floating-ai" role="dialog" aria-modal="false" :aria-label="tr('AI 助手', 'AI assistant')" :style="{left:position.x+'px',top:position.y+'px'}">
+      <div class="divider" @pointerdown="startDrag">
+        <strong>{{tr('AI 助手','AI assistant')}}</strong><span class="current-context" :title="contextLabel">{{contextLabel}}</span>
         <button
           class="close"
           :aria-label="tr('收起', 'Close')"
@@ -710,6 +722,7 @@ onBeforeUnmount(() => {
         </DialogPortal>
       </DialogRoot>
     </section>
+    </Teleport>
   </aside>
 </template>
 
@@ -717,51 +730,26 @@ onBeforeUnmount(() => {
 .web-ai {
   display: contents;
 }
-.ai-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.ai-toggle .ui-icon {
-  width: 14px;
-  height: 14px;
-}
-.ai-toggle:hover {
-  filter: brightness(1.06);
-}
-.web-ai.expanded {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
 .web-ai-panel {
   display: flex;
   flex-direction: column;
-  height: 55vh;
   min-height: 300px;
-  max-height: 85vh;
-  resize: vertical;
-  overflow: auto;
   font-size: 13px;
   line-height: 1.35;
 }
+.floating-ai{position:fixed;z-index:15;width:min(640px,calc(100vw - 16px));height:min(680px,calc(100dvh - 32px));min-width:min(320px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);resize:both;overflow:hidden;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-3)}
 .divider {
-  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
   display: flex;
-  justify-content: flex-end;
+  align-items:center;
+  gap:10px;
+  padding:10px;
+  cursor:move;
+  touch-action:none;
   flex-shrink: 0;
 }
+.divider strong{flex:none;font-size:13px}
+.current-context{min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--text-muted)}
 .close {
   border: 0;
   background: transparent;

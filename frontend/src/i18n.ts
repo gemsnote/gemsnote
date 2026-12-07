@@ -7,6 +7,7 @@ export const languages: { code: Language; name: string }[] = [
 ]
 
 const translations: Record<string, string> = {
+ 'AI 助手':'AI assistant',
  'MCP 服务':'MCP services',
  '管理页面导航':'Administration sections',
  'MCP 服务端配置尚未就绪。':'The MCP server configuration is not ready.',

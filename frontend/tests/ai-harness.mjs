@@ -154,15 +154,19 @@ try {
   });
   await page.goto(base + "/note/" + id);
   await page.getByRole("button", { name: "AI 助手", exact: true }).click();
-  const panel = page.getByRole("region", { name: "AI 助手" });
+  const panel = page.getByRole("dialog", { name: "AI 助手",exact:true });
   await expect(panel.getByText('包含当前笔记正文', {exact:true})).toHaveCount(0);
   await expect(panel.getByText('其他笔记本授权范围', {exact:true})).toHaveCount(0);
   await expect(panel.getByRole('button', {name:'发送',exact:true})).toHaveCount(0);
-  const layout = await page.locator(".editor").evaluate((editor) => ({
-    note: editor.querySelector(".rendered").getBoundingClientRect().bottom,
-    panel: editor.querySelector(".web-ai section").getBoundingClientRect().top,
-  }));
-  expect(layout.note).toBeLessThanOrEqual(layout.panel);
+  expect(await panel.evaluate(node=>getComputedStyle(node).position)).toBe('fixed');
+  const aiButton=page.getByRole('button',{name:'AI 助手',exact:true}),avatar=page.getByRole('button',{name:'用户菜单',exact:true});
+  const entry=await aiButton.boundingBox(),avatarBox=await avatar.boundingBox();
+  expect(entry.x+entry.width).toBeLessThan(avatarBox.x);
+  expect(entry.width).toBe(entry.height);
+  const beforeDrag=await panel.boundingBox(),header=panel.locator('.divider');
+  const grip=await header.boundingBox();
+  await page.mouse.move(grip.x+40,grip.y+10);await page.mouse.down();await page.mouse.move(grip.x-180,grip.y+60);await page.mouse.up();
+  const afterDrag=await panel.boundingBox();expect(afterDrag.x).toBeLessThan(beforeDrag.x);expect(afterDrag.y).toBeGreaterThan(beforeDrag.y);
   const input = panel.getByRole("textbox", { name: "给 AI 的消息" });
   await expect(panel.getByRole('button',{name:'清空',exact:true})).toHaveCount(0);
   async function resetConversation(){

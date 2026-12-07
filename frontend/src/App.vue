@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import {errorMessage} from './errors'
-import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {t} from './i18n'
 import AppDialog from './components/AppDialog.vue'
 import {installLocalizedValidation} from './validation'
 import {request} from './api'
+import WebAIAssistant from './components/WebAIAssistant.vue'
+import {assistantAccount,assistantAvailable,assistantBoot,assistantContext,assistantOpen,setAssistantAccount,prepareAssistant,assistantChanged,saveAssistant} from './globalAssistant'
+import {useRoute} from 'vue-router'
+
+const route=useRoute()
+const assistantAuthenticated=computed(()=>assistantAvailable.value&&!['/login','/findPassword','/user/activeEmail','/user/updateEmail'].some(path=>route.path.startsWith(path)))
+function expireAssistant(){setAssistantAccount(null)}
+watch(()=>route.path,path=>{if(path.startsWith('/login'))expireAssistant()})
 
 const syncVisible=ref(false)
 const syncRunId=ref(0),cancelling=ref(false),cancelError=ref('')
@@ -46,6 +54,7 @@ function startPolling(){
 function showSyncProgress(event:any){
  const requested=!!event?.detail
  const value=event?.detail||event||{}
+ if(requested&&value.Mode==='reset')assistantOpen.value=false
  // Only an explicit UI action opens the modal. Late native events from an
  // already completed request must not reopen it (nor should auto-sync).
  if(!requested&&!syncVisible.value)return
@@ -75,6 +84,7 @@ function finishNativeSync(){if(!awaitingRequest)finishSync()}
 function finishWindowSync(event:any){const value=event?.detail||event||{};if(value.Full||value.Ok===false)finishSync()}
 
 onMounted(()=>{
+ window.addEventListener('session-expired',expireAssistant)
  unsubscribers.push(installLocalizedValidation())
  window.addEventListener('sync-progress',showSyncProgress as EventListener)
  window.addEventListener('sync-result',finishWindowSync as EventListener)
@@ -87,6 +97,7 @@ onMounted(()=>{
  }
 })
 onBeforeUnmount(()=>{
+ window.removeEventListener('session-expired',expireAssistant)
  finishSync()
  window.removeEventListener('sync-progress',showSyncProgress as EventListener)
  window.removeEventListener('sync-result',finishWindowSync as EventListener)
@@ -96,6 +107,7 @@ onBeforeUnmount(()=>{
 
 <template>
  <RouterView />
+ <WebAIAssistant v-if="assistantAuthenticated" :key="assistantAccount" v-model:open="assistantOpen" :note-id="assistantContext.id||''" :account-id="assistantAccount" :mcp-configured="assistantBoot.MCP?.Configured===true" :mcp-probe-supported="assistantBoot.Desktop&&assistantBoot.MCP?.ProbeSupported===true" :metadata="assistantContext" :prepare="prepareAssistant" :changed="assistantChanged" :save="saveAssistant"/>
  <AppDialog />
  <section v-if="syncVisible" class="sync-progress-backdrop" aria-live="polite">
   <div class="sync-progress-dialog" role="dialog" aria-modal="true" :aria-label="t(syncMode==='reset'?'重新同步':'完全同步')">

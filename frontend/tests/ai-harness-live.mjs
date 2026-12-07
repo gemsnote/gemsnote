@@ -52,7 +52,7 @@ try {
   const initial = await document();
   await page.goto(base + "/note/" + noteId);
   await page.getByRole("button", { name: "AI 助手", exact: true }).click();
-  const panel = page.getByRole("region", { name: "AI 助手" });
+  const panel = page.getByRole("dialog", { name: "AI 助手",exact:true });
   await expect(
     panel.getByRole("button", { name: "发送", exact: true }),
   ).toHaveCount(0);

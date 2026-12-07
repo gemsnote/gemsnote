@@ -9,6 +9,7 @@ import FeedbackMessage from '../components/FeedbackMessage.vue'
 import AIProfiles from '../components/AIProfiles.vue'
 import MCPServices from '../components/MCPServices.vue'
 import UiIcon from '../components/UiIcon.vue'
+import {setAssistantAccount} from '../globalAssistant'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import {confirmAction} from '../dialogs'
 import {t} from '../i18n'
@@ -73,6 +74,7 @@ onUnmounted(()=>window.removeEventListener('focus',refreshEmail))
 onMounted(async () => {
   try {
     const bootstrap = await request('/web/bootstrap')
+    setAssistantAccount(bootstrap)
     if (!bootstrap.User) { location.href = '/login'; return }
     user.value = bootstrap.User; username.value = bootstrap.User.Username; admin.value = bootstrap.IsAdmin
     serverAddress.value = bootstrap.Desktop ? bootstrap.Host || '' : location.origin

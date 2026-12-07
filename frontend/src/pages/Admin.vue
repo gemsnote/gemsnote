@@ -7,6 +7,7 @@ import Navigation from '../components/Navigation.vue'
 import MCPAdmin from '../components/MCPAdmin.vue'
 import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
+import {setAssistantAccount} from '../globalAssistant'
 
 const roleBusy=ref(false)
 const mcpConfigured=ref(false),mcpChecking=ref(false),mcpError=ref('')
@@ -122,7 +123,7 @@ async function setFlag(target:any){
  try{await action('/api2/admin/flag',{userId:target.UserId,flag:target.Flag==='D'?'A':'D'})}
  finally{roleBusy.value=false}
 }
-onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};mcpConfigured.value=bootstrap.MCP?.Configured===true;await load()}catch(error){message.value=errorMessage(error)}})
+onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssistantAccount(bootstrap);if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};mcpConfigured.value=bootstrap.MCP?.Configured===true;await load()}catch(error){message.value=errorMessage(error)}})
 </script>
 
 <template>
