@@ -34,14 +34,28 @@ describe('administrator MCP discovery agent',()=>{
   expect(parseMCPRecommendations(message([candidate(),candidate()]))).toHaveLength(1);expect(parseMCPRecommendations(message([]))).toEqual([])
  })
  it('calls the selected administrator profile through the normal proxy with a JSON tool and no notebook context',async()=>{
-  const proxy=vi.fn(async(..._args:any[])=>({Result:{message:message()}})),signal=new AbortController().signal
+  const proxy=vi.fn(async(payload:any)=>({Result:{message:payload.tools?message():{role:'assistant',content:'Public weather MCP candidates with documented endpoints'}}})),signal=new AbortController().signal
   expect(await discoverMCPServices(proxy,'Search documentation',{id:'profile',version:3},'zh-CN',signal)).toHaveLength(1)
-  const payload=proxy.mock.calls[0]?.[0] as any
-  expect(payload).toMatchObject({profileId:'profile',profileVersion:3,messages:[{role:'system'},{role:'user',content:'Search documentation'}]})
+  const research=proxy.mock.calls[0]?.[0] as any
+  expect(research.tools).toBeUndefined()
+  const payload=proxy.mock.calls[1]?.[0] as any
+  expect(payload.conversationId).toBe(research.conversationId)
+  expect(payload.messages[2].content).toContain('Public weather MCP candidates')
+  expect(payload).toMatchObject({profileId:'profile',profileVersion:3,messages:[{role:'system'},{role:'user',content:'Search documentation'},{role:'user'}]})
   expect(payload.conversationId).toMatch(/^[a-f\d]{24}$/);expect(payload.tools.map((t:any)=>t.function.name)).toEqual(['recommend_mcp_services']);expect(payload.messages[0].content).toContain('Simplified Chinese')
   expect(payload.messages[0].content).toContain('Every suggestion MUST include a non-empty endpoint')
   expect(payload.tools[0].function.parameters.properties.suggestions.items.properties.endpoint.minLength).toBe(1)
-  expect(proxy).toHaveBeenCalledOnce()
+  expect(proxy).toHaveBeenCalledTimes(2)
+ })
+ it('ranks anonymous public services before authenticated services',()=>{
+  const authenticated={...candidate(),endpoint:'https://auth.example.test/mcp',auth:'bearer'}
+  expect(parseMCPRecommendations(message([authenticated,candidate()]))).toEqual([candidate(),authenticated])
+ })
+ it('stops before configuration when candidate lookup is cancelled',async()=>{
+  const controller=new AbortController()
+  const proxy=vi.fn(async()=>{controller.abort();return {Result:{message:{role:'assistant',content:'candidates'}}}})
+  await expect(discoverMCPServices(proxy,'Weather',{id:'profile',version:1},'en-US',controller.signal)).rejects.toMatchObject({name:'AbortError'})
+  expect(proxy).toHaveBeenCalledTimes(1)
  })
  it('honors cancellation and refuses an empty capability request',async()=>{
   const proxy=vi.fn(async()=>({Result:{message:message()}})),controller=new AbortController();controller.abort()

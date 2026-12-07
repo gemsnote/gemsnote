@@ -25,7 +25,7 @@ try{
    else if(path==='/api2/ai/proxy'){
     proxies.push(req.postDataJSON())
     if(resultMode==='hold'){held=true;await new Promise(resolve=>release=resolve)}
-    const message=resultMode==='invalid'?{role:'assistant',content:'not JSON'}:{role:'assistant',content:'',tool_calls:[{id:'recommendation',type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions:resultMode==='empty'?[]:[{...recommendation,credential:'do-not-copy',enabled:true,policies:[{allowed:true}]},{...recommendation,name:'Alternative',endpoint:'http://internal-mcp:8080/mcp',reason:'Alternative reason'}]})}}]}
+    const message=!req.postDataJSON().tools?{role:'assistant',content:'Candidate research for the requested capability'}:resultMode==='invalid'?{role:'assistant',content:'not JSON'}:{role:'assistant',content:'',tool_calls:[{id:'recommendation',type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions:resultMode==='empty'?[]:[{...recommendation,credential:'do-not-copy',enabled:true,policies:[{allowed:true}]},{...recommendation,name:'Alternative',endpoint:'http://internal-mcp:8080/mcp',reason:'Alternative reason'}]})}}]}
     try{await route.fulfill({contentType:'text/event-stream',body:'event: result\ndata: '+JSON.stringify({message})+'\n\n'})}catch{/* Cancel intentionally closes the stream. */}return
    }else throw new Error('Unexpected fixture endpoint '+path)
    await route.fulfill({json:data})
@@ -57,7 +57,7 @@ try{
   for(const mode of ['invalid','empty']){
    resultMode=mode;await button.click();await wizard.getByRole('textbox').fill('Search again');await next.click()
    if(mode==='invalid')await expect(wizard.getByRole('alert')).toBeVisible()
-   else{await expect(wizard).toContainText(label('没有找到合适的 MCP 服务建议','No suitable MCP recommendations'));await expect(finish).toBeDisabled()}
+   else{await expect(wizard).toContainText(label('没有找到带明确 MCP 地址的合适服务','No suitable services with a known MCP endpoint'));await expect(finish).toBeDisabled()}
    await wizard.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
   }
   resultMode='hold';await button.click();await wizard.getByRole('textbox').fill('Slow request');await next.click();await expect.poll(()=>held).toBe(true)
