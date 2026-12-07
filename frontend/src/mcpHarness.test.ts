@@ -1,12 +1,12 @@
 import {describe,it,expect,vi} from 'vitest'
-import {AIHarness,readPermissionScope,type HarnessUI,type Authorization} from './aiHarness'
+import {AIHarness,type HarnessUI,type Authorization} from './aiHarness'
 import type {AIRequest} from './ai'
 import type {MCPTool} from './mcp'
 
 const noteId='507f1f77bcf86cd799439011',serviceId='507f1f77bcf86cd799439012'
 const tool:MCPTool={name:'lookup',description:'untrusted description',serviceId,serviceName:'Fixture',inputSchema:{type:'object'},schemaDigest:'a'.repeat(64),revision:'b'.repeat(64),risk:'read'}
 function call(name:string,args:unknown,id=name){return {id,type:'function',function:{name,arguments:JSON.stringify(args)}}}
-function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;remember?:boolean;status?:string;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
+function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;retry?:boolean;failures?:number;toolError?:boolean;status?:string;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
  const tools=[{...tool,risk:options.risk||'read'}]
  let round=0
  const dispatch=vi.fn()
@@ -17,52 +17,32 @@ function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean
   }
   if(path==='/mcp/tools')return {Tools:tools,Total:1}
   if(path==='/web/document')return {AIPrivate:!!options.private||!!options.privateIds?.includes(params.noteId),Note:{NoteId:params.noteId,NotebookId:'',Title:'Reference',Tags:[],Usn:1,IsMarkdown:true},Content:'# Previously read reference',Writable:true}
-  if(path==='/mcp/calls'){dispatch(params);return {Call:{status:options.status||'completed',result:options.status==='unknown'?undefined:{text:'result',isError:false,truncated:false}}}}
+  if(path==='/mcp/calls'){dispatch(params);if(dispatch.mock.calls.length<=(options.failures||0)){if(!options.toolError)throw new Error('networkUnavailable');return {Call:{status:'completed',result:{text:'Synthetic tool failure',isError:true}}}}return {Call:{status:options.status||'completed',result:options.status==='unknown'?undefined:{text:'result',isError:false,truncated:false}}}}
   if(path.startsWith('/mcp/calls/'))return {Call:{status:'completed',result:{text:'recovered',isError:false,truncated:false}}}
   throw new Error(`unexpected test path ${path}`)
  }) as unknown as AIRequest
- const grants=new Set<string>(),prompts=vi.fn()
- const authorize=vi.fn(async(description:string,always?:boolean)=>{
-  const scope=readPermissionScope(description)
-  if(!always&&grants.has(scope))return true
-  prompts(description,always)
-  if(options.allow===false)return false
-  if(options.remember&&!always)grants.add(scope)
-  return true
- })
+ const authorize=vi.fn(async(_description:string,_always?:boolean)=>options.allow!==false)
+ const retry=vi.fn(async()=>options.retry===true)
  const ui:HarnessUI={authorize,review:async()=>true,beforeWrite:async()=>{},changed:async()=>{},save:async()=>{throw new Error('unexpected save')},status:()=>{},message:()=>{},mcpServices:()=>[serviceId],mcpAllowed:()=>!options.disabled}
+ if(options.retry!==undefined)ui.retryMCP=retry
  const harness=new AIHarness(request,noteId,ui,()=>options.mode||'full',options.privateIds?{conversationId:'507f1f77bcf86cd799439018',messages:[],privateReadIDs:options.privateIds,readIDs:options.privateIds}:undefined)
- return {harness,request,dispatch,authorize,prompts,ui,run:()=>harness.run('use external tool',{id:'profile',version:1},new AbortController().signal,{private:options.private})}
+ return {harness,request,dispatch,authorize,retry,ui,run:()=>harness.run('use external tool',{id:'profile',version:1},new AbortController().signal,{private:options.private})}
 }
 
 describe('MCP agent authorization',()=>{
  it('rejects an integer the browser cannot represent exactly instead of calling the wrong external ID',async()=>{const f=setup({arguments:{id:Number.MAX_SAFE_INTEGER+2}});await f.run();expect(f.dispatch).not.toHaveBeenCalled();expect(f.harness.messages.some(m=>m.role==='tool'&&m.content.includes('mcpInvalidArguments'))).toBe(true)})
- it('asks before revealing the MCP catalog in ask mode and respects denial',async()=>{
-  const denied=setup({mode:'ask',allow:false});await denied.run();expect(denied.dispatch).not.toHaveBeenCalled();expect(denied.authorize).toHaveBeenCalledTimes(1)
-  const allowed=setup({mode:'ask'});await allowed.run();expect(allowed.dispatch).toHaveBeenCalledTimes(2)
-  expect(JSON.parse((allowed.authorize.mock.calls[0] as unknown as [string])[0])).toMatchObject({operation:'mcp_find_tools',serviceIds:[serviceId]})
+ it.each(['ask','read','full'] as const)('discovers enabled metadata and calls administrator-reviewed read tools without prompts in %s mode',async mode=>{
+  const f=setup({mode,allow:false});await f.run()
+  expect(f.authorize).not.toHaveBeenCalled();expect(f.dispatch).toHaveBeenCalledTimes(2)
+  expect(f.request).toHaveBeenCalledWith('/mcp/tools',expect.objectContaining({serviceIds:[serviceId]}),expect.anything())
  })
- it('auto-allows only administrator-reviewed read tools in read/full mode',async()=>{
-  for(const mode of ['read','full'] as const){const f=setup({mode});await f.run();expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.authorize).not.toHaveBeenCalled()}
+ it.each(['write','unknown'] as const)('always asks for %s tools even in ask mode, without a catalog prompt',async risk=>{
+  const f=setup({risk,mode:'ask'});await f.run()
+  expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.authorize).toHaveBeenCalledTimes(2)
+  for(const [description,always] of f.authorize.mock.calls){expect(always).toBe(true);expect(JSON.parse(description).operation).toBe('mcp_call_tool')}
  })
- it('reuses a remembered read grant when the tool receives different search arguments',async()=>{
-  const f=setup({mode:'ask',remember:true});await f.run()
-  expect(f.dispatch).toHaveBeenCalledTimes(2)
-  expect(f.prompts).toHaveBeenCalledTimes(2) // Catalog and the first read call.
-  expect(f.authorize).toHaveBeenCalledTimes(3)
-  expect(JSON.parse(f.prompts.mock.calls[1][0])).toMatchObject({serviceId,tool:'lookup',risk:'read',arguments:{text:'actual payload'}})
- })
- it('does not reuse a remembered read grant for another service, tool or permission revision',async()=>{
-  const f=setup({mode:'ask',remember:true});await f.run()
-  const approved=JSON.parse(f.prompts.mock.calls[1][0])
-  for(const change of [{serviceId:'507f1f77bcf86cd799439019'},{tool:'other-tool'},{revision:'c'.repeat(64)}])
-   await f.ui.authorize(JSON.stringify({...approved,...change}),false)
-  expect(f.prompts).toHaveBeenCalledTimes(5)
- })
- it.each(['write','unknown'] as const)('never remembers %s calls despite the session read grant',async risk=>{
-  const f=setup({risk,mode:'ask',remember:true});await f.run()
-  expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.prompts).toHaveBeenCalledTimes(3)
-  expect(f.prompts.mock.calls.slice(1).every(([,always])=>always===true)).toBe(true)
+ it('rejects a stale reviewed revision without dispatching or trusting model-supplied approval',async()=>{
+  const f=setup();f.ui.mcpAllowed=()=>false;await f.run();expect(f.dispatch).not.toHaveBeenCalled()
  })
  it.each(['write','unknown'] as const)('always confirms %s with the actual destination and arguments',async risk=>{
   const f=setup({risk,mode:'full'});await f.run();expect(f.authorize).toHaveBeenCalledTimes(2)
@@ -96,6 +76,37 @@ describe('MCP agent authorization',()=>{
   expect(restored.rewindToUser(0)).toBe(false)
   await restored.recoverMCP(new AbortController().signal);expect(restored.pendingMCP).toBeUndefined();expect(f.dispatch).toHaveBeenCalledTimes(1)
   expect(restored.messages.find(m=>m.role==='tool'&&m.tool_call_id==='one')?.content).toContain('recovered')
+ })
+ it.each([false,true])('asks before retrying a failed call (tool error=%s) and uses a fresh receipt',async toolError=>{
+  const f=setup({risk:'read',mode:'ask',retry:true,failures:1,toolError});await f.run()
+  expect(f.retry).toHaveBeenCalledOnce();expect(f.retry).toHaveBeenCalledWith(expect.objectContaining({tool:'lookup',risk:'read',uncertain:!toolError,arguments:{text:'actual payload'}}))
+  expect(f.dispatch).toHaveBeenCalledTimes(3);expect(f.dispatch.mock.calls[0][0].id).not.toBe(f.dispatch.mock.calls[1][0].id);expect(f.authorize).not.toHaveBeenCalled();expect(f.harness.pendingMCP).toBeUndefined()
+ })
+ it('keeps an unknown receipt and blocks model retries when the user declines',async()=>{
+  const f=setup({risk:'read',retry:false,failures:1});await f.run()
+  expect(f.retry).toHaveBeenCalledOnce();expect(f.dispatch).toHaveBeenCalledOnce();expect(f.harness.pendingMCP).toBeDefined()
+ })
+ it('stops alternate model calls after a completed tool error is not retried',async()=>{
+  const f=setup({risk:'read',retry:false,failures:1,toolError:true});await f.run()
+  expect(f.dispatch).toHaveBeenCalledOnce();expect(f.harness.pendingMCP).toBeUndefined()
+ })
+ it('does not repeat the ordinary write prompt after explicit retry consent, and warns of an uncertain write',async()=>{
+  const f=setup({risk:'write',retry:true,failures:1});await f.run()
+  expect(f.retry).toHaveBeenCalledWith(expect.objectContaining({risk:'write',uncertain:true}));expect(f.authorize).toHaveBeenCalledTimes(2);expect(f.dispatch).toHaveBeenCalledTimes(3)
+ })
+ it('confirms each private source again before a user-approved retry',async()=>{
+  const f=setup({private:true,retry:true,failures:1});await f.run()
+  const outbound=f.authorize.mock.calls.filter(([description])=>description.startsWith('{'))
+  expect(outbound).toHaveLength(3);expect(outbound.every(([,always])=>always)).toBe(true)
+ })
+ it('retains the original receipt if permissions are revoked while reviewing retry',async()=>{
+  const f=setup({risk:'read',retry:true,failures:1});
+  f.retry.mockImplementation(async()=>{f.ui.mcpAllowed=()=>false;return true});await f.run();
+  expect(f.dispatch).toHaveBeenCalledOnce();expect(f.harness.pendingMCP?.id).toBe(f.dispatch.mock.calls[0][0].id)
+ })
+ it('asks again after a failed retry and stops as soon as the user declines',async()=>{
+  const f=setup({risk:'read',retry:false,failures:10});f.retry.mockResolvedValueOnce(true);await f.run()
+  expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.retry).toHaveBeenCalledTimes(2)
  })
  it('does not pass model-supplied approval or remote hints as trusted authorization',async()=>{
   const f=setup({risk:'unknown',allow:false});await f.run();expect(f.dispatch).not.toHaveBeenCalled();expect(f.authorize).toHaveBeenCalled()

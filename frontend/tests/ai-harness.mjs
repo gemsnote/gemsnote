@@ -296,6 +296,9 @@ try {
     await expect(panel.locator('.permission')).toContainText('browser payload');
     expect(mcpCalls).toBe(0);
     await panel.getByRole('button',{name:'允许',exact:true}).click();
+    await expect(panel.locator('.permission')).toContainText('MCP 调用失败，是否重试？');
+    await expect(panel.locator('.permission')).toContainText('重试可能造成重复写入');
+    await panel.getByRole('button',{name:'取消',exact:true}).click();
     await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toBeVisible();expect(mcpCalls).toBe(1);
     await expect(panel.getByRole('alert')).toContainText('MCP 调用结果未确认');
     await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
@@ -304,35 +307,33 @@ try {
     await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toHaveCount(0);
     await expect(panel.getByText('已取回 MCP 结果：Recovered browser fixture result',{exact:true})).toBeVisible();
     expect(mcpCalls).toBe(1);expect(errors).toEqual([]);
+    await resetConversation();mcpRisk='read';mcpFail=true;
+    const retryBefore=mcpCalls;
+    await input.fill('Retry a failed read');await input.press('Enter');
+    await expect(panel.locator('.permission')).toContainText('MCP 调用失败，是否重试？');
+    expect(mcpCalls).toBe(retryBefore+1);mcpFail=false;
+    await panel.getByRole('button',{name:'重试',exact:true}).click();
+    await expect(panel.getByText('Done',{exact:true})).toBeVisible();expect(mcpCalls).toBe(retryBefore+2);await expect(panel.locator('.permission')).toHaveCount(0);
   }
   {
     mcpReadSequence=true;mcpRisk='read';mcpFail=false;await resetConversation();
     const before=mcpCalls,permission=panel.locator('.permission');
     await input.fill('Read twice with different search terms');await input.press('Enter');
-    await expect(permission).toContainText('工具目录');
-    const remember=permission.getByRole('checkbox',{name:'在本次对话中都允许',exact:true});
-    const alignment=await permission.locator('.remember-permission').evaluate(label=>{
-      const input=label.querySelector('input').getBoundingClientRect(),text=label.querySelector('span').getBoundingClientRect(),box=label.getBoundingClientRect();
-      return {offset:input.left-box.left,spacing:text.left-input.right,vertical:Math.abs((input.top+input.bottom-text.top-text.bottom)/2)};
-    });
-    expect(alignment.offset).toBeLessThan(3);expect(alignment.spacing).toBeGreaterThanOrEqual(0);expect(alignment.vertical).toBeLessThan(3);
-    await remember.check();await permission.getByRole('button',{name:'允许',exact:true}).click();
-    await expect(permission).toContainText('browser payload');await remember.check();await permission.getByRole('button',{name:'允许',exact:true}).click();
     await expect(panel.getByText('Done',{exact:true})).toBeVisible();expect(mcpCalls).toBe(before+2);await expect(permission).toHaveCount(0);
-    // The same conversation keeps its read grants after restore and resend.
+    // Catalog discovery and reviewed reads remain automatic after restore/resend.
     await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
     await panel.locator('article.user').last().getByRole('button',{name:'重发消息'}).click();
     await expect.poll(()=>mcpCalls).toBe(before+4);await expect(panel.getByText('Done',{exact:true})).toBeVisible();await expect(permission).toHaveCount(0);
-    // A changed reviewed revision needs consent again in ask mode.
-    mcpRevision='c'.repeat(64);await panel.locator('article.user').last().getByRole('button',{name:'重发消息'}).click();
+    // A tool changed to unknown risk needs confirmation even in ask mode.
+    mcpRevision='c'.repeat(64);mcpRisk='unknown';await panel.locator('article.user').last().getByRole('button',{name:'重发消息'}).click();
     await expect(permission).toContainText('browser payload');expect(mcpCalls).toBe(before+4);
     await permission.getByRole('button',{name:'拒绝',exact:true}).click();await expect(panel.getByText('Done',{exact:true})).toBeVisible();
-    await resetConversation();await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('read');
+    mcpRisk='read';await resetConversation();await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('read');
     await input.fill('Read-only authorization needs no per-call prompt');await input.press('Enter');
     await expect.poll(()=>mcpCalls).toBe(before+6);await expect(panel.getByText('Done',{exact:true})).toBeVisible();await expect(permission).toHaveCount(0);expect(errors).toEqual([]);
   }
   console.log(
-    "Web harness UI: Enter/Alt+Enter, diff approval, undo, restore/resend, MCP dialog layout and scoped session read grants passed",
+    "Web harness UI: Enter/Alt+Enter, diff approval, undo, restore/resend, MCP dialog, automatic reviewed reads and explicit error retry passed",
   );
 } finally {
   await browser.close();

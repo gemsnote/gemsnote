@@ -15,11 +15,11 @@
 | 公共工具先批准，个人限制不冒充只读 | `Store.SetPolicies/Tools`；`TestServiceControlsCheckStateAndPersonalToolRestrictions` | 公共未批准工具不可调用；个人默认拒绝／精确名称覆盖；远端 `readOnlyHint` 不产生自动权限 |
 | Streamable HTTP 能连接且不串会话 | `TestStreamableHTTPIdentityIsolationAndCancellation` | `2026-07-28` 无状态与 `2025-11-25` 有状态，均测试 JSON/SSE；同一公共凭据的操作也使用不同 session；不转发 cookie |
 | 客户端 Agent 使用工具，服务端仅代理与网关 | `frontend/tests/mcp-live.mjs` 与 `scripts/test-ai.py` 的合成模型分支 | Chromium → 真实 LLM proxy → 客户端发现／确认 → MCP 网关 → 结果 → 普通版本化笔记保存；一次外部业务调用，凭据不进入模型 |
-| 每次询问／只读／完全授权遵循矩阵 | `frontend/src/mcpHarness.test.ts`；`frontend/tests/ai-harness.mjs` | 目录读取在询问模式先确认；只有经审核只读工具可自动执行；写入及未知工具在完全授权下仍确认；模型伪造 `confirmed/risk` 无效 |
+| 每次询问／只读／完全授权遵循矩阵 | `frontend/src/mcpHarness.test.ts`；`frontend/tests/ai-harness.mjs` | 目录发现及管理员审核的只读工具在所有模式下免确认；写入及未知工具在完全授权下仍确认；模型伪造 `confirmed/risk` 无效 |
 | 私有笔记每篇、每次外发单独确认 | `AIHarness` 的私有来源集合及对应单元测试 | 单来源和多来源、每次调用、恢复历史、参数不含原文字面值时仍确认；拒绝任一来源后不切换工具／参数绕过 |
 | 用户能缩小本会话范围 | MCP 选择器与 `mcpAllowed`；`mcpHarness.test.ts` | 禁用服务／工具后，即使模型继续指定该名称也不能调用；账户切换沿用捕获身份与卸载取消机制 |
 | 配置、凭据、策略和账号撤销生效 | `TestAdmissionAndRevocationFailClosed`、SDK 执行前检查测试 | 接收调用与发现后再次授权；用户、会话、服务、连接、个人凭据和策略撤销均停止等待；删除服务拒绝后续调用 |
-| 写操作超时、重复、取消不自动重放 | `TestPublicApprovalAndDurableIdempotency`、`TestCancelAndUnknownResultNeverReplay`；真实 HTTP 取消；浏览器响应丢失测试 | 用户内 ID + 参数／版本摘要；重复 ID 换参数 409；结果未知不重试；刷新后查询已有结果；未核对前不重放消息 |
+| 写操作超时、重复、取消不自动重放 | `TestPublicApprovalAndDurableIdempotency`、`TestCancelAndUnknownResultNeverReplay`；真实 HTTP 取消；浏览器响应丢失测试 | 用户内 ID + 参数／版本摘要；重复 ID 换参数 409；不自动重试；失败后由用户确认是否用新 ID 重试，结果未知时提示重复执行风险；拒绝后保留回执，刷新后可查询已有结果 |
 | 取消不被误称为业务回滚 | 持久 receipt、`Store.Cancel` 及助手提示 | HTTP 返回 `stopRequested`；跨实例读取取消标记；结果未知保持未知，不保证第三方撤销 |
 | 地址仅由管理员决定 | `HTTPRemote`；`TestAdministratorEndpointsNeedNoNetworkAllowlist`、`TestHTTPResponseLimitsAndRedirects`、`TestMCPTransportStillVerifiesTLSCertificates` | 管理员配置 HTTP/HTTPS 地址，使用系统 DNS/代理，不执行地址白名单和 DNS/IP 过滤；固定 URL、TLS 证书验证、禁重定向、系统头与控制字符拒绝 |
 | 限额与超时真实执行 | `scripts/test-mcp.sh`、`TestMCPSharedAdmission`、`TestPerServiceExecutionDeadline`、`TestSelectedServiceLimitSurvivesGlobalToggle` | Redis 用户／服务两级原子额度、服务上限不能扩大部署额度、Redis 故障拒绝调用、每服务超时、全局停用再启用不会突破用户已选 20 服务上限 |

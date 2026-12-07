@@ -6,25 +6,7 @@ import {NotebookTools,privateNotebook} from './aiNotebookTools';
 
 export type Authorization = "ask" | "read" | "full";
 
-// A remembered read grant covers a reviewed tool, not one set of search terms.
-// Its revision binds the service, identity and administrator-reviewed schema.
-// Private disclosure and side-effect confirmations never use remembered grants.
-export function readPermissionScope(description: string): string {
-  try {
-    const item = JSON.parse(description);
-    if (item?.operation === 'mcp_call_tool' && item.risk === 'read' &&
-        Array.isArray(item.privateNoteIds) && item.privateNoteIds.length === 0 &&
-        (!item.privateNotebookIds || Array.isArray(item.privateNotebookIds) && item.privateNotebookIds.length === 0) &&
-        [item.serviceId, item.tool, item.revision].every(value => typeof value === 'string' && value.length)) {
-      return JSON.stringify(['mcp-read', item.serviceId, item.identity, item.tool, item.revision]);
-    }
-    if (item?.operation === 'mcp_find_tools' && Array.isArray(item.serviceIds) &&
-        item.serviceIds.every((id: unknown) => typeof id === 'string')) {
-      return JSON.stringify(['mcp-catalog', [...new Set(item.serviceIds)].sort()]);
-    }
-  } catch {}
-  return description;
-}
+export type MCPFailure={service:string;tool:string;risk:string;arguments:Record<string,unknown>;uncertain:boolean;code?:string;detail?:string};
 export type HarnessMessage = {
   role: string;
   content: string;
@@ -76,6 +58,7 @@ export type HarnessUI = {
   mcpServices?: () => string[];
   mcpAllowed?: (serviceId:string,toolName:string) => boolean;
   mcpEvent?: (event:{service:string;tool:string;state:string;summary?:string})=>void;
+  retryMCP?: (failure:MCPFailure)=>Promise<boolean>;
 };
 
 function tool(
@@ -581,7 +564,7 @@ export class AIHarness {
   }
   acknowledgeMCP(){this.pendingMCP=undefined;this.ui.checkpoint?.()}
 
-  private async execute(call: ToolCall, signal: AbortSignal): Promise<unknown> {
+  private async execute(call: ToolCall, signal: AbortSignal, retryApproved=false): Promise<unknown> {
     const args = JSON.parse(call.function.arguments);
     if (!args || typeof args !== "object" || Array.isArray(args))
       throw new Error("aiInvalidTask");
@@ -593,7 +576,7 @@ export class AIHarness {
       const ids=this.ui.mcpServices?.()||[];
       if(!ids.length)return {tools:[],total:0};
       if(typeof args.query!=='string'||!Number.isInteger(args.offset??0)||(args.offset??0)<0)throw new Error('mcpInvalidRequest');
-      if(this.mode()==='ask'&&!await this.ui.authorize(JSON.stringify({operation:'mcp_find_tools',serviceIds:ids}))){this.mcpBlocked=true;throw new Error('permissionDenied')}
+      // The enabled tool catalog contains metadata only, not a business call.
       signal.throwIfAborted();
       const response=await this.request('/mcp/tools',{serviceIds:ids,query:args.query,offset:args.offset??0,limit:10,refresh:true},{signal});
       const tools:MCPTool[]=[];let bytes=0,consumed=0;
@@ -606,7 +589,7 @@ export class AIHarness {
       return {tools,total:response.Total,nextOffset:(args.offset??0)+consumed,untrusted:true};
     }
     if (name==='mcp_call_tool') {
-      if(this.mcpBlocked||this.pendingMCP)throw new Error('mcpCallBlocked');
+      if((this.mcpBlocked||this.pendingMCP)&&!retryApproved)throw new Error('mcpCallBlocked');
       const item=this.mcpCatalog.get(`${args.serviceId}:${args.tool}`);
       if(!item||item.revision!==args.revision||!this.ui.mcpServices?.().includes(item.serviceId)||this.ui.mcpAllowed?.(item.serviceId,item.name)===false)throw new Error('mcpConfigurationChanged');
       if(!args.arguments||typeof args.arguments!=='object'||Array.isArray(args.arguments))throw new Error('mcpInvalidArguments');
@@ -622,23 +605,40 @@ export class AIHarness {
         signal.throwIfAborted();
       }
       const always=item.risk!=='read';
-      if(always||this.mode()==='ask'){
+      if(always&&!retryApproved){
         const approved=await this.ui.authorize(JSON.stringify({operation:'mcp_call_tool',...actual,privateNoteIds:[...this.privateReadIDs],privateNotebookIds:[...this.privateNotebookReadIDs]}),always);
         if(!approved){this.mcpBlocked=true;throw new Error('permissionDenied')}
       }
       signal.throwIfAborted();
+      this.mcpBlocked=false;
       const id=objectId();
       this.pendingMCP={id,serviceId:item.serviceId,tool:item.name,toolCallId:call.id};this.ui.checkpoint?.();
       const abort=()=>{void this.request(`/mcp/calls/${id}/cancel`,{}).catch(()=>{})};
       signal.addEventListener('abort',abort,{once:true});
       this.ui.mcpEvent?.({service:item.serviceName,tool:item.name,state:'running'});
+      let result:any,failure:unknown;
       try{
         const response=await this.request('/mcp/calls',{id,serviceId:item.serviceId,tool:item.name,revision:item.revision,arguments:args.arguments},{signal});
         if(response.Call.status!=='completed'||!response.Call.result){this.mcpBlocked=true;throw new Error('mcpResultUnknown')}
         this.pendingMCP=undefined;this.ui.checkpoint?.();
         this.ui.mcpEvent?.({service:item.serviceName,tool:item.name,state:response.Call.result.isError?'error':'completed',summary:String(response.Call.result.text||'').slice(0,300)});
-        return {...response.Call.result,untrusted:true};
-      }catch(error){this.mcpBlocked=true;if(['mcpInvalidRequest','mcpInvalidArguments','mcpConfigurationChanged','mcpCredentialsUnavailable','mcpToolNotAllowed','mcpLimitExceeded'].includes(errorCode(error)))this.pendingMCP=undefined;this.ui.mcpEvent?.({service:item.serviceName,tool:item.name,state:this.pendingMCP?'unknown':'error'});throw error}finally{signal.removeEventListener('abort',abort);this.ui.checkpoint?.()}
+        result=response.Call.result;
+      }catch(error){failure=error;this.mcpBlocked=true;if(['mcpInvalidRequest','mcpInvalidArguments','mcpConfigurationChanged','mcpCredentialsUnavailable','mcpToolNotAllowed','mcpLimitExceeded'].includes(errorCode(error)))this.pendingMCP=undefined;this.ui.mcpEvent?.({service:item.serviceName,tool:item.name,state:this.pendingMCP?'unknown':'error'})}finally{signal.removeEventListener('abort',abort);this.ui.checkpoint?.()}
+      if(failure||result?.isError){
+        // Only an explicit user retry can issue a fresh call ID. Declining
+        // blocks alternate model attempts for the rest of this turn. Unknown
+        // outcomes retain their receipt until reviewed or explicitly retried.
+        this.mcpBlocked=true;
+        if(!signal.aborted&&errorCode(failure)!=='NOTLOGIN'&&this.ui.retryMCP&&await this.ui.retryMCP({...actual,uncertain:!!this.pendingMCP,...(failure?{code:errorCode(failure)}:{detail:String(result.text||'').slice(0,2000)})})){
+          signal.throwIfAborted();
+          // This confirmation covers the exact tool/parameters, including a
+          // warning about duplicate effects. Private sources are re-confirmed;
+          // retain the old receipt until the next dispatch is actually ready.
+          return this.execute(call,signal,true);
+        }
+      }
+      if(failure)throw failure;
+      return {...result,untrusted:true};
     }
     if (name === "read_note") {
       const doc = await this.document(args.noteId||this.currentId, signal),

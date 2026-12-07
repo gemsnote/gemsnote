@@ -6,10 +6,10 @@ import { captureAIClient, type AIRequest } from "../ai";
 import type { Params } from "../api";
 import {
   AIHarness,
-  readPermissionScope,
   type Authorization,
   type Change,
   type NoteDocument,
+  type MCPFailure,
 } from "../aiHarness";
 import { errorMessage } from "../errors";
 import { language } from "../i18n";
@@ -56,7 +56,7 @@ const messages = ref<{ role: string; text: string }[]>([]),
   reviewing = ref(false);
 const editingIndex = ref(-1),
   editDraft = ref("");
-const permission = ref<{ description: string; always: boolean }>(),
+const permission = ref<{ description: string; always: boolean; retry?:boolean }>(),
   remember = ref(false);
 const streaming = ref("");
 const floating=ref<HTMLElement>(),position=ref({x:24,y:70}),activeContext=ref<any>();
@@ -156,7 +156,7 @@ async function open() {
 }
 watch(()=>props.open,value=>{if(value)void open();else{stop();mcpOpen.value=false;endDrag?.()}},{immediate:true});
 function authorize(description: string, always = false): Promise<boolean> {
-  const scope=readPermissionScope(description);
+  const scope=description;
   if (!always && grants.has(scope)) return Promise.resolve(true);
   remember.value = false;
   permission.value = { description, always };
@@ -166,6 +166,11 @@ function authorize(description: string, always = false): Promise<boolean> {
       resolve(!!value);
     };
   });
+}
+function retryMCP(failure:MCPFailure):Promise<boolean>{
+  remember.value=false;
+  permission.value={description:JSON.stringify({operation:'mcp_retry',...failure}),always:true,retry:true};
+  return new Promise(resolve=>{answerPermission=value=>resolve(value===true)});
 }
 function permissionAnswer(allowed: boolean) {
   answerPermission?.(allowed && remember.value ? "session" : allowed);
@@ -183,7 +188,7 @@ function permissionLabel(description: string) {
   if(description==='search_notebooks')return tr('搜索笔记本名称和路径','Search notebook names and paths');
   try {
     const item = JSON.parse(description);
-    if(item.operation==='mcp_find_tools')return tr('读取所选 MCP 服务的工具目录（名称、说明和参数 schema），作为模型的参考数据。','Read tool names, descriptions and parameter schemas from the selected MCP services as model reference data.')+'\n'+(item.serviceIds||[]).join('\n');
+    if(item.operation==='mcp_retry')return [`${item.service} · ${item.tool}`,item.code?errorMessage(item.code):item.detail,item.uncertain?(item.risk==='read'?tr('上次读取结果未确认，将重新发起读取。','The previous read is unconfirmed. A retry starts a new read.'):tr('上次执行结果未确认；重试可能造成重复写入、发送或付费，请先核对外部服务。','The previous outcome is unknown. Retrying may duplicate writes, messages or charges. Check the external service first.')):tr('重试会再次执行相同工具和参数。','Retrying will call the same tool with the same arguments again.'),JSON.stringify(item.arguments,null,2)].filter(Boolean).join('\n');
     if(item.operation==='mcp_call_tool')return [tr('外部 MCP 调用','External MCP call'),`${item.service} · ${item.tool}`,item.identity==='public'?tr('使用管理员配置的公共身份','Uses the administrator-configured shared identity'):tr('使用当前用户的个人身份','Uses your personal identity'),item.privateNoteIds?.length||item.privateNotebookIds?.length?tr('可能包含私有内容；本次授权与模型读取授权独立。','May include private data. This consent is separate from model access.'): '',...(item.privateNoteIds||[]),...(item.privateNotebookIds||[]),JSON.stringify(item.arguments,null,2)].filter(Boolean).join('\n');
     if(item.operation==='create_notebook')return [tr('创建笔记本','Create notebook'),item.title,tr('上级：','Parent: ')+(item.parent||tr('根目录','Root'))].join('\n');
     if(['rename_notebook','move_notebook','organize_notebooks'].includes(item.operation))return [tr('确认调整笔记本结构','Review notebook changes'),...item.changes.map((change:any)=>`${change.before} → ${change.after}`),tr('逐项执行；失败或取消时保留已完成的修改。','Changes apply one at a time. Completed changes remain if execution fails or is cancelled.')].join('\n');
@@ -217,6 +222,7 @@ function reviewAnswer(allowed: boolean) {
 }
 const ui = {
   authorize,
+  retryMCP,
   review,
   mcpServices:()=>mcpServices.value.map(s=>s.service.id).filter(id=>!mcpDisabled.value.includes(id)),
   mcpAllowed:(serviceId:string,name:string)=>!mcpDisabledTools.value.includes(`${serviceId}:${name}`),
@@ -576,8 +582,8 @@ onBeforeUnmount(() => {
           <p>
             {{
               tr(
-                permission.description.startsWith('private:') ? "允许 AI 本次读取私有笔记？" : permission.always ? "允许执行此操作？" : "允许读取以下内容？",
-                permission.description.startsWith('private:')
+                permission.retry?"MCP 调用失败，是否重试？":permission.description.startsWith('private:') ? "允许 AI 本次读取私有笔记？" : permission.always ? "允许执行此操作？" : "允许读取以下内容？",
+                permission.retry?"MCP call failed. Retry?":permission.description.startsWith('private:')
                   ? "Allow AI to read this private note now?"
                   : permission.always
                   ? "Allow this operation?"
@@ -588,9 +594,9 @@ onBeforeUnmount(() => {
           <pre>{{ permissionLabel(permission.description) }}</pre>
           <label v-if="!permission.always" class="remember-permission"><input v-model="remember" type="checkbox" /><span>{{tr("在本次对话中都允许", "Allow for this conversation")}}</span></label>
           <button @click="permissionAnswer(false)">
-            {{ tr("拒绝", "Deny") }}</button
+            {{ permission.retry?tr('取消','Cancel'):tr("拒绝", "Deny") }}</button
           ><button @click="permissionAnswer(true)">
-            {{ tr("允许", "Allow") }}
+            {{ permission.retry?tr('重试','Retry'):tr("允许", "Allow") }}
           </button>
         </div>
         <div v-if="diff" class="changes">
