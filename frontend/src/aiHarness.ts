@@ -4,6 +4,25 @@ import { errorCode } from "./errors";
 import type {MCPTool} from './mcp';
 
 export type Authorization = "ask" | "read" | "full";
+
+// A remembered read grant covers a reviewed tool, not one set of search terms.
+// Its revision binds the service, identity and administrator-reviewed schema.
+// Private disclosure and side-effect confirmations never use remembered grants.
+export function readPermissionScope(description: string): string {
+  try {
+    const item = JSON.parse(description);
+    if (item?.operation === 'mcp_call_tool' && item.risk === 'read' &&
+        Array.isArray(item.privateNoteIds) && item.privateNoteIds.length === 0 &&
+        [item.serviceId, item.tool, item.revision].every(value => typeof value === 'string' && value.length)) {
+      return JSON.stringify(['mcp-read', item.serviceId, item.identity, item.tool, item.revision]);
+    }
+    if (item?.operation === 'mcp_find_tools' && Array.isArray(item.serviceIds) &&
+        item.serviceIds.every((id: unknown) => typeof id === 'string')) {
+      return JSON.stringify(['mcp-catalog', [...new Set(item.serviceIds)].sort()]);
+    }
+  } catch {}
+  return description;
+}
 export type HarnessMessage = {
   role: string;
   content: string;
@@ -551,7 +570,7 @@ export class AIHarness {
       if(!item||item.revision!==args.revision||!this.ui.mcpServices?.().includes(item.serviceId)||this.ui.mcpAllowed?.(item.serviceId,item.name)===false)throw new Error('mcpConfigurationChanged');
       if(!args.arguments||typeof args.arguments!=='object'||Array.isArray(args.arguments))throw new Error('mcpInvalidArguments');
       if(!safeMCPNumbers(args.arguments))throw new Error('mcpInvalidArguments');
-      const actual={service:item.serviceName,identity:item.identity,tool:item.name,revision:item.revision,arguments:args.arguments};
+      const actual={serviceId:item.serviceId,service:item.serviceName,identity:item.identity,tool:item.name,revision:item.revision,risk:item.risk,arguments:args.arguments};
       // Model tool parameters cannot claim approval or choose their own risk.
       for(const noteId of this.privateReadIDs){
         if(!await this.ui.authorize(JSON.stringify({operation:'mcp_call_tool',...actual,privateNoteIds:[noteId]}),true)){this.mcpBlocked=true;throw new Error('permissionDenied')}

@@ -30,8 +30,8 @@ try {
     id = "507f1f77bcf86cd799439012",
     book = "507f1f77bcf86cd799439013",
     profile = "507f1f77bcf86cd799439014";
-  let mcpMode=false,mcpCalls=0,mcpCallId='';
-  const mcpService='507f1f77bcf86cd799439015',mcpRevision='a'.repeat(64);
+  let mcpMode=false,mcpCalls=0,mcpCallId='',mcpReadSequence=false,mcpRisk='write',mcpFail=true,mcpRevision='a'.repeat(64);
+  const mcpService='507f1f77bcf86cd799439015';
   let doc = {
       Note: {
         NoteId: id,
@@ -67,8 +67,8 @@ try {
     else if (path === "/api2/document") data = doc;
     else if (path === "/api2/attachments") data = [];
     else if(path==='/api2/mcp/services')data={Ok:true,Services:[{service:{id:mcpService,name:'Browser MCP fixture',mode:'public'},enabled:true}]};
-    else if(path==='/api2/mcp/tools')data={Ok:true,Total:1,Tools:[{name:'external_write',description:'Synthetic only',inputSchema:{type:'object'},schemaDigest:'b'.repeat(64),risk:'write',serviceId:mcpService,serviceName:'Browser MCP fixture',identity:'public',revision:mcpRevision}]};
-    else if(path==='/api2/mcp/calls'){mcpCalls++;mcpCallId=req.postDataJSON().id;await route.abort('failed');return}
+    else if(path==='/api2/mcp/tools')data={Ok:true,Total:1,Tools:[{name:'external_write',description:'Synthetic only',inputSchema:{type:'object'},schemaDigest:'b'.repeat(64),risk:mcpRisk,serviceId:mcpService,serviceName:'Browser MCP fixture',identity:'public',revision:mcpRevision}]};
+    else if(path==='/api2/mcp/calls'){mcpCalls++;mcpCallId=req.postDataJSON().id;if(mcpFail){await route.abort('failed');return}data={Ok:true,Call:{id:mcpCallId,status:'completed',result:{text:'Read result',isError:false,truncated:false}}}}
     else if(path===`/api2/mcp/calls/${mcpCallId}`)data={Ok:true,Call:{id:mcpCallId,status:'completed',result:{text:'Recovered browser fixture result',isError:false,truncated:false}}};
     else if (path === "/api2/ai/profiles")
       data = {
@@ -88,7 +88,7 @@ try {
       calls++;
       const step = body.messages.filter((m) => m.role === "tool").length;
       const tool =
-        mcpMode ? (step===0?{name:'mcp_find_tools',args:{query:'fixture'}}:step===1?{name:'mcp_call_tool',args:{serviceId:mcpService,tool:'external_write',revision:mcpRevision,arguments:{text:'browser payload'}}}:null) : step === 0
+        mcpMode ? (step===0?{name:'mcp_find_tools',args:{query:'fixture'}}:step===1||mcpReadSequence&&step===2?{name:'mcp_call_tool',args:{serviceId:mcpService,tool:'external_write',revision:mcpRevision,arguments:{text:step===1?'browser payload':'different search query'}}}:null) : step === 0
           ? { name: "read_note", args: { noteId: id } }
           : step === 1
             ? {
@@ -164,6 +164,12 @@ try {
   }));
   expect(layout.note).toBeLessThanOrEqual(layout.panel);
   const input = panel.getByRole("textbox", { name: "给 AI 的消息" });
+  await expect(panel.getByRole('button',{name:'清空',exact:true})).toHaveCount(0);
+  async function resetConversation(){
+    // Reset only this fixture's cached conversation between independent cases.
+    await page.evaluate(()=>{for(const key of Object.keys(sessionStorage))if(key.startsWith('gemsnote:ai-harness:'))sessionStorage.removeItem(key)});
+    await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
+  }
   await input.fill("line one");
   await input.press("Alt+Enter");
   await input.press("a");
@@ -187,7 +193,7 @@ try {
   await page.getByRole("button", { name: "AI 助手", exact: true }).click();
   await expect(panel.getByText("Done", { exact: true })).toBeVisible();
   expect(calls).toBe(3);
-  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await resetConversation();
   await panel
     .getByRole("combobox", { name: "授权", exact: true })
     .selectOption("full");
@@ -202,7 +208,7 @@ try {
   ).toHaveCount(0);
   await panel.getByRole("button", { name: "撤销修改", exact: true }).click();
   await expect.poll(() => doc.Content).toBe("Original body");
-  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await resetConversation();
   await panel
     .getByRole("combobox", { name: "授权", exact: true })
     .selectOption("read");
@@ -217,7 +223,7 @@ try {
   expect(saves).toBe(4);
   expect(errors).toEqual([]);
   const beforeLostResponse = calls;
-  await panel.getByRole("button", { name: "清空", exact: true }).click();
+  await resetConversation();
   await panel
     .getByRole("combobox", { name: "授权", exact: true })
     .selectOption("full");
@@ -269,10 +275,17 @@ try {
   {
     // Start a clean conversation after the existing note-write regression.
     await expect(panel.getByText('Done',{exact:true})).toBeVisible();
-    await panel.getByRole('button',{name:'清空',exact:true}).click();
-    calls=0;mcpMode=true;await page.reload();
-    await page.getByRole('button',{name:'AI 助手',exact:true}).click();
-    await expect(panel.locator('.mcp-selector')).toContainText('MCP');
+    calls=0;mcpMode=true;await resetConversation();
+    const mcpLink=panel.getByRole('button',{name:'MCP 详情',exact:true});await expect(mcpLink).toBeVisible();
+    expect(await panel.locator('.options').evaluate(el=>el.lastElementChild?.textContent)).toBe('MCP');
+    const beforeOptions=await panel.locator('.options').boundingBox();await mcpLink.click();
+    const mcpDialog=page.getByRole('dialog',{name:'MCP 详情',exact:true});await expect(mcpDialog).toBeVisible();
+    await expect(mcpDialog).toContainText('Browser MCP fixture');await expect(mcpDialog).toContainText('Synthetic only');
+    const afterOptions=await panel.locator('.options').boundingBox();expect(afterOptions.height).toBe(beforeOptions.height);
+    const mcpTool=mcpDialog.getByRole('checkbox',{name:/^external_write/});await mcpTool.uncheck();
+    await mcpDialog.getByRole('button',{name:'关闭',exact:true}).click();await expect(mcpDialog).toHaveCount(0);
+    await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
+    await mcpLink.click();await expect(mcpTool).not.toBeChecked();await mcpTool.check();await mcpDialog.getByRole('button',{name:'关闭',exact:true}).click();
     await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('full');
     await input.fill('Use the synthetic external tool');await input.press('Enter');
     await expect(panel.locator('.permission')).toContainText('Browser MCP fixture');
@@ -288,8 +301,34 @@ try {
     await expect(panel.getByText('已取回 MCP 结果：Recovered browser fixture result',{exact:true})).toBeVisible();
     expect(mcpCalls).toBe(1);expect(errors).toEqual([]);
   }
+  {
+    mcpReadSequence=true;mcpRisk='read';mcpFail=false;await resetConversation();
+    const before=mcpCalls,permission=panel.locator('.permission');
+    await input.fill('Read twice with different search terms');await input.press('Enter');
+    await expect(permission).toContainText('工具目录');
+    const remember=permission.getByRole('checkbox',{name:'在本次对话中都允许',exact:true});
+    const alignment=await permission.locator('.remember-permission').evaluate(label=>{
+      const input=label.querySelector('input').getBoundingClientRect(),text=label.querySelector('span').getBoundingClientRect(),box=label.getBoundingClientRect();
+      return {offset:input.left-box.left,spacing:text.left-input.right,vertical:Math.abs((input.top+input.bottom-text.top-text.bottom)/2)};
+    });
+    expect(alignment.offset).toBeLessThan(3);expect(alignment.spacing).toBeGreaterThanOrEqual(0);expect(alignment.vertical).toBeLessThan(3);
+    await remember.check();await permission.getByRole('button',{name:'允许',exact:true}).click();
+    await expect(permission).toContainText('browser payload');await remember.check();await permission.getByRole('button',{name:'允许',exact:true}).click();
+    await expect(panel.getByText('Done',{exact:true})).toBeVisible();expect(mcpCalls).toBe(before+2);await expect(permission).toHaveCount(0);
+    // The same conversation keeps its read grants after restore and resend.
+    await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
+    await panel.locator('article.user').last().getByRole('button',{name:'重发消息'}).click();
+    await expect.poll(()=>mcpCalls).toBe(before+4);await expect(panel.getByText('Done',{exact:true})).toBeVisible();await expect(permission).toHaveCount(0);
+    // A changed reviewed revision needs consent again in ask mode.
+    mcpRevision='c'.repeat(64);await panel.locator('article.user').last().getByRole('button',{name:'重发消息'}).click();
+    await expect(permission).toContainText('browser payload');expect(mcpCalls).toBe(before+4);
+    await permission.getByRole('button',{name:'拒绝',exact:true}).click();await expect(panel.getByText('Done',{exact:true})).toBeVisible();
+    await resetConversation();await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('read');
+    await input.fill('Read-only authorization needs no per-call prompt');await input.press('Enter');
+    await expect.poll(()=>mcpCalls).toBe(before+6);await expect(panel.getByText('Done',{exact:true})).toBeVisible();await expect(permission).toHaveCount(0);expect(errors).toEqual([]);
+  }
   console.log(
-    "Web harness UI: Enter/Alt+Enter/composition, diff approval, undo, close/restore and no worker dependency passed",
+    "Web harness UI: Enter/Alt+Enter, diff approval, undo, restore/resend, MCP dialog layout and scoped session read grants passed",
   );
 } finally {
   await browser.close();

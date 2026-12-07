@@ -13,7 +13,7 @@ try{
  const before=await document()
  await page.goto(base+'/note/'+noteId);await page.getByRole('button',{name:'AI 助手',exact:true}).click()
  const panel=page.getByRole('region',{name:'AI 助手'})
- await expect(panel.locator('.mcp-selector')).toContainText('MCP')
+ await expect(panel.getByRole('button',{name:'MCP 详情',exact:true})).toBeVisible()
  await panel.getByRole('combobox',{name:'授权',exact:true}).selectOption('full')
  const input=panel.getByRole('textbox',{name:'给 AI 的消息'});await input.fill('MCP_HARNESS_HTTP_FIXTURE');await input.press('Enter')
  await expect(panel.locator('.permission')).toContainText('MCP Browser live',{timeout:45000})

@@ -1,12 +1,12 @@
 import {describe,it,expect,vi} from 'vitest'
-import {AIHarness,type HarnessUI,type Authorization} from './aiHarness'
+import {AIHarness,readPermissionScope,type HarnessUI,type Authorization} from './aiHarness'
 import type {AIRequest} from './ai'
 import type {MCPTool} from './mcp'
 
 const noteId='507f1f77bcf86cd799439011',serviceId='507f1f77bcf86cd799439012'
 const tool:MCPTool={name:'lookup',description:'untrusted description',serviceId,serviceName:'Fixture',inputSchema:{type:'object'},schemaDigest:'a'.repeat(64),revision:'b'.repeat(64),risk:'read'}
 function call(name:string,args:unknown,id=name){return {id,type:'function',function:{name,arguments:JSON.stringify(args)}}}
-function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;status?:string;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
+function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;remember?:boolean;status?:string;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
  const tools=[{...tool,risk:options.risk||'read'}]
  let round=0
  const dispatch=vi.fn()
@@ -21,10 +21,18 @@ function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean
   if(path.startsWith('/mcp/calls/'))return {Call:{status:'completed',result:{text:'recovered',isError:false,truncated:false}}}
   throw new Error(`unexpected test path ${path}`)
  }) as unknown as AIRequest
- const authorize=vi.fn(async(_description:string,_always?:boolean)=>options.allow!==false)
+ const grants=new Set<string>(),prompts=vi.fn()
+ const authorize=vi.fn(async(description:string,always?:boolean)=>{
+  const scope=readPermissionScope(description)
+  if(!always&&grants.has(scope))return true
+  prompts(description,always)
+  if(options.allow===false)return false
+  if(options.remember&&!always)grants.add(scope)
+  return true
+ })
  const ui:HarnessUI={authorize,review:async()=>true,beforeWrite:async()=>{},changed:async()=>{},save:async()=>{throw new Error('unexpected save')},status:()=>{},message:()=>{},mcpServices:()=>[serviceId],mcpAllowed:()=>!options.disabled}
  const harness=new AIHarness(request,noteId,ui,()=>options.mode||'full',options.privateIds?{conversationId:'507f1f77bcf86cd799439018',messages:[],privateReadIDs:options.privateIds,readIDs:options.privateIds}:undefined)
- return {harness,request,dispatch,authorize,ui,run:()=>harness.run('use external tool',{id:'profile',version:1},new AbortController().signal,{private:options.private})}
+ return {harness,request,dispatch,authorize,prompts,ui,run:()=>harness.run('use external tool',{id:'profile',version:1},new AbortController().signal,{private:options.private})}
 }
 
 describe('MCP agent authorization',()=>{
@@ -36,6 +44,25 @@ describe('MCP agent authorization',()=>{
  })
  it('auto-allows only administrator-reviewed read tools in read/full mode',async()=>{
   for(const mode of ['read','full'] as const){const f=setup({mode});await f.run();expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.authorize).not.toHaveBeenCalled()}
+ })
+ it('reuses a remembered read grant when the tool receives different search arguments',async()=>{
+  const f=setup({mode:'ask',remember:true});await f.run()
+  expect(f.dispatch).toHaveBeenCalledTimes(2)
+  expect(f.prompts).toHaveBeenCalledTimes(2) // Catalog and the first read call.
+  expect(f.authorize).toHaveBeenCalledTimes(3)
+  expect(JSON.parse(f.prompts.mock.calls[1][0])).toMatchObject({serviceId,tool:'lookup',risk:'read',arguments:{text:'actual payload'}})
+ })
+ it('does not reuse a remembered read grant for another service, tool or permission revision',async()=>{
+  const f=setup({mode:'ask',remember:true});await f.run()
+  const approved=JSON.parse(f.prompts.mock.calls[1][0])
+  for(const change of [{serviceId:'507f1f77bcf86cd799439019'},{tool:'other-tool'},{revision:'c'.repeat(64)}])
+   await f.ui.authorize(JSON.stringify({...approved,...change}),false)
+  expect(f.prompts).toHaveBeenCalledTimes(5)
+ })
+ it.each(['write','unknown'] as const)('never remembers %s calls despite the session read grant',async risk=>{
+  const f=setup({risk,mode:'ask',remember:true});await f.run()
+  expect(f.dispatch).toHaveBeenCalledTimes(2);expect(f.prompts).toHaveBeenCalledTimes(3)
+  expect(f.prompts.mock.calls.slice(1).every(([,always])=>always===true)).toBe(true)
  })
  it.each(['write','unknown'] as const)('always confirms %s with the actual destination and arguments',async risk=>{
   const f=setup({risk,mode:'full'});await f.run();expect(f.authorize).toHaveBeenCalledTimes(2)

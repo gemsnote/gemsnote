@@ -39,20 +39,26 @@ async function clear(row:MCPConnection){
 <template>
  <section class="card mcp-services"><h2>{{tr('MCP 服务','MCP services')}}</h2>
   <p v-if="!rows.length">{{tr('管理员尚未配置 MCP 服务。','No MCP services have been configured by an administrator.')}}</p>
-  <div v-for="row in rows" :key="row.service.id" class="mcp-row">
-   <div class="mcp-head">
-    <label class="mcp-toggle"><input type="checkbox" :checked="row.enabled||!!row.selected" :disabled="busy||(!row.service.enabled&&!row.enabled&&!row.selected)" :aria-label="`${tr('启用','Enable')} ${row.service.name}`" @click.prevent="toggle(row)"><strong>{{row.service.name}}</strong></label>
-    <span class="mcp-kind">{{row.service.mode==='public'?tr('公共服务','Public service'):tr('个人服务','Personal service')}}</span>
-   </div>
-   <p>{{row.service.description}}</p>
-   <small>{{row.enabled?tr('已启用','Enabled'):row.selected?tr('已选择，当前不可用或需要重新启用','Selected; currently unavailable or needs re-enabling'):row.needsCredential?tr('需要配置个人凭据','Personal credential required'):tr('未启用','Not enabled')}}</small>
-   <small v-if="row.service.mode==='public'&&row.service.lastCheckStatus==='unavailable'">{{tr('公共服务暂不可用，请联系管理员。','This public service is unavailable. Contact the administrator.')}}</small>
-   <small v-if="row.service.mode==='public'">{{tr('使用管理员配置的共享第三方账户。','Uses the shared third-party account configured by the administrator.')}}</small>
-   <small v-else>{{row.service.credentialHelp}}</small>
-   <div class="actions">
-    <template v-if="row.service.mode==='personal'&&(row.enabled||row.hasCredential)"><button type="button" class="link-button" :disabled="busy" @click="editCredential(row)">{{row.hasCredential?tr('更新个人凭据','Update my credential'):tr('配置个人凭据','Configure my credential')}}</button><button v-if="row.hasCredential" type="button" class="link-button danger" :disabled="busy" @click="clear(row)">{{tr('清除凭据','Clear credential')}}</button></template>
-    <small v-if="!row.service.enabled">{{tr('管理员已停用','Disabled by administrator')}}</small>
-   </div>
+  <div v-if="rows.length" class="mcp-table-wrap">
+   <table class="mcp-table" :aria-label="tr('MCP 服务','MCP services')">
+    <colgroup><col class="mcp-select-col"><col class="mcp-name-col"><col class="mcp-kind-col"><col><col class="mcp-actions-col"></colgroup>
+    <thead><tr><th><span class="selection-label">{{tr('选择','Select')}}</span></th><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('说明','Description')}}</th><th>{{tr('操作','Actions')}}</th></tr></thead>
+    <tbody><tr v-for="row in rows" :key="row.service.id" class="mcp-row">
+     <td class="mcp-select"><input :id="`mcp-enable-${row.service.id}`" type="checkbox" :checked="row.enabled||!!row.selected" :disabled="busy||(!row.service.enabled&&!row.enabled&&!row.selected)" :aria-label="`${tr('启用','Enable')} ${row.service.name}`" @click.prevent="toggle(row)"></td>
+     <td><label class="mcp-toggle" :for="`mcp-enable-${row.service.id}`" :title="row.service.name"><strong>{{row.service.name}}</strong></label></td>
+     <td class="mcp-kind">{{row.service.mode==='public'?tr('公共服务','Public service'):tr('个人服务','Personal service')}}</td>
+     <td>
+      <span class="mcp-description" :title="[row.service.description,row.service.mode==='public'?tr('使用管理员配置的共享第三方账户。','Uses the shared third-party account configured by the administrator.'):row.service.credentialHelp].filter(Boolean).join('\n')">{{row.service.description||(row.service.mode==='public'?tr('使用管理员配置的共享第三方账户。','Uses the shared third-party account configured by the administrator.'):row.service.credentialHelp)}}</span>
+      <small v-if="!row.service.enabled">{{tr('管理员已停用','Disabled by administrator')}}</small>
+      <small v-if="!row.enabled&&row.selected">{{tr('已选择，当前不可用或需要重新启用','Selected; currently unavailable or needs re-enabling')}}</small>
+      <small v-else-if="!row.enabled&&row.needsCredential">{{tr('需要配置个人凭据','Personal credential required')}}</small>
+      <small v-if="row.service.mode==='public'&&row.service.lastCheckStatus==='unavailable'">{{tr('公共服务暂不可用，请联系管理员。','This public service is unavailable. Contact the administrator.')}}</small>
+     </td>
+     <td><div class="actions">
+      <template v-if="row.service.mode==='personal'&&(row.enabled||row.hasCredential)"><button type="button" class="link-button" :disabled="busy" @click="editCredential(row)">{{row.hasCredential?tr('更新个人凭据','Update my credential'):tr('配置个人凭据','Configure my credential')}}</button><button v-if="row.hasCredential" type="button" class="link-button danger" :disabled="busy" @click="clear(row)">{{tr('清除凭据','Clear credential')}}</button></template>
+     </div></td>
+    </tr></tbody>
+   </table>
   </div>
   <p v-if="problem&&!selected" class="error" role="alert">{{problem}}</p>
 
@@ -75,14 +81,20 @@ async function clear(row:MCPConnection){
  </section>
 </template>
 <style scoped>
-.mcp-row{padding:12px 0;border-top:1px solid var(--border)}
-.mcp-row p{margin:6px 0}
-.mcp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.mcp-toggle{display:inline-flex;align-items:center;gap:9px;margin:0;cursor:pointer;min-width:0}
-.mcp-toggle input{width:auto;margin:0;flex:none}
-.mcp-toggle strong{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mcp-kind{font-size:11.5px;color:var(--text-muted)}
-.actions{display:flex;align-items:center;gap:14px;margin-top:8px;flex-wrap:wrap}
+.mcp-table-wrap{max-width:100%;overflow-x:auto}
+.mcp-table{width:100%;min-width:600px;table-layout:fixed;border-collapse:collapse}
+.mcp-table th,.mcp-table td{padding:10px 8px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--border-soft)}
+.mcp-table th{font-size:11.5px;font-weight:600;color:var(--text-muted)}
+.mcp-table td{font-size:13px}
+.mcp-select-col{width:32px}.mcp-name-col{width:23%}.mcp-kind-col{width:112px}.mcp-actions-col{width:240px}
+.mcp-select input{display:block;width:auto;margin:0;cursor:pointer}
+.mcp-select input:disabled{cursor:default}
+.selection-label{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mcp-toggle{display:block;margin:0;cursor:pointer;min-width:0}
+.mcp-toggle strong{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-description{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-table .mcp-kind{font-size:11.5px;color:var(--text-muted);white-space:nowrap}
+.actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
 .link-button{border:0;background:transparent;padding:0;font-size:12px;color:var(--link);cursor:pointer}
 .link-button:hover{text-decoration:underline}
 .link-button:disabled{opacity:.45;cursor:default;text-decoration:none}

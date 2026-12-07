@@ -6,6 +6,7 @@ import { captureAIClient, type AIRequest } from "../ai";
 import type { Params } from "../api";
 import {
   AIHarness,
+  readPermissionScope,
   type Authorization,
   type Change,
   type NoteDocument,
@@ -14,6 +15,7 @@ import { errorMessage } from "../errors";
 import { language } from "../i18n";
 import { confirmAction } from "../dialogs";
 import type {MCPConnection,MCPTool} from '../mcp';
+import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui';
 
 const props = defineProps<{
   noteId: string;
@@ -57,8 +59,17 @@ const permission = ref<{ description: string; always: boolean }>(),
 const streaming = ref("");
 const pendingSave = ref(false);
 const pendingMCP=ref(false);
+const mcpOpen=ref(false),mcpLoading=ref(false),mcpProblem=ref('');
 const mcpServices=ref<MCPConnection[]>([]),mcpTools=ref<MCPTool[]>([]),mcpTotal=ref(0),mcpDisabled=ref<string[]>([]),mcpDisabledTools=ref<string[]>([]);
-async function loadMCPTools(){const tools=await client.request('/mcp/tools',{serviceIds:mcpServices.value.map(s=>s.service.id),offset:mcpTools.value.length,limit:20});if(!disposed){mcpTools.value.push(...tools.Tools);mcpTotal.value=tools.Total}}
+async function loadMCPTools(){
+ if(mcpLoading.value)return
+ mcpLoading.value=true;mcpProblem.value=''
+ try{const tools=await client.request('/mcp/tools',{serviceIds:mcpServices.value.map(s=>s.service.id),offset:mcpTools.value.length,limit:20});if(!disposed){mcpTools.value.push(...tools.Tools);mcpTotal.value=tools.Total}}
+ catch(error){mcpProblem.value=errorMessage(error);throw error}
+ finally{mcpLoading.value=false}
+}
+function toggleMCPService(id:string){mcpDisabled.value=mcpDisabled.value.includes(id)?mcpDisabled.value.filter(value=>value!==id):[...mcpDisabled.value,id];persist()}
+function toggleMCPTool(tool:MCPTool){const key=`${tool.serviceId}:${tool.name}`;mcpDisabledTools.value=mcpDisabledTools.value.includes(key)?mcpDisabledTools.value.filter(value=>value!==key):[...mcpDisabledTools.value,key];persist()}
 let disposed = false,
   controller: AbortController | undefined;
 let answerPermission: ((value: boolean | "session") => void) | undefined,
@@ -95,6 +106,7 @@ function stop() {
 }
 function collapse() {
   stop();
+  mcpOpen.value=false;
   expanded.value = false;
 }
 async function open() {
@@ -119,12 +131,13 @@ async function open() {
   }
 }
 function authorize(description: string, always = false): Promise<boolean> {
-  if (!always && grants.has(description)) return Promise.resolve(true);
+  const scope=readPermissionScope(description);
+  if (!always && grants.has(scope)) return Promise.resolve(true);
   remember.value = false;
   permission.value = { description, always };
   return new Promise((resolve) => {
     answerPermission = (value) => {
-      if (value === "session" && !always) grants.add(description);
+      if (value === "session" && !always) {grants.add(scope);persist();}
       resolve(!!value);
     };
   });
@@ -247,6 +260,10 @@ try {
       stored.state,
     );
     messages.value = stored.messages;
+    if(Array.isArray(stored.grants)&&stored.grants.length<=200)
+      for(const scope of stored.grants)if(typeof scope==='string'&&scope.length<=2048)grants.add(scope);
+    if(Array.isArray(stored.mcpDisabled))mcpDisabled.value=stored.mcpDisabled.filter((id:unknown)=>typeof id==='string'&&/^[a-f\d]{24}$/.test(id)).slice(0,20);
+    if(Array.isArray(stored.mcpDisabledTools))mcpDisabledTools.value=stored.mcpDisabledTools.filter((key:unknown)=>typeof key==='string'&&/^[a-f\d]{24}:/.test(key)&&key.length<=153).slice(0,5120);
     diff.value = harness.changes.at(-1);
     if (harness.pendingWrite) {
       pendingSave.value = true;
@@ -289,6 +306,9 @@ function persist() {
         state: harness.snapshot(),
         messages: messages.value,
         profile: selected.value,
+        grants: [...grants],
+        mcpDisabled: [...mcpDisabled.value],
+        mcpDisabledTools: [...mcpDisabledTools.value],
       }),
     );
   } catch {
@@ -321,7 +341,6 @@ async function runText(text: string, fromIndex = -1) {
       )
         throw new Error("aiInvalidTask");
       messages.value.splice(fromIndex);
-      grants.clear();
       diff.value = harness.changes.at(-1);
       editingIndex.value = -1;
     } else {
@@ -555,11 +574,7 @@ onBeforeUnmount(() => {
             }}
           </p>
           <pre>{{ permissionLabel(permission.description) }}</pre>
-          <label v-if="!permission.always"
-            ><input v-model="remember" type="checkbox" />{{
-              tr("本会话允许", "Allow for this conversation")
-            }}</label
-          >
+          <label v-if="!permission.always" class="remember-permission"><input v-model="remember" type="checkbox" /><span>{{tr("在本次对话中都允许", "Allow for this conversation")}}</span></label>
           <button @click="permissionAnswer(false)">
             {{ tr("拒绝", "Deny") }}</button
           ><button @click="permissionAnswer(true)">
@@ -646,12 +661,6 @@ onBeforeUnmount(() => {
           @keydown="keydown"
         />
         <div class="options">
-          <details v-if="mcpServices.length" class="mcp-selector"><summary>MCP</summary>
-            <div v-for="connection in mcpServices" :key="connection.service.id"><label><input type="checkbox" :checked="!mcpDisabled.includes(connection.service.id)" :disabled="busy" @change="mcpDisabled=mcpDisabled.includes(connection.service.id)?mcpDisabled.filter(id=>id!==connection.service.id):[...mcpDisabled,connection.service.id]">{{connection.service.name}} · {{connection.service.mode==='public'?tr('公共身份','Shared identity'):tr('个人身份','Personal identity')}}</label>
-              <label v-for="tool in mcpTools.filter(t=>t.serviceId===connection.service.id)" :key="tool.name"><input type="checkbox" :disabled="busy||mcpDisabled.includes(connection.service.id)" :checked="!mcpDisabledTools.includes(`${tool.serviceId}:${tool.name}`)" @change="mcpDisabledTools=mcpDisabledTools.includes(`${tool.serviceId}:${tool.name}`)?mcpDisabledTools.filter(id=>id!==`${tool.serviceId}:${tool.name}`):[...mcpDisabledTools,`${tool.serviceId}:${tool.name}`]">{{tool.name}}</label>
-            </div>
-            <button v-if="mcpTools.length<mcpTotal" type="button" :disabled="busy" @click="loadMCPTools().catch(e=>problem=errorMessage(e))">{{tr('更多工具','More tools')}}</button>
-          </details>
           <select
             v-model="selected"
             :disabled="busy || pendingSave || pendingMCP"
@@ -674,14 +683,32 @@ onBeforeUnmount(() => {
           <button v-if="busy" type="button" @click="stop">
             {{ tr("停止", "Stop") }}
           </button>
-          <button v-else type="button" @click="clear">
-            {{ tr("清空", "Clear") }}
-          </button>
           <button v-if="diff?.saved && !busy" type="button" @click="undo">
             {{ tr("撤销修改", "Undo change") }}
           </button>
+          <button v-if="mcpServices.length" type="button" class="mcp-link" :aria-label="tr('MCP 详情','MCP details')" @click="mcpOpen=true">MCP</button>
         </div>
       </form>
+      <DialogRoot :open="mcpOpen" @update:open="mcpOpen=$event">
+        <DialogPortal>
+          <DialogOverlay class="dialog-overlay"/>
+          <DialogContent class="mcp-dialog dialog-surface" :aria-label="tr('MCP 详情','MCP details')">
+            <DialogTitle as-child><h2>{{tr('MCP 详情','MCP details')}}</h2></DialogTitle>
+            <p class="muted">{{tr('选择本次对话可使用的服务和工具。','Select the services and tools available to this conversation.')}}</p>
+            <section v-for="connection in mcpServices" :key="connection.service.id" class="mcp-service">
+              <label class="mcp-choice"><input type="checkbox" :checked="!mcpDisabled.includes(connection.service.id)" :disabled="busy" @change="toggleMCPService(connection.service.id)"><strong>{{connection.service.name}}</strong><small>{{connection.service.mode==='public'?tr('公共身份','Shared identity'):tr('个人身份','Personal identity')}}</small></label>
+              <p v-if="connection.service.description" class="muted">{{connection.service.description}}</p>
+              <div v-for="tool in mcpTools.filter(t=>t.serviceId===connection.service.id)" :key="tool.name" class="mcp-tool">
+                <label class="mcp-choice"><input type="checkbox" :disabled="busy||mcpDisabled.includes(connection.service.id)" :checked="!mcpDisabledTools.includes(`${tool.serviceId}:${tool.name}`)" @change="toggleMCPTool(tool)"><span>{{tool.name}}</span><small>{{tool.risk==='read'?tr('已确认只读','Verified read-only'):tr('每次确认','Confirm each call')}}</small></label>
+                <p v-if="tool.description" class="muted">{{tool.description}}</p>
+              </div>
+            </section>
+            <p v-if="!mcpTools.length&&!mcpLoading&&!mcpProblem" class="muted">{{tr('暂无可用工具。公共服务请由管理员测试连接并批准工具。','No tools are available. Ask the administrator to test public services and approve their tools.')}}</p>
+            <p v-if="mcpProblem" role="alert" class="error">{{mcpProblem}}</p>
+            <footer class="mcp-dialog-actions"><button v-if="mcpTools.length<mcpTotal||mcpProblem" type="button" :disabled="busy||mcpLoading" @click="loadMCPTools().catch(()=>{})">{{tr(mcpLoading?'正在加载…':'更多工具',mcpLoading?'Loading…':'More tools')}}</button><button type="button" @click="mcpOpen=false">{{tr('关闭','Close')}}</button></footer>
+          </DialogContent>
+        </DialogPortal>
+      </DialogRoot>
     </section>
   </aside>
 </template>
@@ -820,6 +847,38 @@ textarea {
 .permission input {
   width: auto;
 }
+.permission .remember-permission,.mcp-choice {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  justify-content:flex-start;
+  gap:8px;
+  margin:8px 0;
+  text-align:left;
+}
+.permission .remember-permission input,.mcp-choice input {
+  flex:none;
+  width:auto;
+  margin:0;
+}
+.mcp-link {
+  margin-left:auto;
+  padding:2px 4px;
+  border:0;
+  background:transparent;
+  color:var(--link);
+  font:inherit;
+  text-decoration:underline;
+  cursor:pointer;
+}
+.mcp-dialog {width:min(620px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:20px}
+.mcp-dialog h2 {margin:0 0 10px;font-size:16px}
+.mcp-dialog p {font-size:12px;line-height:1.5;overflow-wrap:anywhere;margin:6px 0}
+.mcp-service {border-top:1px solid var(--border);padding:10px 0}
+.mcp-tool {padding-left:22px}
+.mcp-choice span,.mcp-choice strong {min-width:0;overflow-wrap:anywhere}
+.mcp-choice small {margin-left:auto;color:var(--text-muted);font-size:11px;flex:none}
+.mcp-dialog-actions {display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 .diff {
   display: grid;
   grid-template-columns: 1fr 1fr;

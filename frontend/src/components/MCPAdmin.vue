@@ -8,12 +8,28 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),rows=ref<MCPService[]>([]),draft=ref<MCPService>(),credential=ref(''),clearCredential=ref(false),busy=ref(false),problem=ref(''),notice=ref(''),tools=ref<MCPTool[]>([]),policies=ref<MCPPolicy[]>([])
-const savedConfig=ref(''),restrictTools=ref(false),newToolName=ref('')
+const savedConfig=ref(''),savedConnection=ref(''),restrictTools=ref(false),newToolName=ref('')
 function signature(s:MCPService){return JSON.stringify([s.name,s.description,s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:'',s.credentialLabel,s.credentialHelp,s.enabled,s.timeoutSeconds||0,s.concurrency||0,s.dailyCalls||0])}
+function connectionSignature(s:MCPService){return JSON.stringify([s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:''])}
 const dirty=computed(()=>!!draft.value&&(signature(draft.value)!==savedConfig.value||!!credential.value||clearCredential.value))
+const connectionDirty=computed(()=>!!draft.value&&(connectionSignature(draft.value)!==savedConnection.value||!!credential.value||clearCredential.value))
 function checkLabel(status?:string){return ({unchecked:tr('尚未检查','Not checked'),connected:tr('连接成功','Connected'),unavailable:tr('连接失败','Connection failed'),'configuration-valid':tr('配置有效，待用户认证','Configuration valid; awaiting user authentication')} as Record<string,string>)[status||'unchecked']||tr('尚未检查','Not checked')}
-function acceptService(s:MCPService){draft.value={...s,timeoutSeconds:s.timeoutSeconds??0,concurrency:s.concurrency??0,dailyCalls:s.dailyCalls??0,lastCheckStatus:s.lastCheckStatus||'unchecked'};savedConfig.value=signature(draft.value)}
-async function details(){if(!draft.value?.id)return;const result=await client.request(`/admin/mcp/services/${draft.value.id}/tools`);acceptService(result.Service);tools.value=result.Tools||[];policies.value=(result.Policies||[]).filter((p:MCPPolicy)=>p.name!=='*');restrictTools.value=(result.Policies||[]).some((p:MCPPolicy)=>p.name==='*'&&!p.allowed)}
+function acceptService(s:MCPService){draft.value={...s,timeoutSeconds:s.timeoutSeconds??0,concurrency:s.concurrency??0,dailyCalls:s.dailyCalls??0,lastCheckStatus:s.lastCheckStatus||'unchecked'};savedConfig.value=signature(draft.value);savedConnection.value=connectionSignature(draft.value)}
+async function details(preserveChanges=false){
+ if(!draft.value?.id)return
+ const result=await client.request(`/admin/mcp/services/${draft.value.id}/tools`)
+ const previous=preserveChanges?policies.value:result.Policies||[]
+ acceptService(result.Service);tools.value=result.Tools||[]
+ if(draft.value?.mode==='personal'){
+  policies.value=previous.filter((p:MCPPolicy)=>p.name!=='*')
+  if(!preserveChanges)restrictTools.value=(result.Policies||[]).some((p:MCPPolicy)=>p.name==='*'&&!p.allowed)
+ }else{
+  policies.value=tools.value.map(t=>{
+   const p=previous.find((p:MCPPolicy)=>p.name===t.name&&p.schemaDigest===t.schemaDigest)
+   return p?{...p}:{name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest}
+  })
+ }
+}
 function addPersonalRule(){const name=newToolName.value.trim();if(!name||name==='*'||policies.value.some(p=>p.name===name)){problem.value=tr('请输入不同的完整工具名。','Enter a unique, exact tool name.');return}if(policies.value.length>=255){problem.value=tr('最多配置 255 个工具名。','At most 255 tool names can be configured.');return}policies.value.push({name,allowed:true,risk:'unknown',schemaDigest:''});newToolName.value='';problem.value=''}
 async function load(){rows.value=(await client.request('/admin/mcp/services')).Services}
 onMounted(()=>load().catch(e=>problem.value=errorMessage(e)));onBeforeUnmount(()=>{credential.value='';client.close()})
@@ -27,11 +43,23 @@ async function edit(s?:MCPService){
 async function save(){
  if(!draft.value||busy.value)return
  busy.value=true;problem.value='';notice.value=''
+ let configSaved=false
  try{
   const d=draft.value
-  const result=await client.request(d.id?`/admin/mcp/services/${d.id}`:'/admin/mcp/services',{...d,header:d.auth==='header'?d.header:'',...(credential.value?{credential:credential.value}:{}),clearCredential:clearCredential.value},{method:d.id?'PATCH':'POST'})
-  credential.value='';clearCredential.value=false;acceptService(result.Service);await details();await load();notice.value=draft.value?.mode==='public'?tr('已保存。公共服务请测试连接并批准工具。','Saved. Test public services and approve their tools.'):tr('已保存。用户可以配置自己的凭据。','Saved. Users can configure their own credentials.')
- }catch(e){problem.value=errorMessage(e)}finally{busy.value=false}
+  const resetPublic=d.mode==='public'&&connectionDirty.value
+  if(!d.id||dirty.value){
+   const result=await client.request(d.id?`/admin/mcp/services/${d.id}`:'/admin/mcp/services',{...d,header:d.auth==='header'?d.header:'',...(credential.value?{credential:credential.value}:{}),clearCredential:clearCredential.value},{method:d.id?'PATCH':'POST'})
+   credential.value='';clearCredential.value=false;acceptService(result.Service);configSaved=true
+   if(resetPublic){tools.value=[];policies.value=[]}
+  }
+  const current=draft.value!
+  const personal=current.mode==='personal'
+  const rules=personal?policies.value.map(p=>({name:p.name,allowed:p.allowed,risk:'unknown',schemaDigest:''})):policies.value.map(p=>({...p}))
+  if(personal&&restrictTools.value)rules.push({name:'*',allowed:false,risk:'unknown',schemaDigest:''})
+  const result=await client.request(`/admin/mcp/services/${current.id}/tools`,{version:current.version,policies:rules},{method:'PUT'})
+  acceptService(result.Service)
+  await load();closeEditor();notice.value=tr('MCP 服务配置和工具策略已保存。','MCP service configuration and tool policies saved.')
+ }catch(e){problem.value=configSaved?tr('服务配置已保存，但后续保存未完成，请重试：','Service configuration was saved, but the remaining steps failed. Please retry: ')+errorMessage(e):errorMessage(e)}finally{busy.value=false}
 }
 async function remove(){
  if(!draft.value?.id||busy.value||!await confirmAction(tr('删除此 MCP 服务及所有用户连接？','Delete this MCP service and all user connections?')))return
@@ -42,22 +70,17 @@ async function test(){
  if(!draft.value?.id||busy.value||dirty.value)return
  busy.value=true;problem.value='';notice.value=''
  try{const result=await client.request(`/admin/mcp/services/${draft.value.id}/test`,{version:draft.value.version});tools.value=result.Tools||[];notice.value=result.Authenticated?tr('连接成功，请确认允许使用的工具及风险。','Connected. Review permitted tools and their risks.'):tr('配置有效。个人服务需要用户提供凭据后才能验证连接。','Configuration valid. Users must supply their credentials to verify this personal service.')}
- catch(e){problem.value=errorMessage(e)}finally{try{await details();await load()}catch(e){if(!problem.value)problem.value=errorMessage(e)}busy.value=false}
+ catch(e){problem.value=errorMessage(e)}finally{try{await details(true);await load()}catch(e){if(!problem.value)problem.value=errorMessage(e)}busy.value=false}
 }
 function closeEditor(){draft.value=undefined;credential.value='';clearCredential.value=false}
 function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p={name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest};policies.value.push(p)}return p}
-async function savePolicies(){
- if(!draft.value||busy.value||dirty.value)return
- busy.value=true;problem.value=''
- try{const personal=draft.value.mode==='personal';const rules=personal?policies.value.map(p=>({name:p.name,allowed:p.allowed,risk:'unknown',schemaDigest:''})):policies.value.map(p=>({...p,schemaDigest:tools.value.find(t=>t.name===p.name)?.schemaDigest||p.schemaDigest}));if(personal&&restrictTools.value)rules.push({name:'*',allowed:false,risk:'unknown',schemaDigest:''});const result=await client.request(`/admin/mcp/services/${draft.value.id}/tools`,{version:draft.value.version,policies:rules},{method:'PUT'});acceptService(result.Service);await load();notice.value=tr('工具策略已保存','Tool policies saved')}
- catch(e){problem.value=errorMessage(e)}finally{busy.value=false}
-}
 </script>
 <template>
  <section class="card">
   <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><button class="primary" @click="edit()">{{tr('添加服务','Add service')}}</button></div>
   <table class="mcp-table"><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td><button class="row-link" :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td><span class="pill" :class="s.enabled?'on':'off'">{{s.enabled?tr('启用','Enabled'):tr('停用','Disabled')}}</span></td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
   <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
+  <p v-if="notice&&!draft" role="status">{{notice}}</p>
 
   <DialogRoot v-if="draft" :open="true" @update:open="value=>{if(!value&&!busy)closeEditor()}">
    <DialogPortal>
@@ -111,18 +134,18 @@ async function savePolicies(){
        <section v-if="draft.id" class="mcp-section">
         <h3>{{tr('连接与工具','Connection and tools')}}</h3>
         <div class="status-row"><span class="pill" :class="draft.lastCheckStatus==='connected'?'on':'off'">{{checkLabel(draft.lastCheckStatus)}}</span><small v-if="draft.lastCheckedAt">{{formatDate(draft.lastCheckedAt)}}</small><button type="button" class="small-button" :disabled="busy||dirty" @click="test">{{tr('测试连接／刷新工具','Test connection / refresh tools')}}</button></div>
-        <p v-if="dirty" class="field-help">{{tr('请先保存配置，再测试连接或保存工具策略。','Save configuration changes before testing or saving tool policies.')}}</p>
+        <p v-if="dirty" class="field-help">{{tr('请先保存配置，再重新打开此服务测试连接。工具策略随底部的保存按钮一起保存。','Save configuration changes, then reopen this service to test the connection. Tool policies are saved with the Save button below.')}}</p>
+        <p v-if="connectionDirty&&draft.mode==='public'" class="field-help">{{tr('连接地址或凭据已修改；保存后需重新测试连接并选择允许的工具。','The connection or credential has changed. After saving, test the connection again and select the permitted tools.')}}</p>
         <p v-if="draft.mode==='personal'" class="field-help">{{tr('每个用户以自己的凭据发现工具。未分类工具始终逐次确认。','Each user discovers tools using their own credential. Unclassified tools always require confirmation.')}}</p>
         <template v-if="draft.mode==='personal'">
-         <label class="check-row"><input v-model="restrictTools" type="checkbox" :disabled="busy||dirty">{{tr('仅允许下列勾选的工具','Allow only the checked tools below')}}</label>
+         <label class="check-row"><input v-model="restrictTools" type="checkbox" :disabled="busy">{{tr('仅允许下列勾选的工具','Allow only the checked tools below')}}</label>
          <p class="field-help">{{tr('未开启时允许用户发现的所有工具，明确禁用的名称除外。工具名必须完整匹配，不支持通配符。','Otherwise allow discovered tools except explicitly denied names. Names must match exactly; no wildcards.')}}</p>
-         <div class="tool-add"><input v-model="newToolName" :disabled="busy||dirty" maxlength="128" :aria-label="tr('完整工具名','Exact tool name')" :placeholder="tr('完整工具名','Exact tool name')" @keydown.enter.prevent="addPersonalRule"><button type="button" :disabled="busy||dirty" @click="addPersonalRule">{{tr('添加工具规则','Add tool rule')}}</button></div>
-         <ul class="tool-rules"><li v-for="p in policies" :key="p.name"><label class="check-row"><input v-model="p.allowed" type="checkbox" :disabled="busy||dirty">{{p.name}}</label><button type="button" class="small-button" :disabled="busy||dirty" @click="policies=policies.filter(item=>item.name!==p.name)">{{tr('移除规则','Remove rule')}}</button></li></ul>
+         <div class="tool-add"><input v-model="newToolName" :disabled="busy" maxlength="128" :aria-label="tr('完整工具名','Exact tool name')" :placeholder="tr('完整工具名','Exact tool name')" @keydown.enter.prevent="addPersonalRule"><button type="button" :disabled="busy" @click="addPersonalRule">{{tr('添加工具规则','Add tool rule')}}</button></div>
+         <ul class="tool-rules"><li v-for="p in policies" :key="p.name"><label class="check-row"><input v-model="p.allowed" type="checkbox" :disabled="busy">{{p.name}}</label><button type="button" class="small-button" :disabled="busy" @click="policies=policies.filter(item=>item.name!==p.name)">{{tr('移除规则','Remove rule')}}</button></li></ul>
         </template>
         <template v-else>
-         <div v-for="tool in tools" :key="tool.name" class="tool-policy"><div class="tool-head"><label class="check-row"><input v-model="rule(tool).allowed" type="checkbox" :disabled="busy||dirty">{{tool.name}}</label><select v-model="rule(tool).risk" :disabled="busy||dirty"><option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option><option value="read">{{tr('已确认只读','Verified read-only')}}</option><option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option></select></div><details><summary>{{tr('说明及参数','Description and schema')}}</summary><p>{{tool.description}}</p><pre>{{JSON.stringify(tool.inputSchema,null,2)}}</pre></details></div>
+         <div v-for="tool in tools" :key="tool.name" class="tool-policy"><div class="tool-head"><label class="check-row"><input v-model="rule(tool).allowed" type="checkbox" :disabled="busy||connectionDirty">{{tool.name}}</label><select v-model="rule(tool).risk" :disabled="busy||connectionDirty"><option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option><option value="read">{{tr('已确认只读','Verified read-only')}}</option><option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option></select></div><details><summary>{{tr('说明及参数','Description and schema')}}</summary><p>{{tool.description}}</p><pre>{{JSON.stringify(tool.inputSchema,null,2)}}</pre></details></div>
         </template>
-        <button v-if="tools.length||draft.mode==='personal'" type="button" class="small-button" :disabled="busy||dirty" @click="savePolicies">{{tr('保存工具策略','Save tool policies')}}</button>
        </section>
       </fieldset>
       </div>
