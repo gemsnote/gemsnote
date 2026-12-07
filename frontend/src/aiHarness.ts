@@ -13,6 +13,7 @@ export type HarnessMessage = {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   state?: string;
+  memory?:boolean;
 };
 type ToolCall = {
   id: string;
@@ -177,6 +178,7 @@ export class AIHarness {
   private readonly notebookReadIDs = new Set<string>();
   private readonly notebooks:NotebookTools;
   readonly changes: Change[] = [];
+  compactedTurns=0;
   pendingWrite?: { payload: Params; change: Change; toolCallId?: string };
   pendingMCP?: {id:string;serviceId:string;tool:string;toolCallId:string};
   private currentToolCallId = "";
@@ -196,12 +198,14 @@ export class AIHarness {
       readIDs?: string[];
       privateNotebookReadIDs?: string[];
       notebookReadIDs?:string[];
+      compactedTurns?:number;
       pendingMCP?: {id:string;serviceId:string;tool:string;toolCallId:string};
     },
   ) {
     this.notebooks=new NotebookTools(request,{...ui,read:id=>this.notebookReadIDs.add(id),privateRead:id=>{this.privateNotebookReadIDs.add(id);this.ui.checkpoint?.()}});
     this.conversationId = state?.conversationId || objectId();
     if (state) {
+      this.compactedTurns=Number.isSafeInteger(state.compactedTurns)&&state.compactedTurns!>=0?state.compactedTurns!:0;
       this.pendingWrite = state.pendingWrite;
       if(state.pendingMCP&&/^[a-f\d]{24}$/.test(state.pendingMCP.id)&&/^[a-f\d]{24}$/.test(state.pendingMCP.serviceId))this.pendingMCP=state.pendingMCP;
       if (Array.isArray(state.changes)) this.changes.push(...state.changes);
@@ -244,6 +248,7 @@ export class AIHarness {
       readIDs: [...this.readIDs],
       privateNotebookReadIDs:[...this.privateNotebookReadIDs],
       notebookReadIDs:[...this.notebookReadIDs],
+      compactedTurns:this.compactedTurns,
     };
   }
   invalidate(noteId: string) {
@@ -254,9 +259,11 @@ export class AIHarness {
   rewindToUser(ordinal: number) {
     if (this.pendingWrite || this.pendingMCP || !Number.isInteger(ordinal) || ordinal < 0)
       return false;
+    ordinal-=this.compactedTurns;
+    if(ordinal<0)throw new Error('aiHistoryCompacted');
     let seen = 0;
     const index = this.messages.findIndex((message) => {
-      if (message.role !== "user") return false;
+      if (message.role !== "user"||message.memory) return false;
       return seen++ === ordinal;
     });
     if (index < 0) return false;
@@ -277,6 +284,7 @@ export class AIHarness {
     metadata: unknown,
   ) {
     if (this.pendingWrite) throw new Error("aiWriteUncertain");
+    if(this.pendingMCP)throw new Error('mcpResultUnknown');
     this.mcpBlocked=false;
     this.notebooks.blocked=false;
     this.read.clear();
@@ -323,13 +331,15 @@ export class AIHarness {
     else this.messages.unshift(instructions);
     this.messages.push({ role: "user", content: prompt });
     this.ui.checkpoint?.();
-    for (let round = 0; round < 8; round++) {
+    const runId=objectId();
+    while (true) {
       signal.throwIfAborted();
       this.ui.status("thinking");
       const payload = {
         profileId: profile.id,
         profileVersion: profile.version,
         conversationId: this.conversationId,
+        runId,
         messages: this.messages,
         tools: this.ui.mcpServices?.().length ? [...harnessTools,...mcpHarnessTools] : harnessTools,
       };
@@ -348,6 +358,13 @@ export class AIHarness {
         (reply.tool_calls?.length || 0) > 16
       )
         throw new Error("aiInvalidProviderResponse");
+      if(response.Result.compacted){
+        const history=response.Result.history as HarnessMessage[];
+        if(!Array.isArray(history)||!history.length)throw new Error('aiInvalidProviderResponse');
+        const count=(items:HarnessMessage[])=>items.filter(item=>item.role==='user'&&!item.memory).length;
+        this.compactedTurns+=Math.max(0,count(this.messages)-count(history));
+        this.messages.splice(0,this.messages.length,...history);
+      }
       this.messages.push(reply);
       this.ui.checkpoint?.();
       if (reply.content) this.ui.message(reply.content);
@@ -383,7 +400,6 @@ export class AIHarness {
       if (this.pendingWrite) throw new Error("aiWriteUncertain");
       signal.throwIfAborted();
     }
-    throw new Error("aiTaskLimit");
   }
 
   private async document(id: string, signal: AbortSignal) {
@@ -701,8 +717,7 @@ export class AIHarness {
     if (name === "create_note") {
       if (
         typeof args.title !== "string" ||
-        typeof args.content !== "string" ||
-        args.content.length > 500000
+        typeof args.content !== "string"
       )
         throw new Error("aiInvalidTask");
       const books=await this.notebooks.snapshot(signal);
@@ -773,7 +788,6 @@ export class AIHarness {
           throw new Error("Text must match exactly once");
         content = content.replace(args.oldText, () => args.newText);
       }
-      if (content.length > 500000) throw new Error("aiTaskLimit");
       return this.write(
         before,
         {

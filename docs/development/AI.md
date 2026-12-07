@@ -15,9 +15,8 @@ Web、Desktop 和 Mobile 已统一使用客户端 Agent harness，模型请求�
 | GEMSNOTE_AI_ACTIVE_KEY | 当前写入使用的主密钥版本 |
 | GEMSNOTE_AI_ORIGINS | 以空白分隔的 HTTPS 模型 origin 白名单，例如 https://api.openai.com https://api.anthropic.com |
 | GEMSNOTE_AI_PRIVATE_ORIGINS | 部署者明确允许的内网/回环模型 origin，需含非默认端口 |
-| GEMSNOTE_AI_LIMITS | 可选 JSON 对象，配置任务预算，省略字段沿用下表默认值 |
 | GEMSNOTE_AI_ATTACHMENT_ORIGINS | 可选，以空白分隔的历史站点 origin；AI 复制时识别本站绝对附件链接，不是模型出站白名单 |
-| GEMSNOTE_MAIL_REDIS_URL | 当前测试连接限流复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
+| GEMSNOTE_MAIL_REDIS_URL | 可选账号请求额度计数及历史任务事件复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
 
 不要把真实密钥写进仓库、命令日志或文档。主密钥与数据库分开备份。轮换时先在 KEYS 中保留旧版本并加入新版本，然后把 ACTIVE_KEY 切换到新版本；已有配置读取仍依赖旧版本。当前还未提供批量重加密工具，不得直接删除仍有配置引用的旧版本。主密钥丢失后原有模型凭据无法恢复，需要用户替换模型 API 密钥。
 
@@ -68,7 +67,7 @@ Web 预览在插入 DOM 和获取图片签名前移除自动加载入口，默�
 
 ## 配置并发与能力
 
-切换默认模型也会增加原默认配置的 version；多端修改前应重新获取列表。测试连接先保存配置，再提交当前版本；每账户 30 秒内只允许一次，Redis 不可用则返回 AI 不可用。测试可能产生供应商费用，需用户确认。
+切换默认模型也会增加原默认配置的 version；多端修改前应重新获取列表。测试连接先保存配置，再提交当前版本；使用当前配置的同一套请求额度、并发与超时策略。测试可能产生供应商费用，需用户确认。
 
 bootstrap.AI 包含 Configured、Available、APIStyles、Protocols、ReasoningLevels、Tools 和 Scopes。Protocols 描述协议 id、label、defaultBaseUrl、reasoningLevels 和 models，三端配置选择器以此渲染。reasoningLevels 是未收录模型的回退选项，models 内同名精确 ID 的规则覆盖回退值；候选模型附带文档 source，不表示当前密钥已有访问权限。顶层 ReasoningLevels 只是支持值的并集，不能作为每个模型的允许列表。
 
@@ -144,21 +143,17 @@ Session 列表的 activeRunId 标识已有活动任务；待确认会话优先�
 
 单个任务最多引用 maxReadNotes 个不同的其他笔记（默认 10，可配置 1–50），单会话最多 200 个不同引用。失败的超限读取不留下部分引用。仅有读取授权时，修改提案仍只作用于当前笔记；其他来源笔记的复制/移动需要额外的 allowTransfers 授权和逐次确认，不开放跨笔记正文改写。
 
-`GEMSNOTE_AI_LIMITS` 由部署者统一设置，Web 和 AI worker 必须一致。未知字段、null、超范围值均拒绝，不静默采用无限制运行：
+当前客户端助手的限额在「账号 → AI 模型配置 → 运行限额」维护，随该模型配置存入数据库，不使用部署文件。默认全部为 0；调用过程中更改配置版本会在下次模型请求前拒绝旧版本。详见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。
 
-| 字段 | 默认值 | 允许范围 |
+| 配置字段 | 0 的含义 | 非零时的作用 |
 | --- | --- | --- |
-| maxSessions | 500 | 1–10000 个未删除会话/账户 |
-| dailyRuns | 100 | 1–10000 个任务/账户，滚动 24 小时，较早的活动任务也计入 |
-| activeRuns | 3 | 1–16 个 queued/running/awaiting_approval 任务/账户 |
-| maxRounds | 8 | 1–16 次模型请求/任务 |
-| taskTimeoutSeconds | 240 | 5–240 秒，小于 5 分钟执行租约 |
-| maxInputTokens | 100000 | 1024–1000000，任务累计输入预算 |
-| maxOutputTokens | 16384 | 16–65536，任务累计输出预算 |
-| maxResponseTokens | 4096 | 16–16384，且不超过 maxOutputTokens |
-| maxReadNotes | 10 | 1–50，单任务读取/搜索结果引用的其他笔记数；同一笔记分段不重复计数 |
+| dailyRequests | 不设每日额度 | UTC 当日模型请求上限 |
+| concurrentRequests | 不设并发额度 | 同一用户同一模型配置的同时请求上限 |
+| maxRounds | 不设任务轮数上限 | 同一 runId 的模型请求上限 |
+| timeoutSeconds | 不额外设置模型请求超时 | 单次请求超时秒数 |
+| maxOutputTokens | 使用供应商默认；要求 max_tokens 的协议根据模型上下文窗口分配 | 本次模型输出 token 上限，应小于上下文容量 |
 
-例如 `{"dailyRuns":30,"activeRuns":1,"maxRounds":4}`。每次付费请求前按完整消息、工具 schema 和保守字节估计检查剩余输入预算，并缩减请求输出上限；缺少供应商用量时使用保守估算，不能当作零。大上下文超限会明确失败，不静默截断并声称已处理全文。这些是本地资源保护，并非供应商账单金额的硬性保证；仍应在供应商账户设置费用限制。
+压缩摘要和连接测试使用同一额度与凭据。客户端没有固定 8 轮或 5 分钟总时限。模型自身的上下文容量仍由 contextLimit 指定，接近窗口时自动压缩模型历史，界面聊天记录保持完整。压缩不能绕过私有笔记授权、待确认保存或 MCP 回执。下文继续描述保留的历史任务 API；当前界面不使用该任务队列。
 
 同一会话仅一个活动任务，每笔记仅一个待批准提案。提案 30 分钟有效；执行租约 5 分钟。重复提交原幂等请求可返回既有任务，不因额度已满而重新计费或创建任务。
 
@@ -170,7 +165,7 @@ Session 列表的 activeRunId 标识已有活动任务；待确认会话优先�
 
 批准事务同时更新当前图片引用索引和新旧标签计数；没有引用的旧标签写入同步可见的删除标记。图片保留与已有清理协议共享数据库行锁，正在删除的图片不能再被 AI 保存采用；移除正文引用不会删除历史所需的原件。
 
-错误码包含 aiUnavailable、aiInvalidProfile、aiEndpointNotAllowed、aiProfileConflict、aiCredentialsUnavailable、aiProviderCredentialsRejected、aiProviderRateLimited、aiProviderUnavailable、aiTimeout、aiOperationFailed、aiTestRateLimited。客户端按错误码本地化，不展示未知供应商响应。
+错误码包含 aiUnavailable、aiInvalidProfile、aiEndpointNotAllowed、aiProfileConflict、aiCredentialsUnavailable、aiProviderCredentialsRejected、aiProviderRateLimited、aiProviderUnavailable、aiTimeout、aiOperationFailed、aiDailyQuotaExceeded、aiConcurrencyExceeded、aiRoundQuotaExceeded、aiContextCapacityExceeded、aiCompactionFailed。客户端按错误码本地化，不展示未知供应商响应。
 
 ### 复制/移动的文件实现
 
@@ -243,4 +238,4 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 
 ## 本地运行配置文件
 
-源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ALLOW_FAKE_IP` → `ai.allow_fake_ip`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_AI_LIMITS` → `ai.limits`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。
+源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ALLOW_FAKE_IP` → `ai.allow_fake_ip`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。

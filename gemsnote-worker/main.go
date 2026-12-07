@@ -112,10 +112,6 @@ func runAI(ctx context.Context, concurrency int) error {
 	if err != nil {
 		return errors.New("AI encryption configuration invalid")
 	}
-	limits, err := ai.ParseLimits(runtimeconfig.Value("GEMSNOTE_AI_LIMITS"))
-	if err != nil {
-		return errors.New("AI resource limits invalid")
-	}
 	url := runtimeconfig.PostgresURL()
 	if url == "" {
 		return errors.New("AI mode requires GEMSNOTE_DB_URL (PostgreSQL)")
@@ -134,7 +130,7 @@ func runAI(ctx context.Context, concurrency int) error {
 	}
 	defer redisClient.Close()
 	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS")), AllowFakeIP: runtimeconfig.Value("GEMSNOTE_AI_ALLOW_FAKE_IP") == "true"}
-	if err = ai.RunWorker(ctx, database, redisClient, ai.Profiles{DB: database, Keys: keys, Policy: policy, Limits: limits}, concurrency); err != nil {
+	if err = ai.RunWorker(ctx, database, redisClient, ai.Profiles{DB: database, Keys: keys, Policy: policy}, concurrency); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}

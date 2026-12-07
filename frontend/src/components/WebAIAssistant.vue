@@ -273,7 +273,6 @@ try {
     stored &&
     /^[a-f\d]{24}$/.test(stored.state?.conversationId) &&
     Array.isArray(stored.state.messages) &&
-    stored.state.messages.length <= 100 &&
     Array.isArray(stored.messages)
   ) {
     harness = new AIHarness(
@@ -344,7 +343,7 @@ function persist() {
 }
 async function runText(text: string, fromIndex = -1) {
   if(fromIndex>=0&&pendingMCP.value)return;
-  if (busy.value || pendingSave.value || !text.trim() || !selected.value)
+  if (busy.value || pendingSave.value || pendingMCP.value || !text.trim() || !selected.value)
     return;
   const profile = profiles.value.find((p) => p.id === selected.value);
   if (!profile) return;
@@ -558,7 +557,6 @@ onBeforeUnmount(() => {
             <textarea
               v-model="editDraft"
               :aria-label="tr('编辑已发送消息', 'Edit sent message')"
-              maxlength="32000"
               :disabled="busy"
             />
             <div>
@@ -673,7 +671,6 @@ onBeforeUnmount(() => {
       <form @submit.prevent="send">
         <textarea
           v-model="prompt"
-          maxlength="32000"
           :disabled="busy || !profiles.length || pendingSave"
           :aria-label="tr('给 AI 的消息', 'Message to AI')"
           @keydown="keydown"

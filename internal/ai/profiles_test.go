@@ -54,9 +54,18 @@ func TestProfilesPostgres(t *testing.T) {
 	if err = s.Delete(ctx, other, p.ID, p.Version); err != ErrConflict {
 		t.Fatal("cross-account delete", err)
 	}
+	bound := withProviderRun(ctx, owner, bson.NewObjectId().Hex())
+	beforePolicyEdit := continuationBinding(bound, p, secret)
+	p.Limits = ProfileLimits{DailyRequests: 2500, ConcurrentRequests: 20, MaxRounds: 200, TimeoutSeconds: 900, MaxOutputTokens: 8192}
 	updated, err := s.Save(ctx, owner, p, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if beforePolicyEdit != continuationBinding(bound, updated, secret) {
+		t.Fatal("a quota edit invalidated unchanged provider context")
+	}
+	if rows, err := s.List(ctx, owner); err != nil || len(rows) != 1 || rows[0].Limits != p.Limits {
+		t.Fatal("profile quota round trip", err)
 	}
 	if _, err = s.Save(ctx, owner, p, nil); err != ErrConflict {
 		t.Fatal("stale update accepted", err)

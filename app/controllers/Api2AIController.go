@@ -10,12 +10,31 @@ import (
 	"github.com/gemsnote/gemsnote/internal/ai"
 	"github.com/gemsnote/gemsnote/internal/notefiles"
 	"github.com/revel/revel"
+	"gopkg.in/mgo.v2/bson"
 )
 
 func (c Api2) aiError(err error) revel.Result {
 	msg := "aiOperationFailed"
 	c.Response.Status = 500
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		msg = "aiTimeout"
+		c.Response.Status = 504
+	case errors.Is(err, ai.ErrDailyQuota):
+		msg = ai.ErrDailyQuota.Error()
+		c.Response.Status = 429
+	case errors.Is(err, ai.ErrConcurrency):
+		msg = ai.ErrConcurrency.Error()
+		c.Response.Status = 429
+	case errors.Is(err, ai.ErrRoundQuota):
+		msg = ai.ErrRoundQuota.Error()
+		c.Response.Status = 429
+	case errors.Is(err, ai.ErrContextCapacity):
+		msg = ai.ErrContextCapacity.Error()
+		c.Response.Status = 422
+	case errors.Is(err, ai.ErrCompaction):
+		msg = ai.ErrCompaction.Error()
+		c.Response.Status = 422
 	case errors.Is(err, service.ErrAIUnavailable):
 		msg = "aiUnavailable"
 		c.Response.Status = 503
@@ -171,18 +190,10 @@ func (c Api2) AITestProfile(id string) revel.Result {
 	if err != nil {
 		return c.aiError(err)
 	}
-	// Shared cooldown prevents connection tests becoming a paid request flood.
-	allowed, reserveErr := service.ReserveAITest(c.GetUserId())
-	if reserveErr != nil {
-		return c.aiError(reserveErr)
-	}
-	if !allowed {
-		c.Response.Status = 429
-		return c.RenderJSON(info.Re{Ok: false, Msg: "aiTestRateLimited"})
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	store.Admit = service.ReserveAIProxy
+	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	_, err = store.Chat(ctx, c.GetUserId(), id, payload.Version, []ai.ChatMessage{{Role: "user", Content: "Reply OK."}}, nil, 16)
+	_, err = store.Proxy(ctx, c.GetUserId(), ai.ProxyRequest{ProfileID: id, ProfileVersion: payload.Version, ConversationID: bson.NewObjectId().Hex(), Messages: []ai.ProxyMessage{{ChatMessage: ai.ChatMessage{Role: "user", Content: "Reply OK."}}}}, nil)
 	if err != nil {
 		return c.aiError(err)
 	}

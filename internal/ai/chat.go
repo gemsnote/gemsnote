@@ -57,11 +57,15 @@ func (s Profiles) credential(ctx context.Context, owner, id string, version int6
 	}
 	var p Profile
 	var encrypted string
-	err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.model,p.base_url,p.api_style,p.reasoning,p.context_limit,p.version,p.encrypted_key FROM ai_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1 AND p.id=$2 AND p.version=$3 AND u.flag='A'`, owner, id, version).Scan(&p.ID, &p.Model, &p.BaseURL, &p.APIStyle, &p.Reasoning, &p.ContextLimit, &p.Version, &encrypted)
+	var raw []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.model,p.base_url,p.api_style,p.reasoning,p.context_limit,p.version,p.encrypted_key,p.request_limits,CASE WHEN p.context_version=0 THEN p.version ELSE p.context_version END FROM ai_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1 AND p.id=$2 AND p.version=$3 AND u.flag='A'`, owner, id, version).Scan(&p.ID, &p.Model, &p.BaseURL, &p.APIStyle, &p.Reasoning, &p.ContextLimit, &p.Version, &encrypted, &raw, &p.contextVersion)
 	if err == sql.ErrNoRows {
 		return Profile{}, "", ErrConflict
 	}
 	if err != nil {
+		return Profile{}, "", err
+	}
+	if err = json.Unmarshal(raw, &p.Limits); err != nil {
 		return Profile{}, "", err
 	}
 	key, err := s.Keys.Decrypt(owner, id, encrypted)
@@ -81,7 +85,7 @@ func chat(ctx context.Context, policy OutboundPolicy, p Profile, key string, mes
 }
 
 func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key string, messages []ChatMessage, tools []ToolDefinition, outputLimit int, emit func(string) error) (ChatResult, error) {
-	if !supportedAPIStyle(p.APIStyle) || len(messages) == 0 || len(messages) > 100 || len(tools) > 16 || outputLimit < 1 || outputLimit > 16384 {
+	if !supportedAPIStyle(p.APIStyle) || len(messages) == 0 || len(tools) > 16 || outputLimit < 0 {
 		return ChatResult{}, ErrProfile
 	}
 	// Reject unsupported model/effort combinations before any paid request.
@@ -98,7 +102,7 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 	}
 	requestBody := openAIChatBody(p, messages, tools, outputLimit, emit != nil)
 	body, err := json.Marshal(requestBody)
-	if err != nil || len(body) > min(p.ContextLimit, 200000)*3 {
+	if err != nil || len(body) > p.ContextLimit*3 {
 		return ChatResult{}, ErrProfile
 	}
 	response, cleanup, err := modelRequest(ctx, policy, p, key, "/chat/completions", body)
@@ -171,6 +175,9 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 
 func openAIChatBody(p Profile, messages []ChatMessage, tools []ToolDefinition, outputLimit int, streaming bool) map[string]interface{} {
 	requestBody := map[string]interface{}{"model": p.Model, "messages": messages, "max_completion_tokens": outputLimit, "stream": streaming, "store": false}
+	if outputLimit == 0 {
+		delete(requestBody, "max_completion_tokens")
+	}
 	// DeepSeek implements Chat Completions with its own parameter set. Its
 	// default thinking mode requires private reasoning_content in later tool
 	// rounds, so use non-thinking mode for this neutral client-tool protocol.
@@ -178,6 +185,9 @@ func openAIChatBody(p Profile, messages []ChatMessage, tools []ToolDefinition, o
 		delete(requestBody, "max_completion_tokens")
 		delete(requestBody, "store")
 		requestBody["max_tokens"] = outputLimit
+		if outputLimit == 0 {
+			delete(requestBody, "max_tokens")
+		}
 		requestBody["thinking"] = map[string]string{"type": "disabled"}
 	}
 	if p.Reasoning != "default" {

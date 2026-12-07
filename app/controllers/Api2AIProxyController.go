@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -24,15 +25,11 @@ func (c Api2) AIProxy() revel.Result {
 	if err != nil {
 		return c.aiError(err)
 	}
-	release, err := service.ReserveAIProxy(c.GetUserId(), store.Limits)
-	if err != nil {
-		return c.aiError(err)
-	}
+	store.Admit = service.ReserveAIProxy
 	if strings.Contains(c.Request.Header.Get("Accept"), "text/event-stream") {
-		return aiProxyStream{Store: store, Owner: c.GetUserId(), Token: c.GetApi2Token(), Payload: payload, Release: release}
+		return aiProxyStream{Store: store, Owner: c.GetUserId(), Token: c.GetApi2Token(), Payload: payload}
 	}
-	defer release()
-	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(store.Limits.TaskTimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	owner, token := c.GetUserId(), c.GetApi2Token()
 	go func() {
@@ -63,11 +60,9 @@ type aiProxyStream struct {
 	Store        ai.Profiles
 	Owner, Token string
 	Payload      ai.ProxyRequest
-	Release      func()
 }
 
 func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
-	defer r.Release()
 	writer, ok := response.Out.Server.GetRaw().(http.ResponseWriter)
 	if !ok {
 		return
@@ -83,7 +78,7 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 	response.Status = 200
 	writer.WriteHeader(200)
 	flusher.Flush()
-	ctx, cancel := context.WithTimeout(request.Context(), time.Duration(r.Store.Limits.TaskTimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -120,10 +115,10 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 	if err != nil {
 		code := "aiProviderUnavailable"
 		switch err.Error() {
-		case "aiInvalidProfile", "aiProfileConflict", "aiContextChanged", "aiTaskLimit", "aiInvalidTask", "aiEndpointNotAllowed", "aiCredentialsUnavailable", "aiProviderCredentialsRejected", "aiProviderRateLimited", "aiInvalidProviderResponse":
+		case "aiInvalidProfile", "aiProfileConflict", "aiContextChanged", "aiTaskLimit", "aiInvalidTask", "aiEndpointNotAllowed", "aiCredentialsUnavailable", "aiProviderCredentialsRejected", "aiProviderRateLimited", "aiInvalidProviderResponse", "aiDailyQuotaExceeded", "aiConcurrencyExceeded", "aiRoundQuotaExceeded", "aiContextCapacityExceeded", "aiCompactionFailed":
 			code = err.Error()
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			code = "aiTimeout"
 		}
 		_ = send("error", map[string]string{"code": code})

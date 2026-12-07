@@ -44,7 +44,7 @@ Web 面板改为分隔线和 X、回车发送、Alt+回车换行，模型与三�
 - `app/controllers/Api2AIEventsController.go`：Bearer 鉴权 fetch/SSE 事件订阅，持续复核账户与笔记访问权限，返回 SQL 快照并支持断线重订阅。
 - `frontend/src/components/AIAssistant.vue`：Web 悬浮面板、模型选择、流式纯文本、上下文开关、停止、清空、会话恢复、修改前后比较及显式接受/拒绝。批准前检查本地编辑态，提交期间暂停自动保存和编辑。
 - 会话历史作为受控文本回灌，不跨供应商传专有工具/推理结构；关闭正文上下文时不带入之前包含正文的轮次。
-- `internal/ai/limits.go`：部署者可配置会话数、滚动任务数、并发、轮数、任务时长及输入/输出预算；模型请求前保守检查剩余额度，不将缺失用量当作零。
+- `internal/ai/profile_limits.go`：当前客户端代理从账号的模型配置读取可选额度，0 不设置限额；不读取部署级 ai.limits。`internal/ai/compaction.go` 自动压缩超长上下文。`internal/ai/limits.go` 仅保留历史服务端任务 API 的内部约束，当前助手不使用该执行链。
 - `ai-event-cleanup` 迁移及 SQL 删除 outbox：清空会话时原子记录待删除事件，worker 可重试清理 Redis；删除标记阻止迟到的输出重建流。
 - SSE 独立于 Revel 缓冲压缩，持续检查原始令牌和笔记访问权；AI 始终拒绝 URL token，跨实例限制每账户 8 个订阅，慢连接受写超时控制。
 - 已补 [AI OpenAPI](AI_OPENAPI.yaml)、[部署说明](../DEPLOYMENT.md#可选-ai-agent开发中) 和 `docker-compose.build.yml` 独立源码构建配置；Release 包仅带发布镜像基础 Compose 文件，CI 和新发布提交接入隔离 HTTP 测试。

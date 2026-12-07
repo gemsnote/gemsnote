@@ -14,7 +14,7 @@ paths:
   /ai/proxy:
     post:
       operationId: aiProxy
-      description: One model round for a client-owned agent. Executes no note tools. Returns text, tool calls and encrypted private-protocol continuation.
+      description: One client agent step. Applies the owner's model profile limits and automatically summarizes oversized visible history before the main provider request. Executes no note tools. Returns text, tool calls, encrypted continuation and, when compacted, replacement model history. UI chat records and private provenance remain client-owned.
       requestBody:
         required: true
         content:
@@ -26,10 +26,10 @@ paths:
                 profileId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
                 profileVersion: {type: integer, minimum: 1}
                 conversationId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+                runId: {type: string, pattern: '^[a-fA-F0-9]{24}$', description: A fresh ID per user task, reused for its model rounds. Used only for an optional profile-owned maxRounds quota.}
                 messages:
                   type: array
                   minItems: 1
-                  maxItems: 100
                   items:
                     type: object
                     required: [role, content]
@@ -39,6 +39,7 @@ paths:
                       tool_calls: {type: array, items: {type: object}}
                       tool_call_id: {type: string}
                       state: {type: string}
+                      memory: {type: boolean, description: Server-generated untrusted summary memory; not an editable user turn or authorization.}
                 tools: {type: array, maxItems: 16, items: {type: object}}
       responses:
         '200':
@@ -59,10 +60,13 @@ paths:
                       message: {type: object}
                       inputTokens: {type: integer}
                       outputTokens: {type: integer}
+                      compacted: {type: boolean}
+                      history: {type: array, items: {type: object}, description: Replacement model history before the returned assistant message; present only when compacted. Does not replace the full UI chat log.}
         '400': {description: Invalid profile or request}
         '401': {description: Authentication required}
         '409': {description: Profile or continuation changed}
-        '429': {description: Concurrency or daily quota reached}
+        '422': {description: Model context cannot fit after compression or compression failed; original client history is retained}
+        '429': {description: A saved profile quota was reached; distinct daily/concurrent/per-task error codes identify the setting}
         '502': {description: Provider failure}
         '503': {description: AI configuration or Redis unavailable}
         '504': {description: Timeout}
@@ -277,7 +281,7 @@ paths:
       - {$ref: '#/components/parameters/Id'}
     post:
       operationId: aiTestProfile
-      description: Explicitly authorized paid provider request; shared 30 second account cooldown. No automatic retry.
+      description: Explicitly authorized model connection test using the same saved profile quotas and timeout policy as chat. No automatic retry.
       requestBody: {$ref: '#/components/requestBodies/Version'}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
@@ -612,7 +616,17 @@ components:
         baseUrl: {type: string, format: uri, maxLength: 2048}
         reasoning: {type: string, enum: ['', default, 'off', none, low, medium, high, xhigh, max], description: Validated for the exact protocol/model pair. OpenAI empty/off is normalized to model default; explicit none/efforts require a documented model.}
         contextLimit: {type: integer, minimum: 1024, maximum: 2000000}
+        limits: {$ref: '#/components/schemas/ProfileLimits'}
         default: {type: boolean}
+    ProfileLimits:
+      type: object
+      description: Saved by the model configuration owner. Missing fields default to zero. Zero disables a quota/timeout; output zero uses provider defaults or context-based protocol requirements. Compression and model connection tests count as model requests.
+      properties:
+        dailyRequests: {type: integer, minimum: 0, default: 0}
+        concurrentRequests: {type: integer, minimum: 0, default: 0}
+        maxRounds: {type: integer, minimum: 0, default: 0}
+        timeoutSeconds: {type: integer, minimum: 0, default: 0}
+        maxOutputTokens: {type: integer, minimum: 0, default: 0}
     Profile:
       allOf:
         - {$ref: '#/components/schemas/ProfileFields'}

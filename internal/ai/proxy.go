@@ -14,17 +14,21 @@ type ProxyRequest struct {
 	ProfileID      string           `json:"profileId"`
 	ProfileVersion int64            `json:"profileVersion"`
 	ConversationID string           `json:"conversationId"`
+	RunID          string           `json:"runId,omitempty"`
 	Messages       []ProxyMessage   `json:"messages"`
 	Tools          []ToolDefinition `json:"tools"`
 }
 type ProxyMessage struct {
 	ChatMessage
-	State string `json:"state,omitempty"`
+	State  string `json:"state,omitempty"`
+	Memory bool   `json:"memory,omitempty"`
 }
 type ProxyResult struct {
-	Message      ProxyMessage `json:"message"`
-	InputTokens  int          `json:"inputTokens"`
-	OutputTokens int          `json:"outputTokens"`
+	Message      ProxyMessage   `json:"message"`
+	InputTokens  int            `json:"inputTokens"`
+	OutputTokens int            `json:"outputTokens"`
+	History      []ProxyMessage `json:"history,omitempty"`
+	Compacted    bool           `json:"compacted,omitempty"`
 }
 type proxyState struct {
 	Binding [32]byte
@@ -36,7 +40,7 @@ type proxyState struct {
 // Proxy performs exactly one provider call. Private protocol blocks are returned
 // as an authenticated opaque continuation, bound to the account and conversation.
 func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest, emit func(string) error) (ProxyResult, error) {
-	if !validIDs(request.ConversationID) || len(request.Messages) == 0 || len(request.Messages) > 100 || len(request.Tools) > 16 {
+	if !validIDs(request.ConversationID) || request.RunID != "" && !validIDs(request.RunID) || len(request.Messages) == 0 || len(request.Tools) > 16 {
 		return ProxyResult{}, ErrTask
 	}
 	profile, key, err := s.credential(ctx, owner, request.ProfileID, request.ProfileVersion)
@@ -45,12 +49,18 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 	}
 	ctx = withProviderRun(ctx, owner, request.ConversationID)
 	messages := make([]ChatMessage, 0, len(request.Messages))
+	forceCompaction := false
 	for _, item := range request.Messages {
 		message := item.ChatMessage
 		if item.State != "" {
 			var state proxyState
-			if err = s.openProxyState(owner, profile.ID, item.State, &state); err != nil || state.Expires < time.Now().Unix() || state.Binding != continuationBinding(ctx, profile, key) || state.Visible != visibleMessageDigest(message) {
+			if err = s.openProxyState(owner, profile.ID, item.State, &state); err != nil || state.Binding != continuationBinding(ctx, profile, key) || state.Visible != visibleMessageDigest(message) {
 				return ProxyResult{}, ErrContextChanged
+			}
+			if state.Expires < time.Now().Unix() {
+				forceCompaction = true
+				messages = append(messages, message)
+				continue
 			}
 			message.continuation = &providerContinuation{blocks: state.Blocks}
 			raw, _ := json.Marshal(state.Blocks)
@@ -59,16 +69,51 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 		}
 		messages = append(messages, message)
 	}
-	size, err := encodedContextSize(messages, request.Tools)
-	limits := s.Limits.effective()
-	if err != nil || size > min(profile.ContextLimit*3, limits.MaxInputTokens*3) {
-		return ProxyResult{}, ErrTaskLimit
+	run := request.RunID
+	if run == "" {
+		run = request.ConversationID
 	}
-	result, err := chatWithEvents(ctx, s.Policy, profile, key, messages, request.Tools, limits.MaxResponseTokens, emit)
+	compactInput, compactOutput := 0, 0
+	history, compacted, err := compactProxyHistory(ctx, request.Messages, request.Tools, profile.ContextLimit, profile.Limits.MaxOutputTokens, func(ctx context.Context, input string, output int) (string, error) {
+		result, err := s.proxyChat(ctx, owner, profile, key, run, []ChatMessage{{Role: "system", Content: compactionInstructions}, {Role: "user", Content: input}}, nil, output, nil)
+		if err != nil {
+			return "", err
+		}
+		if len(result.Message.ToolCalls) > 0 {
+			return "", ErrCompaction
+		}
+		compactInput += result.InputTokens
+		compactOutput += result.OutputTokens
+		return result.Message.Content, nil
+	}, forceCompaction)
 	if err != nil {
 		return ProxyResult{}, err
 	}
-	output := ProxyResult{Message: ProxyMessage{ChatMessage: result.Message}, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}
+	if compacted {
+		messages = make([]ChatMessage, 0, len(history))
+		for _, item := range history {
+			message := item.ChatMessage
+			if item.State != "" {
+				var state proxyState
+				if err = s.openProxyState(owner, profile.ID, item.State, &state); err != nil {
+					return ProxyResult{}, err
+				}
+				message.continuation = &providerContinuation{blocks: state.Blocks}
+				raw, _ := json.Marshal(state.Blocks)
+				message.continuation.bytes = len(raw)
+				bindContinuation(ctx, profile, key, &message)
+			}
+			messages = append(messages, message)
+		}
+	}
+	result, err := s.proxyChat(ctx, owner, profile, key, run, messages, request.Tools, profile.Limits.MaxOutputTokens, emit)
+	if err != nil {
+		return ProxyResult{}, err
+	}
+	output := ProxyResult{Message: ProxyMessage{ChatMessage: result.Message}, InputTokens: result.InputTokens + compactInput, OutputTokens: result.OutputTokens + compactOutput, Compacted: compacted}
+	if compacted {
+		output.History = history
+	}
 	if private := result.Message.continuation; private != nil {
 		state := proxyState{Binding: continuationBinding(ctx, profile, key), Visible: visibleMessageDigest(result.Message), Blocks: private.blocks, Expires: time.Now().Add(24 * time.Hour).Unix()}
 		output.Message.State, err = s.sealProxyState(owner, profile.ID, state)
@@ -82,7 +127,7 @@ func (s Profiles) sealProxyState(owner, profile string, state proxyState) (strin
 	}
 	raw, err := json.Marshal(state)
 	if err != nil || len(raw) > 1024*1024 {
-		return "", ErrTaskLimit
+		return "", ErrProviderResponse
 	}
 	nonce := make([]byte, aead.NonceSize())
 	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {

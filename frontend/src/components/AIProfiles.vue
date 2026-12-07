@@ -10,13 +10,22 @@ import UiIcon from './UiIcon.vue'
 
 type ModelCapability={id:string;reasoningLevels:string[];source:string}
 type Protocol={id:string;label:string;defaultBaseUrl:string;reasoningLevels:string[];models?:ModelCapability[]}
-type Profile={id:string;label:string;apiStyle:string;model:string;baseUrl:string;reasoning:string;contextLimit:number;default:boolean;version:number;hasKey:boolean}
+type ProfileLimits={dailyRequests:number;concurrentRequests:number;maxRounds:number;timeoutSeconds:number;maxOutputTokens:number}
+type Profile={id:string;label:string;apiStyle:string;model:string;baseUrl:string;reasoning:string;contextLimit:number;default:boolean;version:number;hasKey:boolean;limits:ProfileLimits}
+const unlimited=():ProfileLimits=>({dailyRequests:0,concurrentRequests:0,maxRounds:0,timeoutSeconds:0,maxOutputTokens:0})
+const quotaFields=computed(()=>[
+ {key:'dailyRequests' as const,label:tr('每日模型请求上限','Daily model requests')},
+ {key:'concurrentRequests' as const,label:tr('同时模型请求上限','Concurrent model requests')},
+ {key:'maxRounds' as const,label:tr('单次任务模型请求上限','Model requests per task')},
+ {key:'timeoutSeconds' as const,label:tr('单次模型请求超时（秒）','Model request timeout (seconds)')},
+ {key:'maxOutputTokens' as const,label:tr('单次最大输出 Tokens','Maximum output tokens per request')},
+])
 const client=captureAIClient(),request=client.request
 onBeforeUnmount(()=>{client.close();apiKey.value=''})
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const protocols=ref<Protocol[]>([])
 const profiles=ref<Profile[]>([]), busy=ref(false), message=ref(''), failed=ref(false), apiKey=ref('')
-const fresh=():Profile=>({id:'',label:'',apiStyle:protocols.value[0]?.id||'',model:'',baseUrl:protocols.value[0]?.defaultBaseUrl||'',reasoning:protocols.value[0]?.reasoningLevels[0]||'default',contextLimit:32768,default:false,version:0,hasKey:false})
+const fresh=():Profile=>({id:'',label:'',apiStyle:protocols.value[0]?.id||'',model:'',baseUrl:protocols.value[0]?.defaultBaseUrl||'',reasoning:protocols.value[0]?.reasoningLevels[0]||'default',contextLimit:32768,default:false,version:0,hasKey:false,limits:unlimited()})
 const draft=ref(fresh())
 const dialog=ref(false),providerId=ref('openai')
 const dialogElement=ref<HTMLDialogElement>()
@@ -32,7 +41,7 @@ const selectedProtocol=computed(()=>protocols.value.find(p=>p.id===draft.value.a
 const levels=computed(()=>selectedProtocol.value?.models?.find(m=>m.id===draft.value.model)?.reasoningLevels||selectedProtocol.value?.reasoningLevels||[])
 watch([()=>draft.value.apiStyle,()=>draft.value.model],()=>{if(!levels.value.includes(draft.value.reasoning))draft.value.reasoning=levels.value[0]||''})
 const levelLabel=(level:string)=>(({default:tr('模型默认','Model default'),off:tr('关闭','Off'),none:tr('关闭','Off'),low:tr('低','Low'),medium:tr('中','Medium'),high:tr('高','High'),xhigh:tr('极高','Extra high'),max:tr('最高','Maximum')} as Record<string,string>)[level]||level)
-function edit(p:Profile){draft.value={...p};providerId.value=profileProvider(p).id;apiKey.value='';message.value='';dialog.value=true}
+function edit(p:Profile){draft.value={...p,limits:{...unlimited(),...p.limits}};providerId.value=profileProvider(p).id;apiKey.value='';message.value='';dialog.value=true}
 function reset(){draft.value=fresh();apiKey.value=''}
 async function perform(action:()=>Promise<void>){if(busy.value)return;busy.value=true;message.value='';failed.value=false;try{await action()}catch(e){message.value=errorMessage(e);failed.value=true}finally{busy.value=false}}
 async function save(){await perform(async()=>{
@@ -59,6 +68,11 @@ async function remove(p:Profile){if(!await confirmAction(tr('删除此模型配�
     <label>{{tr('API 地址（含版本路径）','API base URL (including version path)')}}<input v-model="draft.baseUrl" type="url" required></label>
     <label>{{draft.hasKey?tr('替换密钥（留空保留）','Replacement key (leave blank to keep)'):tr('API 密钥','API key')}}<input v-model="apiKey" type="password" :required="!draft.hasKey" autocomplete="new-password" maxlength="16384"></label>
     <label>{{tr('上下文上限','Context limit')}}<input v-model.number="draft.contextLimit" type="number" min="1024" max="2000000" required></label>
+    <p class="muted">{{tr('接近上下文容量时自动压缩模型历史，界面聊天记录仍保留。','Model history is compressed automatically near the context window; visible chat messages are retained.')}}</p>
+    <details><summary>{{tr('运行限额（仅对本配置生效）','Runtime limits (this configuration only)')}}</summary>
+     <label v-for="field in quotaFields" :key="field.key">{{field.label}}<input v-model.number="draft.limits[field.key]" type="number" min="0" step="1" required :max="field.key==='maxOutputTokens'?draft.contextLimit-1:undefined"></label>
+     <p class="muted">{{tr('0 表示不设置该项限额；输出为 0 时使用供应商默认值，要求指定输出上限的协议按上下文容量分配。按 UTC 日期计每日次数，包含自动压缩的模型请求。','0 disables the limit. Output 0 uses provider defaults; protocols requiring a value allocate output from the context window. Daily requests use UTC dates and include context compression.')}}</p>
+    </details>
     <label class="default"><input v-model="draft.default" type="checkbox">{{tr('默认模型','Default model')}}</label>
     <p v-if="message&&failed" role="alert" class="error">{{message}}</p>
     <div class="actions"><button v-if="draft.id" type="button" class="delete" @click="remove(draft)">{{tr('删除','Delete')}}</button><span class="spacer"/><button type="submit" :disabled="!selectedProtocol||!levels.includes(draft.reasoning)">{{tr('保存','Save')}}</button><button type="button" @click="close">{{tr('取消','Cancel')}}</button></div>

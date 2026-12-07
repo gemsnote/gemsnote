@@ -47,6 +47,11 @@ func jsonObject(raw []byte) bool {
 // Convert neutral text/client tools, or round-trip a private continuation
 // validated against this exact task, profile, credential and visible message.
 func anthropicRequest(ctx context.Context, p Profile, key string, messages []ChatMessage, tools []ToolDefinition, limit int, stream bool) ([]byte, error) {
+	// This protocol requires max_tokens. With no owner-specified output cap,
+	// reserve a share of the configured model window rather than a fixed quota.
+	if limit == 0 {
+		limit = max(1, p.ContextLimit/4)
+	}
 	system := []string{}
 	converted := []anthropicMessage{}
 	pending := map[string]bool{}
@@ -137,7 +142,7 @@ func anthropicRequest(ctx context.Context, p Profile, key string, messages []Cha
 		body["tool_choice"] = map[string]interface{}{"type": "auto", "disable_parallel_tool_use": true}
 	}
 	raw, err := json.Marshal(body)
-	if err != nil || len(raw) > min(p.ContextLimit, 200000)*3 {
+	if err != nil || len(raw) > p.ContextLimit*3 {
 		return nil, ErrProfile
 	}
 	return raw, nil

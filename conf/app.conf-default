@@ -34,7 +34,6 @@ ai.origins=
 ai.private_origins=
 ai.allow_fake_ip=false
 ai.attachment_origins=
-ai.limits=
 
 # Database backend: postgresql (MongoDB requires historical tag 1.0.0).
 db.type=postgresql

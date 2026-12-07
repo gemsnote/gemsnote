@@ -1,6 +1,6 @@
 # 笔记 AI Agent 方案
 
-Web 当前按后续确认的客户端 harness 方案实现，LLM 通过服务端单轮代理调用。当前授权、工具、保存与生命周期规则见 [Web 客户端 AI Agent](AI_CLIENT_HARNESS.md)。本文的服务端任务架构用于当前 Desktop/Mobile 实现及此前验收记录。
+Web、Desktop、Mobile 当前均采用客户端 harness，LLM 通过服务端代理调用；限额由账号的模型配置维护，超长上下文自动压缩。当前授权、工具、保存与生命周期规则见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。本文保留此前服务端任务架构的设计与验收背景，当前三端界面不使用这条执行链。
 
 > 状态：架构方向已确定，正在实施；本文包含已实现能力及后续设计要求，实际完成情况和验证证据以 [实施进度](AI_IMPLEMENTATION.md) 为准。
 > 范围：Web / Desktop / Flutter Mobile。

@@ -28,12 +28,16 @@ func (*providerContinuation) String() string { return "[private provider continu
 
 func continuationBinding(ctx context.Context, p Profile, key string) [32]byte {
 	scope, _ := ctx.Value(providerRunKey{}).(providerRunScope)
+	version := p.contextVersion
+	if version == 0 {
+		version = p.Version
+	}
 	encoded, _ := json.Marshal(struct {
 		Scope                             providerRunScope
 		ID, Style, Model, Base, Reasoning string
 		Version                           int64
 		Credential                        [32]byte
-	}{scope, p.ID, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.Version, sha256.Sum256([]byte(key))})
+	}{scope, p.ID, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, version, sha256.Sum256([]byte(key))})
 	return sha256.Sum256(encoded)
 }
 func visibleMessageDigest(message ChatMessage) [32]byte {

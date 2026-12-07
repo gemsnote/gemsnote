@@ -142,6 +142,13 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "ai-profile-request-limits", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.ProfileLimitsSchema)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

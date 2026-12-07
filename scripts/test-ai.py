@@ -148,8 +148,27 @@ def main():
                 else:
                     assert body["reasoning_effort"] == reasoning
             captured.append(body)
+            if native and any(m.get('role') == 'user' and m.get('content') == 'Protocol continuity fixture' for m in body['messages']):
+                call_id = 'fixture-call-' + str(sum(m.get('role') == 'tool' for m in body['messages']))
+                blocks = [
+                    {'type': 'thinking', 'thinking': private_marker + ' 😀\r\n', 'signature': 'opaque-signature:' + call_id, 'native_extra': 'preserve'},
+                    {'type': 'redacted_thinking', 'data': 'opaque-redacted:' + call_id},
+                    {'type': 'tool_use', 'id': call_id, 'name': 'propose_note_updates', 'input': {'title': 'Synthetic only'}},
+                ]
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                self.wfile.write(json.dumps({'type': 'message', 'role': 'assistant', 'content': blocks, 'stop_reason': 'tool_use', 'usage': {'input_tokens': 20, 'output_tokens': 10}}).encode())
+                return
+            is_compaction = body["messages"][0].get("content", "").startswith("Summarize the supplied conversation/reference data")
+            if is_compaction or any(m.get("content") == "CONTEXT_POLICY_HTTP_FIXTURE" for m in body["messages"]):
+                text = "Memory: earlier note 507f1f77bcf86cd799439011 was read-only; no edits approved." if is_compaction else "CONTEXT_POLICY_OK"
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
+                if native:
+                    self.wfile.write(json.dumps({"type":"message","role":"assistant","content":[{"type":"text","text":text}],"stop_reason":"end_turn","usage":{"input_tokens":20,"output_tokens":10}}).encode())
+                else:
+                    self.wfile.write(json.dumps({"choices":[{"message":{"role":"assistant","content":text},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10}}).encode())
+                return
             if any(tool.get("function",{}).get("name")=="edit_note" for tool in body.get("tools",[])):
-                metadata=json.loads(body["messages"][0]["content"].split("Current note metadata: ",1)[1])
+                metadata=json.loads(body["messages"][0]["content"].split("Current workspace context (captured for this turn): ",1)[1])
                 results=[json.loads(m["content"]) for m in body["messages"] if m.get("role")=="tool"]
                 mcp_flow=any(m.get('role')=='user' and m.get('content')=='MCP_HARNESS_HTTP_FIXTURE' for m in body['messages'])
                 if mcp_flow:
@@ -395,7 +414,7 @@ def main():
             env = {**os.environ, "GEMSNOTE_AI_ENABLED": "true", "GEMSNOTE_AI_ACTIVE_KEY": "test-v1",
                    "GEMSNOTE_AI_KEYS": json.dumps({"test-v1": base64.b64encode(secrets.token_bytes(32)).decode()}),
                    "GEMSNOTE_AI_ORIGINS": "", "GEMSNOTE_AI_PRIVATE_ORIGINS": model_origin,
-                   "GEMSNOTE_AI_LIMITS": "", "GEMSNOTE_AI_ATTACHMENT_ORIGINS": "https://old-notes.example:2443",
+                   "GEMSNOTE_AI_ATTACHMENT_ORIGINS": "https://old-notes.example:2443",
                    "GEMSNOTE_DB_URL": f"postgres://ai_test:ai_test@127.0.0.1:{pg_port}/ai_test?sslmode=disable",
                    "GEMSNOTE_MAIL_REDIS_URL": f"redis://127.0.0.1:{redis_port}/0", "GEMSNOTE_DATABASE_DIR": str(root / "database")}
             if go_race_test:
@@ -504,7 +523,7 @@ def main():
                     containers.append(name)
                     fixture_env = {name: process_env[name] for name in (
                         "GEMSNOTE_AI_ENABLED", "GEMSNOTE_AI_KEYS", "GEMSNOTE_AI_ACTIVE_KEY", "GEMSNOTE_AI_ORIGINS",
-                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_LIMITS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL")}
+                        "GEMSNOTE_AI_PRIVATE_ORIGINS", "GEMSNOTE_AI_ATTACHMENT_ORIGINS", "GEMSNOTE_DB_URL", "GEMSNOTE_MAIL_REDIS_URL")}
                     fixture_env["GEMSNOTE_DATABASE_DIR"] = "/opt/gemsnote/database"
                     env_file = temp / ("container-"+secrets.token_hex(4)+".env")
                     env_file.write_text("".join(f"{key}={value}\n" for key, value in fixture_env.items()))
@@ -570,6 +589,8 @@ def main():
             profile = api("/api2/ai/profiles/" + profile["id"], profile_data, token, "PATCH")["Profile"]
             assert api("/api2/ai/profiles", token=token)["Profiles"][0]["hasKey"]
             api(f"/api2/ai/profiles/{profile['id']}/test", {"version": profile["version"]}, token)
+            from ai_context_fixture import run_context_checks
+            run_context_checks(api, request, token, profile_data)
             assert request("/api2/ai/profiles")[0] == 401
             assert request("/api2/ai/profiles?token=" + token)[0] == 401
             assert request("/api2/ai/profiles?token=" + token, token=token)[0] == 401

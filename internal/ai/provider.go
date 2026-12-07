@@ -46,6 +46,12 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 	if err != nil {
 		return nil, nil, err
 	}
+	if ctx.Value(profileRequestPolicy{}) == true {
+		client.Timeout = 0
+		if transport, ok := client.Transport.(*http.Transport); ok {
+			transport.ResponseHeaderTimeout = 0
+		}
+	}
 	cleanup := client.CloseIdleConnections
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {

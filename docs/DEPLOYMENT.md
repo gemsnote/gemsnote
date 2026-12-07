@@ -362,6 +362,8 @@ Web 启动时及之后每分钟检查附件准备记录，每轮最多 100 条�
 
 配置细节、预算、凭据备份和轮换见 [AI 配置指南](development/AI.md#服务端配置)。主密钥使用随机 32 字节，以 base64 编码后放入版本化 JSON 对象；它与用户填写的模型 API key 不同。主密钥与数据库分开备份，丢失后原有供应商凭据无法解密。不要将真实环境文件提交或打包。
 
+AI 助手的请求限额在账号的 AI 模型配置中设置，默认不限额；无需在 app.conf 或环境变量中设置 ai.limits。模型上下文容量也在模型配置中维护，助手自动压缩超长对话。
+
 ### 源码 Docker Compose
 
 本地运行编辑 `conf/app.conf-docker`，或准备独立的私有 `app.conf`。服务端和统一 worker 都读取同一份挂载配置；配置样例：
@@ -377,7 +379,6 @@ ai.origins=https://api.openai.com
 ai.private_origins=
 ai.allow_fake_ip=false
 ai.attachment_origins=
-ai.limits={"dailyRuns":30,"activeRuns":1}
 ```
 
 `db.url` 可省略，服务端和 worker 此时都使用同文件中的 `db.host`、`db.port`、`db.dbname`、`db.username`、`db.password`。显式 URL 中的凭据须 URL 编码。修改数据库密码时还须同步 PostgreSQL 实际角色密码。私网模型使用 `ai.private_origins`，容器内 localhost 指该容器自身。若宿主机的可信 TUN 代理把公网模型域名解析成 `198.18.0.0/15` 合成地址，可设置 `ai.allow_fake_ip=true`；仅对已列入 `ai.origins` 的 HTTPS 目标生效，仍校验目标域名的 TLS 证书并拒绝重定向。默认关闭，无需固定模型服务器 IP。
@@ -400,7 +401,7 @@ GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.buil
 
 ### Release / 原生进程
 
-从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_AI_LIMITS`、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 构建文件中的变量 `GEMSNOTE_AI_DB_URL`。
+从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 构建文件中的变量 `GEMSNOTE_AI_DB_URL`。
 
 Linux/macOS 在解压目录运行 `./bin/gemsnote-worker -mode ai -concurrency 2`，Windows 运行 `.\bin\gemsnote-worker.exe -mode ai -concurrency 2`。使用系统服务分别管理 Web、邮件和 AI worker，主密钥文件只允许运行账户读取。worker 心跳可用后，客户端 capabilities 才报告任务可执行；这不会自动调用或测试付费模型。
 

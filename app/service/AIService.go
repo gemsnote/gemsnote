@@ -7,6 +7,7 @@ import (
 	"github.com/garyburd/redigo/redis"
 	"github.com/gemsnote/gemsnote/internal/runtimeconfig"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gemsnote/gemsnote/app/db"
@@ -45,45 +46,79 @@ func AIEvents() (ai.Events, error) {
 	return ai.Events{Redis: client}, nil
 }
 
-func ReserveAITest(owner string) (bool, error) {
-	c, err := mailConnect()
-	if err != nil {
-		return false, ErrAIUnavailable
+// ReserveAIProxy enforces only limits saved by this profile owner. Each paid
+// provider request (including compaction) is counted; unlimited profiles skip
+// Redis entirely. Active leases are renewed while a request is running.
+func ReserveAIProxy(ctx context.Context, owner string, profile ai.Profile, run string) (func(), error) {
+	l := profile.Limits
+	if l.DailyRequests == 0 && l.ConcurrentRequests == 0 && l.MaxRounds == 0 {
+		return func() {}, nil
 	}
-	defer c.Close()
-	value, err := redis.String(c.Do("SET", "gemsnote:ai:test:"+owner, "1", "NX", "EX", 30))
-	if err == redis.ErrNil {
-		return false, nil
-	}
-	if err != nil {
-		return false, ErrAIUnavailable
-	}
-	return value == "OK", nil
-}
-
-func ReserveAIProxy(owner string, limits ai.Limits) (func(), error) {
 	c, err := mailConnect()
 	if err != nil {
 		return nil, ErrAIUnavailable
 	}
 	defer c.Close()
 	lease := bson.NewObjectId().Hex()
-	active := "gemsnote:ai:proxy:active:" + owner
-	daily := "gemsnote:ai:proxy:daily:" + owner + ":" + time.Now().UTC().Format("20060102")
-	script := `redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[1]); if redis.call('ZCARD',KEYS[1])>=tonumber(ARGV[3]) or tonumber(redis.call('GET',KEYS[2]) or '0')>=tonumber(ARGV[4]) then return 0 end; redis.call('ZADD',KEYS[1],ARGV[2],ARGV[5]); redis.call('EXPIRE',KEYS[1],300); redis.call('INCR',KEYS[2]); redis.call('EXPIRE',KEYS[2],172800); return 1`
-	allowed, err := redis.Int(c.Do("EVAL", script, 2, active, daily, time.Now().Unix(), time.Now().Add(time.Duration(limits.TaskTimeoutSeconds+15)*time.Second).Unix(), limits.ActiveRuns, limits.DailyRuns*limits.MaxRounds, lease))
+	prefix := "gemsnote:ai:profile:" + owner + ":" + profile.ID
+	active := prefix + ":active"
+	daily := prefix + ":daily:" + time.Now().UTC().Format("20060102")
+	round := prefix + ":run:" + run
+	script := `redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[1]);
+ if tonumber(ARGV[4])>0 and redis.call('ZCARD',KEYS[1])>=tonumber(ARGV[4]) then return -1 end;
+ if tonumber(ARGV[5])>0 and tonumber(redis.call('GET',KEYS[2]) or '0')>=tonumber(ARGV[5]) then return -2 end;
+ if tonumber(ARGV[6])>0 and tonumber(redis.call('GET',KEYS[3]) or '0')>=tonumber(ARGV[6]) then return -3 end;
+ if tonumber(ARGV[4])>0 then redis.call('ZADD',KEYS[1],ARGV[2],ARGV[3]);redis.call('EXPIRE',KEYS[1],300) end;
+ if tonumber(ARGV[5])>0 then redis.call('INCR',KEYS[2]);redis.call('EXPIRE',KEYS[2],172800) end;
+ if tonumber(ARGV[6])>0 then redis.call('INCR',KEYS[3]);redis.call('EXPIRE',KEYS[3],172800) end;return 1`
+	allowed, err := redis.Int(c.Do("EVAL", script, 3, active, daily, round, time.Now().Unix(), time.Now().Add(5*time.Minute).Unix(), lease, l.ConcurrentRequests, l.DailyRequests, l.MaxRounds))
 	if err != nil {
 		return nil, ErrAIUnavailable
 	}
+	switch allowed {
+	case -1:
+		return nil, ai.ErrConcurrency
+	case -2:
+		return nil, ai.ErrDailyQuota
+	case -3:
+		return nil, ai.ErrRoundQuota
+	}
 	if allowed != 1 {
-		return nil, ai.ErrTaskLimit
+		return nil, ErrAIUnavailable
+	}
+	stop := make(chan struct{})
+	var once sync.Once
+	if l.ConcurrentRequests > 0 {
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-stop:
+					return
+				case <-ticker.C:
+					connection, err := mailConnect()
+					if err == nil {
+						connection.Do("EVAL", `if redis.call('ZSCORE',KEYS[1],ARGV[1]) then redis.call('ZADD',KEYS[1],ARGV[2],ARGV[1]);redis.call('EXPIRE',KEYS[1],300) end;return 1`, 1, active, lease, time.Now().Add(5*time.Minute).Unix())
+						connection.Close()
+					}
+				}
+			}
+		}()
 	}
 	return func() {
-		connection, err := mailConnect()
-		if err == nil {
-			defer connection.Close()
-			connection.Do("ZREM", active, lease)
-		}
+		once.Do(func() {
+			close(stop)
+			if l.ConcurrentRequests > 0 {
+				connection, err := mailConnect()
+				if err == nil {
+					defer connection.Close()
+					connection.Do("ZREM", active, lease)
+				}
+			}
+		})
 	}, nil
 }
 
@@ -100,11 +135,6 @@ func AIProfiles() (ai.Profiles, error) {
 	if !ok {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	limits, err := ai.ParseLimits(runtimeconfig.Value("GEMSNOTE_AI_LIMITS"))
-	if err != nil {
-		return ai.Profiles{}, ErrAIUnavailable
-	}
-	profiles.Limits = limits
 	return profiles, nil
 }
 

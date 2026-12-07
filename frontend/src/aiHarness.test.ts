@@ -68,6 +68,26 @@ function fixture() {
   };
 }
 describe("client agent harness", () => {
+  it('runs beyond eight model requests and keeps a single server run ID for the user task',async()=>{
+    const f=fixture();f.replies.splice(0,2,...Array.from({length:12},()=>f.call('read_note',{noteId:id})));
+    const payloads:any[]=[];const request=async(path:string,params?:any,options?:any):Promise<any>=>{if(path==='/ai/proxy')payloads.push(structuredClone(params));return (f.request as any)(path,params,options)};
+    await new AIHarness(request,id,f.ui,()=> 'full').run('Read repeatedly',{id,version:1},new AbortController().signal,{id});
+    expect(payloads).toHaveLength(13);expect(new Set(payloads.map(p=>p.runId)).size).toBe(1);expect(payloads[0].runId).toMatch(/^[a-f\d]{24}$/);
+  });
+  it('replaces only model history after server compression and restores its replay offset',async()=>{
+    const f=fixture(),agent=new AIHarness(f.request,id,f.ui,()=> 'full');
+    agent.messages.push({role:'system',content:'Rules'},{role:'user',content:'Old request 1'},{role:'assistant',content:'Old answer'},{role:'user',content:'Old request 2'});
+    f.request.mockImplementation(async(path:string):Promise<any>=>{
+      if(path==='/web/document')return doc();
+      if(path==='/ai/proxy')return {Result:{compacted:true,history:[{role:'system',content:'Rules'},{role:'user',content:'Earlier memory',memory:true},{role:'user',content:'Current request'}],message:{role:'assistant',content:'Done'}}};
+      throw new Error(path);
+    });
+    await agent.run('Current request',{id,version:1},new AbortController().signal,{id});
+    expect(agent.compactedTurns).toBe(2);expect(agent.messages.map(m=>m.content)).toEqual(['Rules','Earlier memory','Current request','Done']);
+    expect(()=>agent.rewindToUser(0)).toThrow('aiHistoryCompacted');
+    const restored=new AIHarness(f.request,id,f.ui,()=> 'full',JSON.parse(JSON.stringify(agent.snapshot())));
+    expect(restored.rewindToUser(2)).toBe(true);expect(restored.messages.map(m=>m.content)).toEqual(['Rules','Earlier memory']);
+  });
   it('updates the default note and system context without losing conversation history',async()=>{
     const f=fixture();f.replies.splice(0);const agent=new AIHarness(f.request,id,f.ui,()=> 'full');
     await agent.run('First',{id,version:1},new AbortController().signal,{id,title:'First'});
