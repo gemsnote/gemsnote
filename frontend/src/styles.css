@@ -483,9 +483,13 @@ input:focus, select:focus, textarea:focus, [contenteditable="true"]:focus {
   position: fixed; inset: 0; z-index: 120; background: var(--backdrop);
   backdrop-filter: blur(3px); animation: fade-in var(--dur-2) var(--ease);
 }
+/* Every portaled dialog gets the surface treatment here so a dialog can never
+ * end up transparent by forgetting `background` in its own class. */
 .dialog-surface {
   position: fixed; left: 50%; top: 50%; z-index: 121;
   transform: translate(-50%, -50%);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-xl); box-shadow: var(--shadow-3);
   animation: dialog-in var(--dur-2) var(--ease);
 }
 @keyframes dialog-in {
