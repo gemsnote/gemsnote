@@ -11,6 +11,7 @@ import MCPServices from '../components/MCPServices.vue'
 import UiIcon from '../components/UiIcon.vue'
 import {setAssistantAccount} from '../globalAssistant'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
+import { themeMode, setThemeMode } from '../theme'
 import {confirmAction} from '../dialogs'
 import {t} from '../i18n'
 
@@ -37,6 +38,11 @@ const avatarSrc = ref('')
 watch(() => user.value.Logo, async logo => { avatarSrc.value = await signImageSrc(resolveAvatarUrl(logo || '')) }, { immediate: true })
 const groups = ref<Group[]>([])
 const groupDialogOpen = ref(false), expandedGroup = ref('')
+const themeOptions = computed(() => [
+  { value: 'system' as const, label: t('跟随系统'), hint: t('随操作系统的浅色或深色自动切换') },
+  { value: 'light' as const, label: t('浅色'), hint: t('始终使用浅色界面') },
+  { value: 'dark' as const, label: t('深色'), hint: t('始终使用深色界面') },
+])
 function openGroupDialog() { newGroupTitle.value = ''; clearMessage('groups'); groupDialogOpen.value = true }
 function closeGroupDialog() { groupDialogOpen.value = false; newGroupTitle.value = ''; clearMessage('groups') }
 function toggleGroup(group: Group) { expandedGroup.value = expandedGroup.value === group.GroupId ? '' : group.GroupId }
@@ -180,6 +186,16 @@ async function deleteUser(group: Group, member: GroupUser) {
         <EmailVerification v-if="user.UserId" :user-id="user.UserId" :current-email="user.Email" :verified="!!user.Verified" :pending-email="user.PendingEmail" @pending="user.PendingEmail=$event"/>
         <FeedbackMessage :feedback="feedback.email" />
       </section>
+      <section class="card appearance-card">
+        <h2>{{t('外观')}}</h2>
+        <p class="muted">{{t('主题会立即生效，并且只保存在这台设备上。')}}</p>
+        <div class="theme-options" role="radiogroup" :aria-label="t('主题')">
+          <label v-for="option in themeOptions" :key="option.value" class="theme-option" :class="{selected:themeMode===option.value}">
+            <input type="radio" name="gemsnote-theme" :value="option.value" :checked="themeMode===option.value" @change="setThemeMode(option.value)">
+            <span><b>{{option.label}}</b><small>{{option.hint}}</small></span>
+          </label>
+        </div>
+      </section>
       <section class="card password-card">
         <h2>{{t('修改密码')}}</h2>
         <form @submit.prevent="updatePassword">
@@ -272,4 +288,15 @@ label[for="account-username"] { margin-bottom: 8px }
 .members .icon-button:hover { color: var(--danger) }
 .add-member input { height: 32px; padding: 0 9px; font-size: 13px }
 .danger { color: var(--danger) }
+.theme-options { display: grid; gap: 8px; margin-top: 12px; max-width: 520px }
+.theme-option {
+  display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.theme-option:hover { background: var(--surface-hover) }
+.theme-option.selected { border-color: var(--accent); background: var(--accent-soft-2) }
+.theme-option input { width: auto; margin: 3px 0 0; flex: none }
+.theme-option b { display: block; font-size: 13px; font-weight: 600 }
+.theme-option small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-muted) }
 </style>

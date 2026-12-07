@@ -1,9 +1,14 @@
 /* Design tokens for the Gemsnote web client.
  *
- * Every colour, radius, shadow and transition used by the Vue app resolves to
- * one of these custom properties, so the palette can be retuned (and a dark
- * theme produced) without touching component CSS. Never hard-code a hex value
- * in a component again: add a token here instead.
+ * Colour scheme: "slate blue" — a desaturated blue-gray accent instead of the
+ * previous forest green. Light values live on :root; the dark palette is
+ * selected by [data-dark] on <html>.
+ *
+ * The effective mode (system / light / dark) is decided by src/theme.ts and by
+ * the inline bootstrap script in index.html, which sets data-dark before the
+ * first paint so a dark system never flashes a white page. tokens.css itself
+ * intentionally contains no prefers-color-scheme query: an explicit user choice
+ * has to be able to override the system preference.
  */
 
 :root {
@@ -18,57 +23,57 @@
     "Liberation Mono", monospace;
 
   /* Surfaces ------------------------------------------------------------ */
-  --bg: #f5f6f3;
+  --bg: #f3f5f8;
   --surface: #ffffff;          /* editor, cards, dialogs, inputs */
-  --surface-2: #fafbf8;        /* note list */
-  --surface-3: #eef1ec;        /* sidebar, muted panels */
-  --surface-4: #f2f6ef;        /* metadata strips */
-  --surface-sunken: #f3f5f0;   /* code blocks */
-  --surface-hover: #eaf1ec;
-  --surface-active: #dbe9dd;
+  --surface-2: #fafbfc;        /* note list */
+  --surface-3: #edf1f5;        /* sidebar, muted panels */
+  --surface-4: #f1f5f9;        /* metadata strips */
+  --surface-sunken: #f1f4f8;   /* code blocks */
+  --surface-hover: #e7eef5;
+  --surface-active: #d9e6f2;
 
   /* Lines --------------------------------------------------------------- */
-  --border: #dce2da;
-  --border-soft: #eaeee6;
-  --border-strong: #d9e0da;
+  --border: #dbe2e9;
+  --border-soft: #e8edf2;
+  --border-strong: #d2dae2;
 
   /* Text ---------------------------------------------------------------- */
-  --text: #243b36;
-  --text-strong: #1b2f2a;
-  --text-2: #52665c;
-  --text-muted: #7a867f;
-  --text-faint: #8a938b;
+  --text: #1e2933;
+  --text-strong: #141d26;
+  --text-2: #4b5b6b;
+  --text-muted: #5d6f80;       /* ≥ 4.5:1 on white, surface-2, surface-3 */
+  --text-faint: #5c6e7f;       /* ≥ 4.5:1 on white and surface-2 */
 
-  /* Dark chrome (sidebars, headers, footer rails) ----------------------- */
-  --chrome: #193b35;
-  --chrome-2: #31554b;
-  --chrome-border: #57736a;
-  --chrome-text: #d5e1d9;
-  --chrome-text-strong: #f2f5f1;
-  --chrome-text-inverse: #eef5f0;
+  /* Dark chrome (top rail, settings header) ----------------------------- */
+  --chrome: #22303d;
+  --chrome-2: #2f4457;
+  --chrome-border: #485e72;
+  --chrome-text: #d1dbe4;
+  --chrome-text-strong: #eff4f8;
+  --chrome-text-inverse: #ecf3f8;
 
   /* Brand / accent ------------------------------------------------------ */
-  --accent: #235c48;
-  --accent-hover: #164332;
+  --accent: #3b6382;
+  --accent-hover: #2f5169;
   --accent-contrast: #ffffff;
-  --accent-soft: #dbe9dd;
-  --accent-soft-2: #eef4ee;
-  --accent-ink: #24543f;
-  --accent-wash: rgba(78, 138, 112, 0.25);
-  --link: #246f58;
+  --accent-soft: #dbe7f2;
+  --accent-soft-2: #eef3f8;
+  --accent-ink: #31546f;
+  --accent-wash: rgba(93, 140, 180, 0.22);
+  --link: #2f628c;
 
   /* Semantic ------------------------------------------------------------ */
   --danger: #a33f2b;
   --danger-soft: #fff0eb;
   --success: #245c35;
   --success-soft: #e4f2e6;
-  --warning: #b17b18;
+  --warning: #8f5f0c;
 
   /* Elevation ----------------------------------------------------------- */
-  --shadow-1: 0 1px 2px rgba(16, 37, 31, 0.06);
-  --shadow-2: 0 8px 24px rgba(16, 37, 31, 0.14);
-  --shadow-3: 0 18px 60px rgba(16, 37, 31, 0.25);
-  --backdrop: rgba(23, 46, 50, 0.42);
+  --shadow-1: 0 1px 2px rgba(20, 29, 38, 0.06);
+  --shadow-2: 0 8px 24px rgba(20, 29, 38, 0.14);
+  --shadow-3: 0 18px 60px rgba(20, 29, 38, 0.25);
+  --backdrop: rgba(20, 29, 38, 0.42);
 
   /* Geometry ------------------------------------------------------------ */
   --radius-xs: 4px;
@@ -92,71 +97,69 @@
   --ease: cubic-bezier(0.2, 0.7, 0.25, 1);
 
   /* Focus --------------------------------------------------------------- */
-  --focus: #235c48;
+  --focus: #3b6382;
 
   /* Media --------------------------------------------------------------- */
-  --auth-bg: #f4f4ed;
-  --auth-glow: #dce9db;
+  --auth-bg: #f3f5f7;
+  --auth-glow: #dbe6f0;
   /* Rendered Mermaid/canvas content keeps paper white in both themes. */
   --diagram-surface: #ffffff;
-  --diagram-ink: #203d34;
+  --diagram-ink: #1e2933;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+:root[data-dark] {
+  color-scheme: dark;
 
-    --bg: #121715;
-    --surface: #1a201d;
-    --surface-2: #171d1a;
-    --surface-3: #1b221f;
-    --surface-4: #1e2623;
-    --surface-sunken: #151b18;
-    --surface-hover: #26302c;
-    --surface-active: #2c453c;
+  --bg: #11161b;
+  --surface: #191f25;
+  --surface-2: #161b20;
+  --surface-3: #1c232a;
+  --surface-4: #1f272f;
+  --surface-sunken: #141a1f;
+  --surface-hover: #232d37;
+  --surface-active: #2b3a49;
 
-    --border: #2b3531;
-    --border-soft: #242d29;
-    --border-strong: #39443f;
+  --border: #29323b;
+  --border-soft: #222a32;
+  --border-strong: #37424d;
 
-    --text: #e6ece7;
-    --text-strong: #f2f6f3;
-    --text-2: #b6c3bb;
-    --text-muted: #93a099;
-    --text-faint: #838f88;
+  --text: #e4eaf0;
+  --text-strong: #f1f6fa;
+  --text-2: #b2c0cc;
+  --text-muted: #93a2b0;
+  --text-faint: #8393a1;
 
-    --chrome: #0f1917;
-    --chrome-2: #223029;
-    --chrome-border: #3d4f47;
-    --chrome-text: #c9d6ce;
-    --chrome-text-strong: #eef4f0;
-    --chrome-text-inverse: #eef4f0;
+  --chrome: #0d1216;
+  --chrome-2: #1c2630;
+  --chrome-border: #374552;
+  --chrome-text: #c5d1db;
+  --chrome-text-strong: #e9f2f9;
+  --chrome-text-inverse: #e9f2f9;
 
-    --accent: #57b98f;
-    --accent-hover: #6cc9a0;
-    --accent-contrast: #0b1712;
-    --accent-soft: #24382f;
-    --accent-soft-2: #1d2b24;
-    --accent-ink: #a9dcc4;
-    --accent-wash: rgba(87, 185, 143, 0.22);
-    --link: #7fd3b0;
+  --accent: #7cb0d8;
+  --accent-hover: #8ec0e4;
+  --accent-contrast: #0a1219;
+  --accent-soft: #22303c;
+  --accent-soft-2: #1a232b;
+  --accent-ink: #a8cbe5;
+  --accent-wash: rgba(124, 176, 216, 0.2);
+  --link: #8bc1e7;
 
-    --danger: #f0907a;
-    --danger-soft: #38231f;
-    --success: #8fd9b0;
-    --success-soft: #1d3327;
-    --warning: #e6b660;
+  --danger: #f0907a;
+  --danger-soft: #38231f;
+  --success: #8fd9b0;
+  --success-soft: #1d3327;
+  --warning: #e6b660;
 
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.5);
-    --shadow-3: 0 18px 60px rgba(0, 0, 0, 0.6);
-    --backdrop: rgba(3, 6, 5, 0.62);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 18px 60px rgba(0, 0, 0, 0.6);
+  --backdrop: rgba(3, 6, 9, 0.62);
 
-    --focus: #7fd3b0;
+  --focus: #8bc1e7;
 
-    --auth-bg: #0f1513;
-    --auth-glow: #1c352c;
-    --diagram-surface: #eef1ee;
-    --diagram-ink: #203d34;
-  }
+  --auth-bg: #0e1317;
+  --auth-glow: #17212b;
+  --diagram-surface: #e9eef3;
+  --diagram-ink: #1e2933;
 }

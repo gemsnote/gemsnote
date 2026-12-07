@@ -233,4 +233,5 @@ async function logout(event:MouseEvent){
 <style scoped>
 .global-ai-button{display:inline-grid;place-items:center;flex:none;width:38px;height:38px;padding:0;border:1px solid var(--chrome-border);border-radius:50%;background:var(--surface-3);color:var(--accent-ink);font-size:13px;font-weight:700;cursor:pointer}
 .global-ai-button[aria-expanded=true]{background:var(--accent);color:var(--accent-contrast)}
+.settings-nav .global-ai-button{margin-left:10px}
 </style>

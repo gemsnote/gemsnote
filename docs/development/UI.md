@@ -165,8 +165,16 @@ Web 直接通过 API2 向服务端保存数据，不提供立即同步、完全�
 ## 设计令牌与主题
 
 颜色、圆角、阴影、间距和动效统一由 `frontend/src/tokens.css` 提供，组件样式只引用自定义属性，
-不再硬编码十六进制颜色值；新增视觉变量时先扩展令牌再使用。主题跟随系统 `prefers-color-scheme`
-提供浅色与深色两套映射，`html` 同时声明 `color-scheme` 与对应的 `theme-color`。
+不再硬编码十六进制颜色值；新增视觉变量时先扩展令牌再使用。色板为「石板蓝」：强调色 `#3b6382`
+（深色模式 `#7cb0d8`），顶栏为中性蓝灰而不是墨绿；次级文字在浅色下也满足 4.5:1 对比度。
+
+主题支持三态：账号页「外观」可选**跟随系统 / 浅色 / 深色**，选择存 `localStorage`（`gemsnote:theme`，
+只影响当前设备）。实现上 `tokens.css` 不再包含 `prefers-color-scheme`：`src/theme.ts` 与
+`index.html` 的首帧内联脚本共同决定生效主题，写入 `<html data-theme>`（模式）和 `data-dark`（生效主题），
+并同步更新 `meta[name=theme-color]`。这样显式选择可以覆盖系统偏好，且深色系统不会闪白。
+
+渲染器（Mermaid）的主题色是固定浅色“纸张”，与 UI 主题同色系；改色时必须同时重建 web 与移动端
+资源（`npm run build` 与 `npm run build:mermaid:mobile`），`tests/mermaid.mjs` 会逐字节比对。
 
 图标统一使用 `frontend/src/components/UiIcon.vue` 的单线条图标集，不使用 `＋`、`★`、`▾`
 等文本符号充当图标；需要与文字混排时使用 `inline` 修饰类。

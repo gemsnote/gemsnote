@@ -1,2 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#193b35" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0f1917" media="(prefers-color-scheme: dark)"><link rel="icon" href="/favicon.ico"><title>珠玑笔记 · Gemsnote</title></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#22303d"><script>
+// Decide the effective theme before the first paint so an explicit choice wins
+// over the system preference and a dark system never flashes a white page.
+// Keep in sync with src/theme.ts.
+(function(){try{var mode=localStorage.getItem('gemsnote:theme')||'system';var dark=mode==='dark'||(mode==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var root=document.documentElement;root.dataset.theme=mode;if(dark){root.dataset.dark='';var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.setAttribute('content','#0d1216');}}catch(e){}})();
+</script><link rel="icon" href="/favicon.ico"><title>珠玑笔记 · Gemsnote</title></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>
