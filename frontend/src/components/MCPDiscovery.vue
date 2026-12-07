@@ -51,7 +51,7 @@ function finish(){const item=suggestions.value[selected.value];if(item&&!busy.va
      </template>
      <template v-else>
       <p class="hint">{{tr('AI 推荐尚未验证。选择一项填入表单，检查地址与认证后再保存、测试连接。','AI recommendations are unverified. Choose one to fill the form, then check the endpoint and authentication before saving and testing the connection.')}}</p>
-      <p v-if="!suggestions.length" role="status">{{tr('没有找到合适的 MCP 服务建议，请返回调整功能描述。','No suitable MCP recommendations. Go back and refine the description.')}}</p>
+      <p v-if="!suggestions.length" role="status">{{tr('没有找到带明确 MCP 地址的合适服务，请返回调整功能描述。','No suitable services with a known MCP endpoint. Go back and refine the description.')}}</p>
       <div role="radiogroup" :aria-label="tr('MCP 服务建议','MCP recommendations')" class="recommendations">
        <article v-for="(item,index) in suggestions" :key="index" :class="{chosen:selected===index}">
         <div class="recommendation-heading">

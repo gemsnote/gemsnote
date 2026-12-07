@@ -11,8 +11,9 @@ describe('administrator MCP discovery agent',()=>{
  it('accepts JSON and fenced JSON from providers without native tool responses',()=>{
   for(const content of [JSON.stringify({suggestions:[candidate()]}),'```json\n'+JSON.stringify({suggestions:[candidate()]})+'\n```'])expect(parseMCPRecommendations({role:'assistant',content})).toEqual([candidate()])
  })
- it('keeps an unknown endpoint empty for manual administrator confirmation',()=>{
-  expect(parseMCPRecommendations(message([{...candidate(),endpoint:''}]))[0].endpoint).toBe('')
+ it('omits recommendations without a usable endpoint and retains known public endpoints',()=>{
+  expect(parseMCPRecommendations(message([{...candidate(),endpoint:''}]))).toEqual([])
+  expect(parseMCPRecommendations(message([{...candidate(),endpoint:' '},candidate()]))).toEqual([candidate()])
  })
  it('does not execute unsolicited tools or accept arbitrary prose as a configuration',()=>{
   expect(()=>parseMCPRecommendations({role:'assistant',content:'Just add an MCP'})).toThrow('aiInvalidProviderResponse')
@@ -38,6 +39,8 @@ describe('administrator MCP discovery agent',()=>{
   const payload=proxy.mock.calls[0]?.[0] as any
   expect(payload).toMatchObject({profileId:'profile',profileVersion:3,messages:[{role:'system'},{role:'user',content:'Search documentation'}]})
   expect(payload.conversationId).toMatch(/^[a-f\d]{24}$/);expect(payload.tools.map((t:any)=>t.function.name)).toEqual(['recommend_mcp_services']);expect(payload.messages[0].content).toContain('Simplified Chinese')
+  expect(payload.messages[0].content).toContain('Every suggestion MUST include a non-empty endpoint')
+  expect(payload.tools[0].function.parameters.properties.suggestions.items.properties.endpoint.minLength).toBe(1)
   expect(proxy).toHaveBeenCalledOnce()
  })
  it('honors cancellation and refuses an empty capability request',async()=>{
