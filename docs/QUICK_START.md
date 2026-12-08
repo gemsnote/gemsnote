@@ -71,23 +71,21 @@ Compose 会挂载 PostgreSQL 配置、初始化 SQL、`files/` 和 `public/uploa
 
 `gemsnote-worker` 是必选的后台任务服务：创建用户、验证或修改邮箱、找回密码都依赖它，后续 AI 任务也由它执行。Docker Compose 会随栈启动 `redis` 和 `gemsnote-worker`；Release 包需要按下面的命令行单独常驻运行。
 
-邮件任务还需要在服务端或环境变量中配置 SMTP。
+SMTP 在 `conf/app.conf` 或管理页「站点与邮件」中配置。
 
-**Release 部署**：准备可访问的 Redis，在 `conf/app.conf` 的全局配置段加入 `mail.redis_url=redis://127.0.0.1:6379/0` 并重启服务端。另开终端，在 Release 解压目录运行：
+**Release 部署**：在 `conf/app.conf` 的全局配置段设置 Redis 地址（`mail.redis_url=redis://127.0.0.1:6379/0`）并重启服务端，然后在 Release 解压目录运行：
 
 ```bash
-export GEMSNOTE_MAIL_REDIS_URL='redis://127.0.0.1:6379/0'
 ./bin/gemsnote-worker
 ```
 
 Windows PowerShell：
 
 ```powershell
-$env:GEMSNOTE_MAIL_REDIS_URL = 'redis://127.0.0.1:6379/0'
 .\bin\gemsnote-worker.exe
 ```
 
-worker 已随 Release 包编译，无需 Go 或 Python；正式使用时应配置为长期运行的服务。
+worker 与服务端读取同一份 `conf/app.conf`；在其它目录运行时用 `-config /path/to/app.conf` 指定。worker 已随 Release 包编译，无需 Go 或 Python；正式使用时应配置为长期运行的服务。
 
 **GHCR Docker 部署**：在前述部署目录执行：
 

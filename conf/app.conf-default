@@ -24,16 +24,24 @@ adminUsername=admin
 # Asynq mail queue. GEMSNOTE_MAIL_REDIS_URL overrides this value.
 mail.redis_url=redis://127.0.0.1:6379/0
 
-# AI configuration (AI releases start with 2.x).
+# AI 助手（2.x 起内置）。模型、API key 与请求限额由每个用户在账号页「AI 模型配置」中填写；
+# 这里的配置属于服务端：总开关、凭据加密主密钥、LLM 代理的出站白名单。
 ai.enabled=false
-# MCP 默认启用；地址由管理员在管理页配置，凭据复用 ai.keys/ai.active_key。
-mcp.limits= # JSON 可覆盖 userConcurrency/serviceConcurrency/userDailyCalls/serviceDailyCalls
+# 主密钥环：JSON {"版本":"32 字节随机数的 base64"}，用于加密用户模型凭据与 MCP 凭据。
 ai.keys=
+# 当前使用的主密钥版本，例如 v1。
 ai.active_key=
+# 允许服务端 LLM 代理访问的 HTTPS 源，空格分隔。
 ai.origins=
+# 允许访问的内网源；只有列出的源可以解析到私网地址。
 ai.private_origins=
+# 允许可信 TUN 代理把公网域名解析成 198.18.0.0/15 合成地址。
 ai.allow_fake_ip=false
+# 允许代理下载图片附件的源。
 ai.attachment_origins=
+
+# MCP：服务地址与凭据由管理员在管理页配置，凭据复用上面的 ai.keys/ai.active_key。
+mcp.limits= # JSON 可覆盖 userConcurrency/serviceConcurrency/userDailyCalls/serviceDailyCalls
 
 # Database backend: postgresql (MongoDB requires historical tag 1.0.0).
 db.type=postgresql

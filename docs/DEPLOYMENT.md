@@ -256,7 +256,7 @@ go test ./...
 docker compose up -d
 ```
 
-`redis` 和 `gemsnote-worker` 与服务端一起启动。`gemsnote` 和 `gemsnote-worker` 使用同一个 `ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION}` 镜像，分别运行在独立容器中。默认入口 `/opt/gemsnote/docker-entry-server.sh` 启动 Go 服务端；worker 通过 Compose 覆盖入口为 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`，以非 root 用户启动 Asynq。两个容器都通过 `redis://redis:6379/0` 连接邮件队列。新版本发布前，本地测试使用源码 Compose：
+`redis` 和 `gemsnote-worker` 与服务端一起启动。`gemsnote` 和 `gemsnote-worker` 使用同一个 `ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION}` 镜像，分别运行在独立容器中。默认入口 `/opt/gemsnote/docker-entry-server.sh` 启动 Go 服务端；worker 通过 Compose 覆盖入口为 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`，以非 root 用户启动 Asynq。两个容器都通过各自挂载的 `conf/app.conf`（`mail.redis_url=redis://redis:6379/0`）连接邮件队列，不需要额外的环境变量。新版本发布前，本地测试使用源码 Compose：
 
 ```bash
 docker compose -f docker-compose.build.yml up -d --build
@@ -274,33 +274,31 @@ docker compose logs --tail=100 gemsnote-worker redis
 
 ### Release 和源码启动 worker
 
-Release 包附带原生可执行文件 `bin/gemsnote-worker`（Windows 为 `.exe`），无需 Python 环境。准备 Redis，在 Release 解压目录运行：
+Release 包附带原生可执行文件 `bin/gemsnote-worker`（Windows 为 `.exe`），无需 Python 环境。在 Release 解压目录运行：
 
 ```bash
-export GEMSNOTE_MAIL_REDIS_URL='redis://127.0.0.1:6379/0'
 ./bin/gemsnote-worker -concurrency 2
 ```
 
 Windows PowerShell：
 
 ```powershell
-$env:GEMSNOTE_MAIL_REDIS_URL = 'redis://127.0.0.1:6379/0'
 .\bin\gemsnote-worker.exe -concurrency 2
 ```
 
-源码部署可在项目根目录运行 `go build -o /tmp/gemsnote-worker ./gemsnote-worker`，设置同一环境变量后执行该文件。`-concurrency` 默认为 2；默认邮件模式只需 Redis 和 SMTP，不连接业务数据库，也不读取 `app.conf`。
+源码部署可在项目根目录运行 `go build -o /tmp/gemsnote-worker ./gemsnote-worker` 后执行该文件。worker 默认读取当前目录的 `conf/app.conf`，也可用 `-config` 指定路径。`-concurrency` 默认为 2；默认邮件模式只需 Redis 和 SMTP，不连接业务数据库。
 
-将 worker 配置为系统服务长期运行。Go 服务端也必须配置同一个 `GEMSNOTE_MAIL_REDIS_URL`，或在 `conf/app.conf` 的全局配置段设置：
+将 worker 配置为系统服务长期运行。服务端和 worker 读取同一份 `conf/app.conf` 中的 Redis 地址：
 
 ```ini
 mail.redis_url=redis://127.0.0.1:6379/0
 ```
 
-环境变量优先于配置文件。可使用 `redis://:密码@主机:端口/数据库编号`。不要将 Redis 暴露到公网；其中短暂保存邮件正文、验证链接和 SMTP 凭据。敏感任务内容最多保存 10 分钟，发送完成后删除；发送状态保留 24 小时。Windows 可运行原生 Go worker，Redis 可部署在 Docker 或 Linux 主机。
+可使用 `redis://:密码@主机:端口/数据库编号`。原生部署与测试仍可用环境变量 `GEMSNOTE_MAIL_REDIS_URL` 临时覆盖，其优先级高于配置文件。不要将 Redis 暴露到公网；其中短暂保存邮件正文、验证链接和 SMTP 凭据。敏感任务内容最多保存 10 分钟，发送完成后删除；发送状态保留 24 小时。Windows 可运行原生 Go worker，Redis 可部署在 Docker 或 Linux 主机。
 
 登录限流默认复用邮件 Redis，使用独立的 `gemsnote:login:` 键前缀和自动过期计数，多实例共享限制。可通过 `GEMSNOTE_LOGIN_REDIS_URL` 或 `login.redis_url` 指定独立 Redis（环境变量优先）。账号及 IP 以摘要保存；Redis 故障时记录告警并降级为有容量上限的进程内计数。超过失败次数限制时返回 HTTP 429。
 
-服务端读取 `mail.redis_url` 后需要重启；worker 始终通过自己的 `GEMSNOTE_MAIL_REDIS_URL` 环境变量连接 Redis。两者必须指向同一主机、端口和数据库编号。Linux/macOS 可由系统服务管理进程，Windows 可由服务管理工具启动 worker；`run.sh` / `run.bat` 只启动 Web 服务端。
+服务端读取 `mail.redis_url` 后需要重启；worker 读取同一份 `conf/app.conf` 里的 `mail.redis_url`。两者必须指向同一主机、端口和数据库编号。Linux/macOS 可由系统服务管理进程，Windows 可由服务管理工具启动 worker；`run.sh` / `run.bat` 只启动 Web 服务端。
 
 ### SMTP 与站点地址
 
@@ -386,7 +384,7 @@ GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.buil
 
 ### Release / 原生进程
 
-从包含 AI 的源码构建 Release 后，先让 Web 启动完成数据库迁移；给 Web 与独立 AI worker 配置同一组 `GEMSNOTE_AI_ENABLED=true`、`GEMSNOTE_AI_KEYS`、`GEMSNOTE_AI_ACTIVE_KEY`、`GEMSNOTE_AI_ORIGINS`（或私网白名单）、`GEMSNOTE_DB_URL` 和 `GEMSNOTE_MAIL_REDIS_URL`。原生进程使用 `GEMSNOTE_DB_URL`，不要混淆为 Compose 构建文件中的变量 `GEMSNOTE_AI_DB_URL`。
+从源码构建 Release 后，先让 Web 启动完成数据库迁移；Web 与 worker 读取同一份 `conf/app.conf`：启用 AI（`ai.enabled=true`）、主密钥（`ai.keys` / `ai.active_key`）、出站白名单（`ai.origins` 或 `ai.private_origins`）与数据库配置都在其中。Compose 构建文件里的 `GEMSNOTE_AI_DB_URL` 只用于测试。
 
 Linux/macOS 在解压目录运行 `./bin/gemsnote-worker -mode ai -concurrency 2`，Windows 运行 `.\bin\gemsnote-worker.exe -mode ai -concurrency 2`。使用系统服务分别管理 Web、邮件和 AI worker，主密钥文件只允许运行账户读取。worker 心跳可用后，客户端 capabilities 才报告任务可执行；这不会自动调用或测试付费模型。
 
