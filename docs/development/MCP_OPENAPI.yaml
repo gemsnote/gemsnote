@@ -10,6 +10,119 @@ servers:
 security:
 - bearerAuth: []
 paths:
+  /admin/mcp/services/preview:
+    post:
+      summary: Test an unsaved administrator MCP configuration without creating a service
+      description: Discovers tools only. Personal services require a temporary previewCredential which is never saved. Returns an encrypted proof valid for ten minutes and bound to the administrator, service revision, endpoint, authentication and credentials. No tools are approved automatically.
+      operationId: post__admin_mcp_services_preview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ServiceInput'
+              - type: object
+                properties:
+                  previewCredential: {type: string, maxLength: 16384, writeOnly: true}
+      responses:
+        '200':
+          description: A successful connection test; no service was persisted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [Ok, Tools, TestToken]
+                properties:
+                  Ok: {type: boolean, enum: [true]}
+                  Tools:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, description, inputSchema, schemaDigest, risk]
+                      properties:
+                        name: {type: string}
+                        description: {type: string}
+                        inputSchema: {type: object}
+                        schemaDigest: {type: string}
+                        risk: {type: string, enum: [unknown]}
+                        serviceId:
+                          type: string
+                          description: Empty before the service is saved.
+                        serviceName: {type: string}
+                        identity: {type: string, enum: [public, personal]}
+                        revision: {type: string}
+                  TestToken: {type: string}
+        '400': {description: Invalid configuration}
+        '401': {description: Authentication required}
+        '403': {description: Administrator role required}
+        '409': {description: Configuration or test proof changed}
+        '429': {description: MCP quota exceeded}
+        '502': {description: Connection failed}
+        default:
+          description: JSON error; authentication, input, quota or upstream failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/mcp/registry/search:
+    post:
+      summary: Administrator search of the official MCP Registry
+      description: Fixed-origin read-only lookup. Only active latest Streamable HTTP remotes; metadata does not grant authorization or prove availability. No user credentials are forwarded.
+      operationId: post__admin_mcp_registry_search
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [queries]
+              properties:
+                queries:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: {type: string, minLength: 3, maxLength: 80}
+      responses:
+        '200':
+          description: Directory candidates (may be truncated)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [Ok, Registry]
+                properties:
+                  Ok: {type: boolean, enum: [true]}
+                  Registry:
+                    type: object
+                    required: [candidates, truncated]
+                    properties:
+                      truncated: {type: boolean}
+                      candidates:
+                        type: array
+                        maxItems: 40
+                        items:
+                          type: object
+                          required: [name, description, endpoint, source, requiredHeaders]
+                          properties:
+                            name: {type: string}
+                            description: {type: string}
+                            endpoint: {type: string, format: uri}
+                            source: {type: string, format: uri}
+                            requiredHeaders:
+                              type: array
+                              items: {type: string}
+        '400': {description: Invalid JSON or query parameters}
+        '401': {description: Authentication required}
+        '403': {description: Administrator role required}
+        '502': {description: Directory unavailable (mcpRegistryUnavailable)}
+        default:
+          description: JSON error; authentication, input, quota or upstream failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /admin/mcp/services:
     get:
       summary: Administrator service list
@@ -695,7 +808,7 @@ components:
       properties:
         id:
           type: string
-          pattern: ^[a-f0-9]{24}$
+          pattern: ^([a-f0-9]{24})?$
         name:
           type: string
           maxLength: 120
@@ -742,6 +855,10 @@ components:
           type: string
           maxLength: 16384
           writeOnly: true
+        testToken:
+          type: string
+          writeOnly: true
+          description: Short-lived preview proof; required for enabling new or changed configurations.
         clearCredential:
           type: boolean
         timeoutSeconds: *id001
@@ -943,6 +1060,8 @@ components:
           enum:
           - NOTLOGIN
           - noPermission
+          - mcpTestRequired
+          - mcpRegistryUnavailable
           - mcpInvalidRequest
           - mcpInvalidArguments
           - mcpUnavailable

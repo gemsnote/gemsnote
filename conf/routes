@@ -54,6 +54,8 @@ POST    /api2/auth/password/request             Api2.RequestPasswordReset
 POST    /api2/auth/password/reset               Api2.ResetPassword
 GET     /api2/bootstrap                          Api2.Bootstrap
 GET     /api2/ai/profiles                        Api2.AIProfiles
+POST    /api2/admin/mcp/services/preview          Api2.MCPPreviewService
+POST    /api2/admin/mcp/registry/search           Api2.MCPRegistrySearch
 GET     /api2/admin/mcp/services                 Api2.MCPAdminServices
 POST    /api2/admin/mcp/services                 Api2.MCPCreateService
 PATCH   /api2/admin/mcp/services/:id             Api2.MCPUpdateService

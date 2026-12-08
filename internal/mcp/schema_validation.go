@@ -203,13 +203,20 @@ func regexpCost(pattern string) (int, error) {
 	if len(pattern) > 1024 {
 		return 0, ErrSchema
 	}
-	r, err := syntax.Parse(pattern, syntax.Perl)
+	r, err := syntax.Parse(schemaRegexp(pattern), syntax.Perl)
 	if err != nil {
 		return 0, ErrSchema
 	}
 	var count func(*syntax.Regexp) int
 	count = func(r *syntax.Regexp) int {
-		cost := 1 + len(r.Rune)
+		cost := 1
+		// A character class is one RE2 matching instruction, not one per range
+		// endpoint. Charge its range storage separately to retain a memory bound.
+		if r.Op == syntax.OpCharClass {
+			cost += len(r.Rune) / 64
+		} else {
+			cost += len(r.Rune)
+		}
 		for _, child := range r.Sub {
 			cost += count(child)
 			if cost > 1024 {
@@ -238,5 +245,26 @@ func boundedRegexp(pattern string) (jsonschema.Regexp, error) {
 	if _, err := regexpCost(pattern); err != nil {
 		return nil, err
 	}
-	return regexp.Compile(pattern)
+	return regexp.Compile(schemaRegexp(pattern))
+}
+
+// JSON Schema uses ECMAScript regexp syntax, where escaping '/' is valid.
+// Go RE2 rejects that escape. Normalize only escaped slash pairs, preserving
+// literal backslashes and every existing complexity/validation bound.
+func schemaRegexp(pattern string) string {
+	var out strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\\' && i+1 < len(pattern) {
+			if pattern[i+1] == '/' {
+				out.WriteByte('/')
+			} else {
+				out.WriteByte(pattern[i])
+				out.WriteByte(pattern[i+1])
+			}
+			i++
+		} else {
+			out.WriteByte(pattern[i])
+		}
+	}
+	return out.String()
 }

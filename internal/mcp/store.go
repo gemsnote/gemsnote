@@ -92,6 +92,14 @@ func (s Store) Save(ctx context.Context, in ServiceInput) (Service, error) {
 	if err := validateEndpoint(in.Endpoint); err != nil {
 		return Service{}, err
 	}
+	var preview []Tool
+	if in.TestToken != "" {
+		var err error
+		preview, err = s.checkedPreview(ctx, in)
+		if err != nil {
+			return Service{}, err
+		}
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Service{}, err
@@ -155,6 +163,20 @@ func (s Store) Save(ctx context.Context, in ServiceInput) (Service, error) {
 		}
 		r.secret = ""
 	}
+	if in.TestToken != "" {
+		r.catalog = preview
+		for i := range r.catalog {
+			r.catalog[i].ServiceID = r.ID
+			r.catalog[i].ServiceName = r.Name
+			r.catalog[i].Identity = r.Mode
+		}
+		now := time.Now()
+		r.LastCheckStatus = "connected"
+		r.LastCheckedAt = &now
+	}
+	if r.Enabled && r.LastCheckStatus != "connected" {
+		return Service{}, ErrTestRequired
+	}
 	r.Configured = r.Auth == "none" || r.secret != ""
 	if r.Mode == "public" && r.Enabled && !r.Configured {
 		return Service{}, ErrCredentials
@@ -206,6 +228,9 @@ func (s Store) Test(ctx context.Context, id string, version int64) ([]Tool, erro
 		return nil, err
 	}
 	if r.Mode == "personal" {
+		if r.LastCheckStatus == "connected" {
+			return nil, nil
+		}
 		return nil, s.recordCheck(ctx, r, "configuration-valid")
 	} // Configuration checked; user authentication not claimed.
 	secret := ""
@@ -238,7 +263,7 @@ func (s Store) recordCheck(ctx context.Context, r serviceRow, status string) err
 	// Timeouts/cancellation must still leave an honest, bounded check status.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	res, err := s.DB.ExecContext(cleanup, `UPDATE mcp_services SET last_check_status=$3,last_checked_at=now() WHERE id=$1 AND version=$2`, r.ID, r.Version, status)
+	res, err := s.DB.ExecContext(cleanup, `UPDATE mcp_services SET last_check_status=$3,last_checked_at=now(),enabled=CASE WHEN $3='connected' THEN enabled ELSE false END WHERE id=$1 AND version=$2`, r.ID, r.Version, status)
 	if err != nil {
 		return err
 	}

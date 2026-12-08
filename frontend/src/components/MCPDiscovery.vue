@@ -5,6 +5,7 @@ import {captureAIClient} from '../ai'
 import {language} from '../i18n'
 import {errorMessage} from '../errors'
 import {discoverMCPServices,type MCPRecommendation} from '../mcpDiscovery'
+const props=defineProps<{open?:boolean}>()
 const emit=defineEmits<{close:[];selected:[value:MCPRecommendation]}>()
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),controller=new AbortController()
@@ -26,7 +27,7 @@ async function discover(){
  if(!canDiscover.value||!profile.value)return
  busy.value=true;problem.value='';suggestions.value=[];selected.value=-1;expanded.value=-1
  try{
-  const values=await discoverMCPServices(client.proxy,description.value,profile.value,language.value,controller.signal)
+  const values=await discoverMCPServices(client.proxy,description.value,profile.value,language.value,controller.signal,async(queries,signal)=>{const result=await client.request('/admin/mcp/registry/search',{queries},{signal});return result.Registry})
   suggestions.value=values;step.value=2
  }catch(error){if(!controller.signal.aborted)problem.value=errorMessage(error)}
  finally{busy.value=false}
@@ -35,7 +36,7 @@ function choose(index:number){selected.value=index;expanded.value=index}
 function finish(){const item=suggestions.value[selected.value];if(item&&!busy.value)emit('selected',item)}
 </script>
 <template>
- <DialogRoot :open="true" @update:open="value=>{if(!value)emit('close')}">
+ <DialogRoot :open="props.open??true" @update:open="value=>{if(!value)emit('close')}">
   <DialogPortal>
    <DialogOverlay class="dialog-overlay"/>
    <DialogContent class="discovery dialog-surface" :aria-label="tr('MCP 发现','Discover MCP')">
@@ -50,8 +51,8 @@ function finish(){const item=suggestions.value[selected.value];if(item&&!busy.va
       <p v-if="busy" role="status" class="discovering"><span class="spinner" aria-hidden="true"/>{{tr('AI 正在推荐 MCP 服务…','AI is recommending MCP services…')}}</p>
      </template>
      <template v-else>
-      <p class="hint">{{tr('AI 推荐尚未验证。选择一项填入表单，检查地址与认证后再保存、测试连接。','AI recommendations are unverified. Choose one to fill the form, then check the endpoint and authentication before saving and testing the connection.')}}</p>
-      <p v-if="!suggestions.length" role="status">{{tr('没有找到带明确 MCP 地址的合适服务，请返回调整功能描述。','No suitable services with a known MCP endpoint. Go back and refine the description.')}}</p>
+      <p class="hint">{{tr('AI 推荐尚未验证。地址缺失或传输方式不确定的候选会保留，请补齐配置并测试连接。','AI recommendations are unverified. Candidates with missing endpoints or uncertain transports are retained; complete the configuration and test the connection.')}}</p>
+      <p v-if="!suggestions.length" role="status">{{tr('没有找到有效的 MCP 配置结果，请调整描述后重试。','No valid MCP configuration results. Refine the description and try again.')}}</p>
       <div role="radiogroup" :aria-label="tr('MCP 服务建议','MCP recommendations')" class="recommendations">
        <article v-for="(item,index) in suggestions" :key="index" :class="{chosen:selected===index}">
         <div class="recommendation-heading">

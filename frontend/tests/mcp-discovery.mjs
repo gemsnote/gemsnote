@@ -14,18 +14,23 @@ try{
   const recommendation={name:'Search service',description:'Document search MCP',endpoint:'https://mcp.example.test/mcp',mode:'public',auth:'bearer',header:'',credentialLabel:'',credentialHelp:'',reason:'Matches your search requirement',setup:'Supply a service-specific API token.',documentationUrl:'https://example.test/docs'}
   await page.addInitScript(locale=>{localStorage.setItem('gemsnote:language',locale);sessionStorage.setItem('gemsnote:api2-token','admin-fixture')},locale)
   page.on('pageerror',error=>errors.push(error.message))
+  let previewFails=true,stored=[]
   page.on('requestfailed',request=>{if(new URL(request.url()).pathname==='/api2/ai/proxy')aborted=true})
   await page.route('**/api2/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname
    let data={Ok:true}
    if(path==='/api2/bootstrap')data={User:{UserId:'507f1f77bcf86cd799439011',Username:'admin',Role:'admin'},IsAdmin:true,AI:{Configured:true},MCP:{Configured:true}}
    else if(path==='/api2/admin/data')data={Users:[],Settings:{}}
-   else if(path==='/api2/admin/mcp/services'){if(req.method()!=='GET')mutations.push(req.postDataJSON());data={Ok:true,Services:[]}}
+   else if(path==='/api2/admin/mcp/services'){if(req.method()==='GET')data={Ok:true,Services:stored};else{const body=req.postDataJSON();mutations.push(body);const service={...body,id:'507f1f77bcf86cd799439099',version:1,lastCheckStatus:body.testToken?'connected':'unchecked',lastCheckedAt:new Date().toISOString()};stored=[service];data={Ok:true,Service:service}}}
+   else if(path==='/api2/admin/mcp/services/preview'){if(previewFails){await route.fulfill({status:502,json:{Ok:false,Msg:'mcpRemoteUnavailable'}});return}data={Ok:true,Tools:[],TestToken:'signed-fixture-proof'}}
+   else if(path==='/api2/admin/mcp/services/507f1f77bcf86cd799439099/tools'){if(req.method()==='PUT'){stored[0].version++;data={Ok:true,Service:stored[0]}}else data={Ok:true,Service:stored[0],Tools:[],Policies:[]}}
+   else if(path==='/api2/admin/mcp/services/507f1f77bcf86cd799439099'&&req.method()==='DELETE'){expect(req.postDataJSON()).toEqual({version:stored[0].version});stored=[];data={Ok:true}}
    else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:configured?[{id:'507f1f77bcf86cd799439012',label:'Other',model:'other',version:1},{id:'507f1f77bcf86cd799439013',label:'Default admin model',model:'fixture',version:7,default:true}]:[]}
+   else if(path==='/api2/admin/mcp/registry/search')data={Ok:true,Registry:{candidates:[{name:'Search service',description:'Search',endpoint:recommendation.endpoint,source:recommendation.documentationUrl,requiredHeaders:['Authorization']},{name:'Alternative',description:'Search',endpoint:'http://internal-mcp:8080/mcp',source:recommendation.documentationUrl,requiredHeaders:['Authorization']}]}}
    else if(path==='/api2/ai/proxy'){
     proxies.push(req.postDataJSON())
     if(resultMode==='hold'){held=true;await new Promise(resolve=>release=resolve)}
-    const message=!req.postDataJSON().tools?{role:'assistant',content:'Candidate research for the requested capability'}:resultMode==='invalid'?{role:'assistant',content:'not JSON'}:{role:'assistant',content:'',tool_calls:[{id:'recommendation',type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions:resultMode==='empty'?[]:[{...recommendation,credential:'do-not-copy',enabled:true,policies:[{allowed:true}]},{...recommendation,name:'Alternative',endpoint:'http://internal-mcp:8080/mcp',reason:'Alternative reason'}]})}}]}
+    const message=req.postDataJSON().tools[0].function.name==='search_mcp_registry'?{role:'assistant',content:JSON.stringify({queries:['search']})}:resultMode==='invalid'?{role:'assistant',content:'not JSON'}:{role:'assistant',content:'',tool_calls:[{id:'recommendation',type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions:resultMode==='empty'?[]:[{...recommendation,credential:'do-not-copy',enabled:true,policies:[{allowed:true}]},{...recommendation,name:'Alternative',endpoint:'http://internal-mcp:8080/mcp',reason:'Alternative reason'}]})}}]}
     try{await route.fulfill({contentType:'text/event-stream',body:'event: result\ndata: '+JSON.stringify({message})+'\n\n'})}catch{/* Cancel intentionally closes the stream. */}return
    }else throw new Error('Unexpected fixture endpoint '+path)
    await route.fulfill({json:data})
@@ -53,16 +58,30 @@ try{
   await expect(editor.getByLabel(label('固定 MCP 地址','Fixed MCP endpoint'),{exact:true})).toHaveValue(recommendation.endpoint)
   await expect(editor.getByRole('combobox',{name:label('认证方式','Authentication'),exact:true})).toHaveValue('bearer')
   await expect(editor.locator('input[type=password]')).toHaveValue('');await expect(editor.getByRole('checkbox',{name:label('全局启用','Globally enabled'),exact:true})).not.toBeChecked()
-  expect(mutations).toEqual([]);await editor.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
+  expect(mutations).toEqual([])
+  const enabled=editor.getByRole('checkbox',{name:label('全局启用','Globally enabled'),exact:true})
+  await expect(enabled).toBeDisabled()
+  const testButton=editor.getByRole('button',{name:label('测试连接／刷新工具','Test connection / refresh tools'),exact:true})
+  await testButton.click();await expect(editor.getByRole('alert')).toBeVisible();expect(stored).toEqual([])
+  await editor.getByRole('button',{name:label('返回选择 MCP','Back to MCP choices')}).click()
+  await expect(wizard.getByRole('radio')).toHaveCount(2)
+  await expect(wizard.getByRole('radio',{name:'Search service',exact:true})).toBeChecked()
+  await finish.click();previewFails=false
+  await editor.locator('input[type=password]').fill('fixture-public')
+  await testButton.click();await expect(enabled).toBeEnabled();await enabled.check()
+  await editor.getByRole('button',{name:label('保存','Save'),exact:true}).click();await expect(editor).toHaveCount(0)
+  await page.getByRole('button',{name:'Search service',exact:true}).click();await expect(editor).toBeVisible()
+  await editor.getByRole('button',{name:label('删除','Delete'),exact:true}).click()
+  await editor.getByRole('button',{name:label('确认删除','Confirm deletion'),exact:true}).click()
+  await expect(editor).toHaveCount(0);expect(stored).toEqual([])
   for(const mode of ['invalid','empty']){
    resultMode=mode;await button.click();await wizard.getByRole('textbox').fill('Search again');await next.click()
-   if(mode==='invalid')await expect(wizard.getByRole('alert')).toBeVisible()
-   else{await expect(wizard).toContainText(label('没有找到带明确 MCP 地址的合适服务','No suitable services with a known MCP endpoint'));await expect(finish).toBeDisabled()}
+   {await expect(wizard).toContainText(label('没有找到有效的 MCP 配置结果','No valid MCP configuration results'));await expect(finish).toBeDisabled()}
    await wizard.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
   }
   resultMode='hold';await button.click();await wizard.getByRole('textbox').fill('Slow request');await next.click();await expect.poll(()=>held).toBe(true)
   await wizard.getByRole('button',{name:label('取消','Cancel'),exact:true}).click();await expect(wizard).toHaveCount(0);await expect.poll(()=>aborted).toBe(true);release()
-  expect(mutations).toEqual([]);expect(errors).toEqual([]);await page.close()
+  expect(mutations).toHaveLength(1);expect(mutations[0].testToken).toBe('signed-fixture-proof');expect(errors).toEqual([]);await page.close()
   console.log('MCP discovery '+locale+': AI prerequisite/default profile, JSON recommendations, single expansion/selection, safe form fill, invalid/empty results and cancellation passed')
  }
 }finally{await browser.close();await server.close()}

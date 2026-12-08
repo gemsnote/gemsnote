@@ -70,6 +70,18 @@ class MCPFixture:
 
 
 def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
+    raw_api=api
+    def api(path,body=None,token="",method=None,**kwargs):
+        if body and body.get("enabled") and path.startswith("/api2/admin/mcp/services") and (path=="/api2/admin/mcp/services" or method=="PATCH"):
+            preview={**body}
+            if body.get("mode")=="personal":preview["previewCredential"]="fixture-alice"
+            checked=raw_api("/api2/admin/mcp/services/preview",preview,token)
+            body={**body,"testToken":checked["TestToken"]}
+        return raw_api(path,body,token,method,**kwargs)
+    assert request("/api2/admin/mcp/services/preview",{},token=other)[0]==403
+    assert request("/api2/admin/mcp/services/preview",{})[0]==401
+    assert request("/api2/admin/mcp/registry/search",{"queries":[]},token=admin)[0]==400
+
     assert api("/api2/bootstrap", token=admin)["MCP"]["Configured"]
     assert request("/api2/admin/mcp/services")[0] == 401
     assert request("/api2/admin/mcp/services", token=other)[0] == 403
@@ -88,8 +100,9 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
     assert api("/api2/admin/mcp/services",token=admin)["Services"]==[]
     # No MCP feature switch or public origin allowlist is configured. Only an
     # administrator may register public HTTPS endpoints; saving makes no call.
-    public_input={"name":"Public HTTPS without allowlist","mode":"public","auth":"none","endpoint":"https://mcp.example/mcp","enabled":True}
+    public_input={"name":"Public HTTPS without allowlist","mode":"public","auth":"none","endpoint":"https://mcp.example/mcp","enabled":False}
     assert request("/api2/admin/mcp/services",public_input,token=other)[0]==403
+    assert request("/api2/admin/mcp/services",{**public_input,"enabled":True},token=admin)[0]==409
     unrestricted=api("/api2/admin/mcp/services",public_input,token=admin)["Service"]
     patch={**unrestricted,"endpoint":"https://another.example:8443/mcp"}
     assert request(f"/api2/admin/mcp/services/{unrestricted['id']}",patch,method="PATCH",token=other)[0]==403
@@ -102,7 +115,7 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
     service = public["id"]
     assert "credential" not in public
     public = api(f"/api2/admin/mcp/services/{service}", {**public,"timeoutSeconds":5,"concurrency":1,"dailyCalls":100}, method="PATCH",token=admin)["Service"]
-    assert public["timeoutSeconds"]==5 and public["concurrency"]==1 and public["dailyCalls"]==100 and public["lastCheckStatus"]=="unchecked"
+    assert public["timeoutSeconds"]==5 and public["concurrency"]==1 and public["dailyCalls"]==100 and public["lastCheckStatus"]=="connected"
     discovered = api(f"/api2/admin/mcp/services/{service}/test", {"version": public["version"]}, token=admin)["Tools"]
     assert len(discovered) == 1 and discovered[0]["risk"] == "unknown"
     checked=api(f"/api2/admin/mcp/services/{service}/tools", token=admin)["Service"]
@@ -127,7 +140,7 @@ def run_mcp_checks(api, request, admin, other, fixture,base,keep_live=False):
     pid = personal["id"]
     test = api(f"/api2/admin/mcp/services/{pid}/test", {"version": personal["version"]}, token=admin)
     assert test["Authenticated"] is False, "personal authentication claimed without credentials"
-    assert api(f"/api2/admin/mcp/services/{pid}/tools",token=admin)["Service"]["lastCheckStatus"]=="configuration-valid"
+    assert api(f"/api2/admin/mcp/services/{pid}/tools",token=admin)["Service"]["lastCheckStatus"]=="connected"
     personal=api(f"/api2/admin/mcp/services/{pid}/tools",{"version":personal["version"],"policies":[{"name":"*","allowed":False,"risk":"unknown","schemaDigest":""},{"name":"echo","allowed":True,"risk":"unknown","schemaDigest":""}]},method="PUT",token=admin)["Service"]
     for token, credential in ((admin, "fixture-alice"), (other, "fixture-bob")):
         api(f"/api2/mcp/services/{pid}/connection", {"version": personal["version"], "enabled": True, "credential": credential}, method="PUT", token=token)

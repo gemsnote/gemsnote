@@ -149,6 +149,13 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "mcp-tested-activation", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec("UPDATE mcp_services SET enabled=false WHERE last_check_status<>'connected'")
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

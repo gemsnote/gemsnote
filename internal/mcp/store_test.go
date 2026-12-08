@@ -81,6 +81,11 @@ func testService(t *testing.T, s Store, mode string) Service {
 	if mode == "public" {
 		in.Credential = &secret
 	}
+	_, proof, err := s.Preview(context.Background(), in, "temporary-admin-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.TestToken = proof
 	r, err := s.Save(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +153,7 @@ func TestPersonalCredentialIsolationAndAtomicEnable(t *testing.T) {
 		t.Fatal("label change invalidated credential", err)
 	}
 	updated.Endpoint = "https://other.example/mcp"
+	updated.Enabled = false
 	updated, err = s.Save(ctx, ServiceInput{Service: updated})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +161,7 @@ func TestPersonalCredentialIsolationAndAtomicEnable(t *testing.T) {
 	if _, err := s.access(ctx, a, r.ID); err != ErrDenied {
 		t.Fatal("old credential sent to new endpoint", err)
 	}
-	if err := s.Connect(ctx, a, r.ID, ConnectionInput{Version: updated.Version, Enabled: true}); err != ErrCredentials {
+	if err := s.Connect(ctx, a, r.ID, ConnectionInput{Version: updated.Version, Enabled: true}); err != ErrDenied {
 		t.Fatal("old credential reuse", err)
 	}
 	if err := s.ClearCredential(ctx, b, r.ID); err != nil {
@@ -291,7 +297,7 @@ func TestServiceControlsCheckStateAndPersonalToolRestrictions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Timeout() != 5*time.Second || r.LastCheckStatus != "unchecked" || r.LastCheckedAt != nil {
+	if r.Timeout() != 5*time.Second || r.LastCheckStatus != "connected" || r.LastCheckedAt == nil {
 		t.Fatal("default check state", r)
 	}
 	if _, err = s.Test(ctx, r.ID, r.Version); err != nil {
@@ -309,6 +315,7 @@ func TestServiceControlsCheckStateAndPersonalToolRestrictions(t *testing.T) {
 		t.Fatal("display edit or forged status changed check", err, r)
 	}
 	bad := "bad"
+	r.Enabled = false
 	r, err = s.Save(ctx, ServiceInput{Service: r, Credential: &bad})
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +346,7 @@ func TestServiceControlsCheckStateAndPersonalToolRestrictions(t *testing.T) {
 		t.Fatal(err)
 	}
 	personal, _, err = s.AdminDetails(ctx, personal.ID)
-	if err != nil || personal.LastCheckStatus != "configuration-valid" {
+	if err != nil || personal.LastCheckStatus != "connected" {
 		t.Fatal("personal authenticated without credential", err)
 	}
 	personal, err = s.SetPolicies(ctx, personal.ID, personal.Version, []ToolPolicy{{Name: "*", Allowed: false, Risk: "unknown"}})
@@ -482,7 +489,7 @@ func TestSelectedServiceLimitSurvivesGlobalToggle(t *testing.T) {
 	ctx := context.Background()
 	definitions := make([]Service, 0, 20)
 	for i := 0; i < 20; i++ {
-		r, err := s.Save(ctx, ServiceInput{Service: Service{Name: "fixture", Mode: "public", Endpoint: "https://mcp.example/mcp", Auth: "none", Enabled: true}})
+		r, err := saveTestedService(ctx, s, ServiceInput{Service: Service{Name: "fixture", Mode: "public", Endpoint: "https://mcp.example/mcp", Auth: "none", Enabled: true}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -496,7 +503,7 @@ func TestSelectedServiceLimitSurvivesGlobalToggle(t *testing.T) {
 		}
 		definitions = append(definitions, r)
 	}
-	extra, err := s.Save(ctx, ServiceInput{Service: Service{Name: "extra", Mode: "public", Endpoint: "https://mcp.example/mcp", Auth: "none", Enabled: true}})
+	extra, err := saveTestedService(ctx, s, ServiceInput{Service: Service{Name: "extra", Mode: "public", Endpoint: "https://mcp.example/mcp", Auth: "none", Enabled: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,4 +551,13 @@ func TestSelectedServiceLimitSurvivesGlobalToggle(t *testing.T) {
 	if enabled != 20 {
 		t.Fatal("global re-enable violated selected service limit", enabled)
 	}
+}
+
+func saveTestedService(ctx context.Context, s Store, in ServiceInput) (Service, error) {
+	_, proof, err := s.Preview(ctx, in, "temporary-test-credential")
+	if err != nil {
+		return Service{}, err
+	}
+	in.TestToken = proof
+	return s.Save(ctx, in)
 }

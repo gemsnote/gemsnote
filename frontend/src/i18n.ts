@@ -17,6 +17,8 @@ const translations: Record<string, string> = {
  '正在检查…':'Checking…',
  mcpInvalidRequest:'Check the MCP service configuration and required fields.',
  mcpInvalidArguments:'The MCP tool arguments or schema are invalid or unsupported.',
+ mcpTestRequired:'Pass the connection test for the current configuration before enabling.',
+ mcpRegistryUnavailable:'The MCP directory is unavailable. Please retry later.',
  mcpUnavailable:'MCP is unavailable. Ask the administrator to check encryption, PostgreSQL and Redis configuration.',
  mcpNotFound:'The MCP service or call no longer exists.',
  mcpConfigurationChanged:'MCP configuration or tools changed. Discover the tools again and confirm a new call.',
@@ -409,6 +411,8 @@ export function setLanguage(next: Language) {
 const historyErrorsZh: Record<string,string> = {
  mcpInvalidRequest:'MCP 请求无效，请检查服务配置及必填项。',
  mcpInvalidArguments:'MCP 工具参数或 schema 无效，或暂不支持。',
+ mcpTestRequired:'请先对当前配置测试连接，通过后再启用。',
+ mcpRegistryUnavailable:'MCP 目录暂时无法访问，请稍后重试。',
  mcpUnavailable:'MCP 暂不可用，请管理员检查加密密钥、PostgreSQL 和 Redis 配置。',
  mcpNotFound:'MCP 服务或调用已不存在。',
  mcpConfigurationChanged:'MCP 配置或工具已变化，请重新获取工具并确认调用。',

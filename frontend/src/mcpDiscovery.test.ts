@@ -1,6 +1,8 @@
 import {describe,expect,it,vi} from 'vitest'
 import {discoverMCPServices,parseMCPRecommendations} from './mcpDiscovery'
 const candidate=()=>({name:'Search MCP',description:'Search documents',endpoint:'https://mcp.example.test/mcp',mode:'public',auth:'none',header:'',credentialLabel:'',credentialHelp:'',reason:'Finds documentation',setup:'Review the provider documentation.',documentationUrl:'https://example.test/docs/mcp'})
+const lookup=vi.fn(async()=>({candidates:[{name:'Search MCP',description:'Search documents',endpoint:candidate().endpoint,source:candidate().documentationUrl,requiredHeaders:[]}]}))
+const plan={role:'assistant',content:JSON.stringify({queries:['search']})}
 const message=(suggestions:any[]= [candidate()])=>({role:'assistant',content:'',tool_calls:[{type:'function',function:{name:'recommend_mcp_services',arguments:JSON.stringify({suggestions})}}]})
 describe('administrator MCP discovery agent',()=>{
  it('accepts structured recommendations and copies only configuration fields',()=>{
@@ -11,7 +13,7 @@ describe('administrator MCP discovery agent',()=>{
  it('accepts JSON and fenced JSON from providers without native tool responses',()=>{
   for(const content of [JSON.stringify({suggestions:[candidate()]}),'```json\n'+JSON.stringify({suggestions:[candidate()]})+'\n```'])expect(parseMCPRecommendations({role:'assistant',content})).toEqual([candidate()])
  })
- it('omits recommendations without a usable endpoint and retains known public endpoints',()=>{
+ it('does not offer configurations without an endpoint',()=>{
   expect(parseMCPRecommendations(message([{...candidate(),endpoint:''}]))).toEqual([])
   expect(parseMCPRecommendations(message([{...candidate(),endpoint:' '},candidate()]))).toEqual([candidate()])
  })
@@ -34,17 +36,15 @@ describe('administrator MCP discovery agent',()=>{
   expect(parseMCPRecommendations(message([candidate(),candidate()]))).toHaveLength(1);expect(parseMCPRecommendations(message([]))).toEqual([])
  })
  it('calls the selected administrator profile through the normal proxy with a JSON tool and no notebook context',async()=>{
-  const proxy=vi.fn(async(payload:any)=>({Result:{message:payload.tools?message():{role:'assistant',content:'Public weather MCP candidates with documented endpoints'}}})),signal=new AbortController().signal
-  expect(await discoverMCPServices(proxy,'Search documentation',{id:'profile',version:3},'zh-CN',signal)).toHaveLength(1)
+  const proxy=vi.fn(async(payload:any)=>({Result:{message:payload.tools[0].function.name==='search_mcp_registry'?plan:message()}})),signal=new AbortController().signal
+  expect(await discoverMCPServices(proxy,'Search documentation',{id:'profile',version:3},'zh-CN',signal,lookup)).toHaveLength(1)
   const research=proxy.mock.calls[0]?.[0] as any
-  expect(research.tools).toBeUndefined()
+  expect(research.tools[0].function.name).toBe('search_mcp_registry')
   const payload=proxy.mock.calls[1]?.[0] as any
   expect(payload.conversationId).toBe(research.conversationId)
-  expect(payload.messages[2].content).toContain('Public weather MCP candidates')
+  expect(JSON.parse(payload.messages[2].content).registry.candidates[0].endpoint).toBe(candidate().endpoint)
   expect(payload).toMatchObject({profileId:'profile',profileVersion:3,messages:[{role:'system'},{role:'user',content:'Search documentation'},{role:'user'}]})
-  expect(payload.conversationId).toMatch(/^[a-f\d]{24}$/);expect(payload.tools.map((t:any)=>t.function.name)).toEqual(['recommend_mcp_services']);expect(payload.messages[0].content).toContain('Simplified Chinese')
-  expect(payload.messages[0].content).toContain('Every suggestion MUST include a non-empty endpoint')
-  expect(payload.tools[0].function.parameters.properties.suggestions.items.properties.endpoint.minLength).toBe(1)
+  expect(payload.conversationId).toMatch(/^[a-f\d]{24}$/);expect(payload.tools.map((t:any)=>t.function.name)).toEqual(['recommend_mcp_services']);expect(payload.messages[0].content).toContain('简体中文')
   expect(proxy).toHaveBeenCalledTimes(2)
  })
  it('ranks anonymous public services before authenticated services',()=>{
@@ -54,13 +54,26 @@ describe('administrator MCP discovery agent',()=>{
  it('stops before configuration when candidate lookup is cancelled',async()=>{
   const controller=new AbortController()
   const proxy=vi.fn(async()=>{controller.abort();return {Result:{message:{role:'assistant',content:'candidates'}}}})
-  await expect(discoverMCPServices(proxy,'Weather',{id:'profile',version:1},'en-US',controller.signal)).rejects.toMatchObject({name:'AbortError'})
+  await expect(discoverMCPServices(proxy,'Weather',{id:'profile',version:1},'en-US',controller.signal,lookup)).rejects.toMatchObject({name:'AbortError'})
   expect(proxy).toHaveBeenCalledTimes(1)
+ })
+ it('turns non-JSON model responses into an empty result',async()=>{
+  const proxy=vi.fn(async()=>({Result:{message:{role:'assistant',content:'No recommendations known'}}}))
+  await expect(discoverMCPServices(proxy,'Weather',{id:'profile',version:1},'en-US',new AbortController().signal,lookup)).resolves.toEqual([])
+ })
+ it('rejects model URLs that were not retrieved from the registry',async()=>{
+  const proxy=vi.fn(async(payload:any)=>({Result:{message:payload.tools[0].function.name==='search_mcp_registry'?plan:message([{...candidate(),endpoint:'https://invented.example.test/mcp'}])}}))
+  expect(await discoverMCPServices(proxy,'search',{id:'profile',version:1},'en-US',new AbortController().signal,lookup)).toEqual([])
+ })
+ it('does not downgrade directory-required authentication to anonymous',async()=>{
+  const proxy=vi.fn(async(payload:any)=>({Result:{message:payload.tools[0].function.name==='search_mcp_registry'?plan:message()}}))
+  const secured=async()=>({candidates:[{name:'Search',description:'Search',endpoint:candidate().endpoint,source:candidate().documentationUrl,requiredHeaders:['Authorization']}]})
+  expect(await discoverMCPServices(proxy,'search',{id:'profile',version:1},'en-US',new AbortController().signal,secured)).toEqual([])
  })
  it('honors cancellation and refuses an empty capability request',async()=>{
   const proxy=vi.fn(async()=>({Result:{message:message()}})),controller=new AbortController();controller.abort()
-  await expect(discoverMCPServices(proxy,'Search',{id:'profile',version:1},'en-US',controller.signal)).rejects.toMatchObject({name:'AbortError'})
-  await expect(discoverMCPServices(proxy,' ',{id:'profile',version:1},'en-US',new AbortController().signal)).rejects.toThrow('aiInvalidTask')
+  await expect(discoverMCPServices(proxy,'Search',{id:'profile',version:1},'en-US',controller.signal,lookup)).rejects.toMatchObject({name:'AbortError'})
+  await expect(discoverMCPServices(proxy,' ',{id:'profile',version:1},'en-US',new AbortController().signal,lookup)).rejects.toThrow('aiInvalidTask')
   expect(proxy).not.toHaveBeenCalled()
  })
 })

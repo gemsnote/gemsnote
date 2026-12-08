@@ -15,15 +15,16 @@ import (
 )
 
 var (
-	ErrInvalid     = errors.New("mcpInvalidRequest")
-	ErrUnavailable = errors.New("mcpUnavailable")
-	ErrNotFound    = errors.New("mcpNotFound")
-	ErrConflict    = errors.New("mcpConfigurationChanged")
-	ErrCredentials = errors.New("mcpCredentialsUnavailable")
-	ErrRemote      = errors.New("mcpRemoteUnavailable")
-	ErrLimit       = errors.New("mcpLimitExceeded")
-	ErrDenied      = errors.New("mcpToolNotAllowed")
-	ErrSchema      = errors.New("mcpInvalidArguments")
+	ErrTestRequired = errors.New("mcpTestRequired")
+	ErrInvalid      = errors.New("mcpInvalidRequest")
+	ErrUnavailable  = errors.New("mcpUnavailable")
+	ErrNotFound     = errors.New("mcpNotFound")
+	ErrConflict     = errors.New("mcpConfigurationChanged")
+	ErrCredentials  = errors.New("mcpCredentialsUnavailable")
+	ErrRemote       = errors.New("mcpRemoteUnavailable")
+	ErrLimit        = errors.New("mcpLimitExceeded")
+	ErrDenied       = errors.New("mcpToolNotAllowed")
+	ErrSchema       = errors.New("mcpInvalidArguments")
 )
 
 const MaxResponseBytes = 1 << 20
@@ -68,6 +69,8 @@ func (s Service) Timeout() time.Duration {
 }
 
 type ServiceInput struct {
+	TestToken string `json:"testToken,omitempty"`
+	TestOwner string `json:"-"`
 	Service
 	Credential      *string `json:"credential,omitempty"`
 	ClearCredential bool    `json:"clearCredential"`

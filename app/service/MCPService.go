@@ -118,3 +118,15 @@ func StartMCPCleanup() {
 		}
 	}()
 }
+
+// Preview shares the administrator's MCP quota without requiring a persisted service.
+func ReserveMCPPreview(ctx context.Context, owner string) (func(), error) {
+	if !bson.IsObjectIdHex(owner) {
+		return nil, mcp.ErrInvalid
+	}
+	limits, err := mcp.ParseLimits(runtimeconfig.Value("GEMSNOTE_MCP_LIMITS"))
+	if err != nil {
+		return nil, mcp.ErrUnavailable
+	}
+	return reserveMCPSlots(ctx, owner, "preview:"+owner, bson.NewObjectId().Hex(), limits)
+}

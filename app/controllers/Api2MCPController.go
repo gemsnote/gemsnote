@@ -60,6 +60,9 @@ func (c Api2) mcpError(err error) revel.Result {
 	c.Response.Status = 500
 	msg := "mcpOperationFailed"
 	switch {
+	case errors.Is(err, mcp.ErrTestRequired):
+		c.Response.Status = 409
+		msg = err.Error()
 	case errors.Is(err, mcp.ErrInvalid), errors.Is(err, mcp.ErrSchema):
 		c.Response.Status = 400
 		msg = err.Error()
@@ -132,6 +135,7 @@ func (c Api2) mcpSaveService(id string, create bool) revel.Result {
 	} else {
 		in.ID = id
 	}
+	in.TestOwner = c.GetUserId()
 	item, err := s.Save(c.Request.Context(), in)
 	if err != nil {
 		return c.mcpError(err)
@@ -323,4 +327,56 @@ func (c Api2) MCPCancel(id string) revel.Result {
 		return c.mcpError(err)
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "Status": "stopRequested"})
+}
+
+// MCPRegistrySearch exposes only fixed-origin, read-only directory queries to administrators.
+func (c Api2) MCPRegistrySearch() revel.Result {
+	if !configService.IsAdmin(c.GetUserId()) {
+		c.Response.Status = 403
+		return c.RenderJSON(info.Re{Ok: false, Msg: "noPermission"})
+	}
+	var in struct {
+		Queries []string `json:"queries"`
+	}
+	if c.mcpBody(&in) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	defer cancel()
+	result, err := mcp.RegistrySearch(ctx, in.Queries)
+	if err != nil {
+		if errors.Is(err, mcp.ErrInvalid) {
+			return c.mcpError(err)
+		}
+		c.Response.Status = 502
+		return c.RenderJSON(info.Re{Ok: false, Msg: "mcpRegistryUnavailable"})
+	}
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "Registry": result})
+}
+
+func (c Api2) MCPPreviewService() revel.Result {
+	s, denied := c.mcpStore(true)
+	if denied != nil {
+		return denied
+	}
+	var in struct {
+		mcp.ServiceInput
+		PreviewCredential string `json:"previewCredential"`
+	}
+	if c.mcpBody(&in) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	in.TestOwner = c.GetUserId()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), mcp.DefaultTimeout)
+	defer cancel()
+	release, err := service.ReserveMCPPreview(ctx, c.GetUserId())
+	if err != nil {
+		return c.mcpError(err)
+	}
+	defer release()
+	tools, proof, err := s.Preview(ctx, in.ServiceInput, in.PreviewCredential)
+	if err != nil {
+		return c.mcpError(err)
+	}
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "Tools": tools, "TestToken": proof})
 }
