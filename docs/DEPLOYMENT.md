@@ -262,13 +262,13 @@ docker compose up -d
 docker compose -f docker-compose.build.yml up -d --build
 ```
 
-Redis 不发布宿主机端口，任务队列使用独立的 `mail-redis-data` 卷持久化。排查发送失败：
+Redis 不发布宿主机端口。排查发送失败：
 
 ```bash
 docker compose logs --tail=100 gemsnote-worker redis
 ```
 
-源码部署时给这些命令加对应的 `-f` 参数。仅重建 Go 服务端镜像不会启动 Asynq，必须保留 `gemsnote-worker` 服务。
+源码部署时给这些命令加对应的 `-f` 参数。
 
 服务端和 worker 是两个独立容器，需同时使用同一版本镜像；worker 不挂载业务配置、附件或图片目录。其入口脚本以 UID 10001 运行，默认并发数为 2，Compose 停止宽限期为 45 秒。需要调整并发时，可为 `gemsnote-worker` 服务设置 `command: ["-concurrency", "4"]`。
 
@@ -333,19 +333,6 @@ mail.redis_url=redis://127.0.0.1:6379/0
 
 管理员创建账号成功但邮件发送失败时，不要重复创建用户。修复配置后，在用户管理点击“邮箱未验证”确认重发，或让用户使用登录页的“找回密码”。邮件已被 SMTP 接受仍可能进入垃圾邮件或发生后续退信。
 
-### 从旧服务名升级
-
-服务端和 worker 使用同一版本，升级时一起更新，不要混用新旧版本。旧的 `mail-redis` 数据卷与新 `redis` 卷不能同时挂载，切换时先停止旧 Compose 项目。以下以源码 PostgreSQL 部署为例：
-
-```bash
-docker compose -f docker-compose.build.yml down --remove-orphans
-docker compose -f docker-compose.build.yml up -d --build
-```
-
-GHCR 部署使用 `docker compose down --remove-orphans`，随后 `docker compose pull` 和 `docker compose up -d`。保持原来的项目名和部署目录，不要使用 `down -v`；服务名改为 `redis`，已有 `mail-redis-data` 卷名保留，避免丢失队列。此操作会短暂停止服务。
-
-此前的 `mail-worker` 服务现已改名为 `gemsnote-worker`，可执行文件统一为 `gemsnote-worker`，入口脚本为 `docker-entry-gemsnote-worker.sh`。已使用 Asynq 的实例只需更新部署配置、重新构建或拉取镜像，再执行 `docker compose up -d --remove-orphans`（源码部署加对应 `-f` 和 `--build`）；这会移除旧服务容器。邮件队列、Redis 数据卷和 `GEMSNOTE_MAIL_REDIS_URL` 配置不变，未处理的 Asynq 任务可继续消费。Release 部署需同步更新系统服务中的程序路径。
-
 ## AI Agent
 
 AI 助手是 2.x 的内置功能，包含在发布镜像与 Release 包中，不再是可选组件或开发分支。Web、Desktop 和 Mobile 均使用客户端 Agent harness，模型请求经服务端 LLM 代理转发；需要 PostgreSQL、Redis 与下述加密和模型地址配置。
@@ -354,7 +341,7 @@ Release 镜像默认关闭 AI（`conf/app.conf-default` 里 `ai.enabled=false`�
 
 Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和其余后台任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
 
-开发中的复制/移动业务实现由 Web 执行，当前仍未向客户端开放。文件复制要求 Web 可写 `files`，文件系统允许同目录硬链接发布；不支持时返回复制失败，不覆盖已有文件。多个 Web 副本须共用同一份笔记文件存储。AI worker 不参与文件读写，无需增加文件卷或文件权限。
+复制/移动由 Web 执行。文件复制要求 Web 可写 `files`，文件系统允许同目录硬链接发布；不支持时返回复制失败，不覆盖已有文件。多个 Web 副本须共用同一份笔记文件存储。AI worker 不参与文件读写，无需增加文件卷或文件权限。
 
 Web 启动时及之后每分钟检查附件准备记录，每轮最多 100 条，单轮限时 5 秒。数据库提交后会同时消耗对应准备记录；超过 24 小时仍未提交且没有当前/历史引用的文件才允许回收。此清理在 AI 关闭或模型密钥不可用时仍运行，不依赖模型 worker。备份和恢复时保持业务数据库与 `files` 一致，不单独删除准备记录或对应文件。
 

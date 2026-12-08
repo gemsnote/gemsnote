@@ -55,7 +55,7 @@ services:
     restart: unless-stopped
     command: [redis-server, --appendonly, "yes"]
     volumes:
-      - mail-redis-data:/data
+      - gemsnote-redis-data:/data
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 5s
@@ -76,4 +76,4 @@ services:
         condition: service_healthy
 
 volumes:
-  mail-redis-data:
+  gemsnote-redis-data:
