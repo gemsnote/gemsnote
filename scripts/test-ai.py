@@ -74,10 +74,12 @@ def main():
             if value.get("nullable") and isinstance(result.get("type"), str):
                 result["type"] = [result["type"], "null"]
             return result
+        # One merged API2 contract covers the AI and MCP paths checked here.
+        merged = json_schema(yaml.safe_load((root / "docs/development/API2_OPENAPI.yaml").read_text()))
         if os.environ.get("GEMSNOTE_AI_TEST_SCHEMA") == "1":
-            contract = json_schema(yaml.safe_load((root / "docs/development/AI_OPENAPI.yaml").read_text()))
+            contract = merged
         if os.environ.get("GEMSNOTE_MCP_E2E") == "1":
-            mcp_contract = json_schema(yaml.safe_load((root / "docs/development/MCP_OPENAPI.yaml").read_text()))
+            mcp_contract = merged
     server_user = os.environ.get("GEMSNOTE_AI_TEST_SERVER_USER", "")
     if image and sys.platform != "linux":
         raise SystemExit("Image fixture currently requires Linux host networking")
@@ -602,7 +604,9 @@ def main():
             if mcp_fixture:
                 from mcp_fixture import run_mcp_checks
                 fixture_state['mcp_service']=run_mcp_checks(api, request, token, other_token, mcp_fixture,base,keep_live=browser_test or desktop_test or mobile_test)
-                expected={(path,method) for path,methods in mcp_contract["paths"].items() for method in methods}
+                expected={(path,method) for path,methods in mcp_contract["paths"].items()
+                          if path.startswith("/mcp/") or path.startswith("/admin/mcp/")
+                          for method in methods if method not in ("parameters","summary","description")}
                 # Public registry success requires the Internet; keep this owned
                 # fixture deterministic. Pagination/data parsing have isolated Go
                 # tests, and real directory/model iterations are reported separately.

@@ -79,7 +79,7 @@ OAuth、stdio、旧 HTTP+SSE、resources/prompts、采样、远端授权表单�
 
 ## 接口合同
 
-[MCP OpenAPI](MCP_OPENAPI.yaml) 是新端点的独立合同。所有 MCP 端点仅使用 API2 Bearer 认证；JSON 请求体不接受表单或 query token。服务端不接受模型声明的审批状态。
+[API2 OpenAPI](API2_OPENAPI.yaml) 中的 `/mcp/*`、`/admin/mcp/*` 是本网关的机器可读合同。所有 MCP 端点仅使用 API2 Bearer 认证；JSON 请求体不接受表单或 query token。服务端不接受模型声明的审批状态。
 
 | 范围 | 方法／路径（前缀 `/api2`） | 用途 |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ CI 使用同样的隔离测试。
 | 撤销、超时、幂等与未知结果 | `TestAdmissionAndRevocationFailClosed`、`TestCancelAndUnknownResultNeverReplay`；浏览器响应丢失测试 |
 | 限额与超时真实执行 | `scripts/test-mcp.sh`、`TestMCPSharedAdmission`、`TestPerServiceExecutionDeadline` |
 | 不可信 schema 与大响应有界 | `schema_validation.go` 与协议测试（schema 引用、正则成本、响应/目录大小上限） |
-| 合同一致 | `MCP_OPENAPI.yaml` 与 `scripts/test-ai.py` 的合同校验，覆盖全部 HTTP 动作及主要错误码 |
+| 合同一致 | `API2_OPENAPI.yaml` 中 MCP 路径与 `scripts/test-ai.py` 的合同校验，覆盖全部 HTTP 动作及主要错误码 |
 
 ## 原生客户端
 

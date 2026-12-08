@@ -1,0 +1,5586 @@
+# 由 conf/routes 与 AI/MCP 合同合并生成；修改接口时请同步本文件。
+openapi: 3.0.3
+info:
+  title: Gemsnote API2
+  version: 2.0.0
+  description: 'API2 2.0.0 的完整路由清单。`/ai/*`、`/mcp/*` 与 `/admin/mcp/*` 由 AI 与 MCP 合同完整定义，并由 scripts/test-ai.py 按本文件校验真实
+    HTTP 响应；其余路径列出方法与路径参数，请求/响应为宽松 schema（`x-coverage: skeleton`），仅用于索引与 Swagger 浏览。所有请求使用 Bearer token；写请求接受 JSON
+    或表单。'
+  license:
+    name: GPL-2.0-or-later
+servers:
+- url: /api2
+security:
+- bearerAuth: []
+tags:
+- name: account
+  description: 账号与分组
+- name: admin
+  description: 管理员
+- name: ai
+  description: AI 代理、配置与旧任务接口
+- name: auth
+  description: 认证与会话
+- name: desktop
+  description: 桌面端
+- name: files
+  description: 图片与附件
+- name: legacy
+  description: 旧路径别名
+- name: mcp
+  description: MCP 网关
+- name: notebooks
+  description: 笔记本
+- name: notes
+  description: 笔记
+- name: sharing
+  description: 共享
+- name: system
+  description: 服务与启动信息
+paths:
+  /ai/proxy:
+    post:
+      operationId: aiProxy
+      description: One client agent step. Applies the owner's model profile limits and automatically summarizes
+        oversized visible history before the main provider request. Executes no note tools. Returns text, tool calls,
+        encrypted continuation and, when compacted, replacement model history. UI chat records and private provenance
+        remain client-owned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - profileId
+              - profileVersion
+              - conversationId
+              - messages
+              - tools
+              properties:
+                profileId:
+                  type: string
+                  pattern: ^[a-fA-F0-9]{24}$
+                profileVersion:
+                  type: integer
+                  minimum: 1
+                conversationId:
+                  type: string
+                  pattern: ^[a-fA-F0-9]{24}$
+                runId:
+                  type: string
+                  pattern: ^[a-fA-F0-9]{24}$
+                  description: A fresh ID per user task
+                  reused for its model rounds. Used only for an optional profile-owned maxRounds quota.: null
+                messages:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required:
+                    - role
+                    - content
+                    properties:
+                      role:
+                        type: string
+                        enum:
+                        - system
+                        - user
+                        - assistant
+                        - tool
+                      content:
+                        type: string
+                      tool_calls:
+                        type: array
+                        items:
+                          type: object
+                      tool_call_id:
+                        type: string
+                      state:
+                        type: string
+                      memory:
+                        type: boolean
+                        description: Server-generated untrusted summary memory; not an editable user turn or authorization.
+                tools:
+                  type: array
+                  maxItems: 16
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: Client authorizes and executes returned tools through ordinary API2.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Accept text/event-stream enables delta text events, a final result with the neutral
+                  message and encrypted continuation, or an error event. Partial tool arguments are never executed.
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Result
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Result:
+                    type: object
+                    required:
+                    - message
+                    - inputTokens
+                    - outputTokens
+                    properties:
+                      message:
+                        type: object
+                      inputTokens:
+                        type: integer
+                      outputTokens:
+                        type: integer
+                      compacted:
+                        type: boolean
+                      history:
+                        type: array
+                        items:
+                          type: object
+                        description: Replacement model history before the returned assistant message; present only
+                          when compacted. Does not replace the full UI chat log.
+        '400':
+          description: Invalid profile or request
+        '401':
+          description: Authentication required
+        '409':
+          description: Profile or continuation changed
+        '422':
+          description: Model context cannot fit after compression or compression failed; original client history
+            is retained
+        '429':
+          description: A saved profile quota was reached; distinct daily/concurrent/per-task error codes identify
+            the setting
+        '502':
+          description: Provider failure
+        '503':
+          description: AI configuration or Redis unavailable
+        '504':
+          description: Timeout
+  /ai/capabilities:
+    get:
+      operationId: aiCapabilities
+      responses:
+        '200':
+          description: Configured is configuration readiness; Available also requires an AI worker heartbeat.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - AI
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  MCP:
+                    type: object
+                    description: Remote MCP gateway readiness; independent of model profile readiness.
+                    properties:
+                      Configured:
+                        type: boolean
+                      Transport:
+                        type: string
+                        enum:
+                        - streamable-http
+                      Authentication:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                          - none
+                          - bearer
+                          - header
+                  AI:
+                    type: object
+                    properties:
+                      Configured:
+                        type: boolean
+                      Available:
+                        type: boolean
+                      APIStyles:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                          - openai-chat
+                          - anthropic-messages
+                      ReasoningLevels:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                          - default
+                          - 'off'
+                          - none
+                          - low
+                          - medium
+                          - high
+                          - xhigh
+                          - max
+                      Protocols:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - id
+                          - label
+                          - defaultBaseUrl
+                          - reasoningLevels
+                          - models
+                          properties:
+                            id:
+                              type: string
+                              enum:
+                              - openai-chat
+                              - anthropic-messages
+                            label:
+                              type: string
+                            defaultBaseUrl:
+                              type: string
+                              format: uri
+                            reasoningLevels:
+                              type: array
+                              minItems: 1
+                              items:
+                                $ref: '#/components/schemas/ReasoningLevel'
+                              description: Fallback options for an unlisted model; a documented model overrides
+                                these.
+                            models:
+                              type: array
+                              items:
+                                $ref: '#/components/schemas/ModelCapability'
+                      Tools:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                          - get_current_note
+                          - propose_note_updates
+                          - list_notebooks
+                          - search_notes
+                          - read_note
+                          - propose_note_transfer
+                      Scopes:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                          - owned-current-note
+                          - selected-owned-notebooks
+                          - selected-shared-notes
+        '401':
+          $ref: '#/components/responses/Error'
+  /ai/current-note:
+    get:
+      operationId: aiCurrentNote
+      description: Owner-only canonical source for the explicit selection dialog, not a model tool. Prepare/upload
+        local changes first and compare the returned version. At most 1 MiB of source content.
+      parameters:
+      - name: noteId
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Versioned original source and its SHA-256 digest. This response is for the signed-in owner,
+            not the external model.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Note
+                - contentDigest
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  contentDigest:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                  Note:
+                    allOf:
+                    - $ref: '#/components/schemas/Proposal'
+                    - type: object
+                      required:
+                      - noteId
+                      - usn
+                      - markdown
+                      properties:
+                        noteId:
+                          $ref: '#/components/schemas/Id'
+                        notebookId:
+                          $ref: '#/components/schemas/Id'
+                        usn:
+                          type: integer
+                          minimum: 0
+                        markdown:
+                          type: boolean
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/notebooks:
+    get:
+      operationId: aiNotebooks
+      description: Complete owner list with keyset pagination for selecting scope; not an incremental sync page.
+        All IDs are server IDs.
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: At most 100 owned notebooks. Follow nextCursor when hasMore.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Items
+                - nextCursor
+                - hasMore
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  nextCursor:
+                    type: string
+                  hasMore:
+                    type: boolean
+                  Items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - title
+                      - parentId
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        title:
+                          type: string
+                        parentId:
+                          type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/shared-notes:
+    get:
+      operationId: aiSharedNotes
+      description: Minimal metadata for individually selecting shared read-only context. Actual direct note, exact
+        notebook or group grants and active author status are rechecked; no unshared notebook or body is disclosed.
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: At most 100 readable shared notes. Follow nextCursor when hasMore. Listing does not grant
+            AI access.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Items
+                - nextCursor
+                - hasMore
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  nextCursor:
+                    type: string
+                  hasMore:
+                    type: boolean
+                  Items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - title
+                      - ownerId
+                      - ownerName
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        title:
+                          type: string
+                        ownerId:
+                          $ref: '#/components/schemas/Id'
+                        ownerName:
+                          type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/profiles:
+    get:
+      operationId: aiProfiles
+      responses:
+        '200':
+          description: Only this account's profiles, without plaintext or encrypted credentials.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Profiles
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Profiles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: aiCreateProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ProfileFields'
+              - type: object
+                required:
+                - apiKey
+                properties:
+                  apiKey:
+                    type: string
+                    writeOnly: true
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/profiles/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: aiUpdateProfile
+      description: Supply all configuration fields and current version. Omitting apiKey preserves the credential;
+        never send a UI mask.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ProfileFields'
+              - $ref: '#/components/schemas/Version'
+              - type: object
+                properties:
+                  apiKey:
+                    type: string
+                    writeOnly: true
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: aiDeleteProfile
+      requestBody:
+        $ref: '#/components/requestBodies/Version'
+      responses:
+        '200':
+          $ref: '#/components/responses/Ok'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/profiles/{id}/test:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: aiTestProfile
+      description: Explicitly authorized model connection test using the same saved profile quotas and timeout policy
+        as chat. No automatic retry.
+      requestBody:
+        $ref: '#/components/requestBodies/Version'
+      responses:
+        '200':
+          $ref: '#/components/responses/Ok'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '504':
+          $ref: '#/components/responses/Error'
+  /ai/sessions:
+    get:
+      operationId: aiSessions
+      parameters:
+      - name: noteId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Up to 100 visible sessions, pending approval/running first and then newest history.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Sessions
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: aiNewSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - noteId
+              - profileId
+              - profileVersion
+              properties:
+                noteId:
+                  $ref: '#/components/schemas/Id'
+                profileId:
+                  $ref: '#/components/schemas/Id'
+                profileVersion:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                scope:
+                  $ref: '#/components/schemas/Scope'
+                handoff:
+                  $ref: '#/components/schemas/HandoffRequest'
+      responses:
+        '200':
+          description: New session bound to an owned note and immutable profile version.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Session
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Session:
+                    $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/sessions/{id}/handoff:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: aiHandoffDraft
+      description: Read public completed conversation text for a user-edited summary. No model call. Pins the unchanged
+        note, scope, sources and version digest; active or pending sessions cannot be handed over.
+      responses:
+        '200':
+          description: Review data for an explicit summary handoff. No provider-private blocks, credentials or pending
+            proposals are copied.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Handoff
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Handoff:
+                    $ref: '#/components/schemas/HandoffDraft'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/sessions/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: aiDeleteSession
+      description: Cancel active runs, clear SQL payloads and enqueue Redis event deletion atomically. Execution
+        tombstones remain.
+      responses:
+        '200':
+          $ref: '#/components/responses/Ok'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/sessions/{id}/runs:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: aiHistory
+      responses:
+        '200':
+          description: Up to 100 newest runs; inaccessible or deleted sessions expose no history.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Runs
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: aiStartRun
+      description: Same account/requestId and identical payload return the original run. Never silently replay with
+        another payload.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - requestId
+              - message
+              - usn
+              - includeContent
+              properties:
+                requestId:
+                  type: string
+                  minLength: 8
+                  maxLength: 100
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 32000
+                usn:
+                  type: integer
+                  minimum: 0
+                includeContent:
+                  type: boolean
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/runs/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: aiRun
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/runs/{id}/events:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: aiEvents
+      description: Bearer-authenticated fetch/SSE. Use Redis event IDs as cursors; snapshot/end do not advance the
+        cursor. Reconnect after a connection ends (20 seconds). aiEventsExpired requires GET run recovery. At most
+        8 live subscriptions per account. Credential revocation closes an existing stream. URL tokens are always
+        rejected, including under the legacy query-token opt-in. After SSE starts, errors use event:error and JSON
+        {code:string}. Rendering must treat all text as data.
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          pattern: ^[0-9]+-[0-9]+$
+          default: 0-0
+      responses:
+        '200':
+          description: Events delta, status, tool, snapshot, error and end; buffering/compression disabled.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/runs/{id}/approve:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: aiApproveRun
+      description: Explicit user approval; atomic state/ownership/source-version checks, note/history/index writes
+        and durable result. Retry returns committed result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - digest
+              properties:
+                digest:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/runs/{id}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: aiCancelRun
+      description: Idempotent; cancel does not undo a previously committed approval.
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /ai/runs/{id}/reject:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: aiRejectRun
+      description: Reject a pending proposal and terminate the run; no implicit follow-up inference.
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /admin/mcp/services/preview:
+    post:
+      summary: Test an unsaved administrator MCP configuration without creating a service
+      description: Discovers tools only. Personal services require a temporary previewCredential which is never
+        saved. Returns an encrypted proof valid for ten minutes and bound to the administrator, service revision,
+        endpoint, authentication and credentials. No tools are approved automatically.
+      operationId: post__admin_mcp_services_preview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ServiceInput'
+              - type: object
+                properties:
+                  previewCredential:
+                    type: string
+                    maxLength: 16384
+                    writeOnly: true
+      responses:
+        '200':
+          description: A successful connection test; no service was persisted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Tools
+                - TestToken
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Tools:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - name
+                      - description
+                      - inputSchema
+                      - schemaDigest
+                      - risk
+                      properties:
+                        name:
+                          type: string
+                        description:
+                          type: string
+                        inputSchema:
+                          type: object
+                        schemaDigest:
+                          type: string
+                        risk:
+                          type: string
+                          enum:
+                          - unknown
+                        serviceId:
+                          type: string
+                          description: Empty before the service is saved.
+                        serviceName:
+                          type: string
+                        identity:
+                          type: string
+                          enum:
+                          - public
+                          - personal
+                        revision:
+                          type: string
+                  TestToken:
+                    type: string
+        '400':
+          description: Invalid configuration
+        '401':
+          description: Authentication required
+        '403':
+          description: Administrator role required
+        '409':
+          description: Configuration or test proof changed
+        '429':
+          description: MCP quota exceeded
+        '502':
+          description: Connection failed
+        default:
+          description: JSON error; authentication, input, quota or upstream failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/mcp/registry/search:
+    post:
+      summary: Administrator search of the official MCP Registry
+      description: Fixed-origin read-only lookup. Only active latest Streamable HTTP remotes; metadata does not
+        grant authorization or prove availability. No user credentials are forwarded.
+      operationId: post__admin_mcp_registry_search
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - queries
+              properties:
+                queries:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items:
+                    type: string
+                    minLength: 3
+                    maxLength: 80
+      responses:
+        '200':
+          description: Directory candidates (may be truncated)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - Ok
+                - Registry
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Registry:
+                    type: object
+                    required:
+                    - candidates
+                    - truncated
+                    properties:
+                      truncated:
+                        type: boolean
+                      candidates:
+                        type: array
+                        maxItems: 40
+                        items:
+                          type: object
+                          required:
+                          - name
+                          - description
+                          - endpoint
+                          - source
+                          - requiredHeaders
+                          properties:
+                            name:
+                              type: string
+                            description:
+                              type: string
+                            endpoint:
+                              type: string
+                              format: uri
+                            source:
+                              type: string
+                              format: uri
+                            requiredHeaders:
+                              type: array
+                              items:
+                                type: string
+        '400':
+          description: Invalid JSON or query parameters
+        '401':
+          description: Authentication required
+        '403':
+          description: Administrator role required
+        '502':
+          description: Directory unavailable (mcpRegistryUnavailable)
+        default:
+          description: JSON error; authentication, input, quota or upstream failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/mcp/services:
+    get:
+      summary: Administrator service list
+      operationId: get__admin_mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Services
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Create a global service
+      operationId: post__admin_mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+  /admin/mcp/services/{id}:
+    patch:
+      summary: Replace global configuration with optimistic version check
+      operationId: patch__admin_mcp_services_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+      description: Send the complete editable configuration and current version. Omit credential to retain it; clearCredential
+        is explicit. Endpoint/auth/mode changes invalidate previous credential bindings.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+    delete:
+      summary: Delete global service and user connections
+      operationId: delete__admin_mcp_services_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionInput'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /admin/mcp/services/{id}/tools:
+    get:
+      summary: Read administrator catalog and tool policy
+      operationId: get__admin_mcp_services_id_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                  Tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                  Policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Policy'
+                required:
+                - Ok
+                - Service
+                - Tools
+                - Policies
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+    put:
+      summary: Replace tool approval and trusted risk policy
+      operationId: put__admin_mcp_services_id_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Service:
+                    $ref: '#/components/schemas/Service'
+                required:
+                - Ok
+                - Service
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version:
+                  type: integer
+                  format: int64
+                policies:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Policy'
+              required:
+              - version
+              - policies
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /admin/mcp/services/{id}/test:
+    post:
+      summary: Connect and discover tools without business invocation
+      operationId: post__admin_mcp_services_id_test
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Authenticated:
+                    type: boolean
+                  Tools:
+                    type: array
+                    nullable: true
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                required:
+                - Ok
+                - Authenticated
+                - Tools
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionInput'
+      description: Personal services return Authenticated=false and Tools=null; administrator does not hold a personal
+        credential.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/services:
+    get:
+      summary: List global service metadata and this user connection state
+      operationId: get__mcp_services
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Connection'
+                required:
+                - Ok
+                - Services
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: No public or personal credential, ciphertext, endpoint or header is exposed to ordinary users.
+  /mcp/services/{id}/connection:
+    put:
+      summary: Enable, disable, or atomically verify and replace personal credential
+      operationId: put__mcp_services_id_connection
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionInput'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/services/{id}/credential:
+    delete:
+      summary: Clear this user personal credential and disable connection
+      operationId: delete__mcp_services_id_credential
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                required:
+                - Ok
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/tools:
+    post:
+      summary: Search this user enabled and permitted tools
+      operationId: post__mcp_tools
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                  Total:
+                    type: integer
+                required:
+                - Ok
+                - Tools
+                - Total
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                serviceIds:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    pattern: ^[a-f0-9]{24}$
+                query:
+                  type: string
+                  maxLength: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 10
+                refresh:
+                  type: boolean
+      description: Each tool carries a user/configuration/schema-bound revision. Unknown risk never permits automatic
+        execution. Empty serviceIds searches all enabled services.
+  /mcp/calls:
+    post:
+      summary: Execute one external tool with durable account-scoped idempotency
+      operationId: post__mcp_calls
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Call:
+                    $ref: '#/components/schemas/Receipt'
+                required:
+                - Ok
+                - Call
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallInput'
+      description: Reusing an ID with different parameters is a conflict. Never automatically retry an unknown outcome
+        with a new ID. Browser confirmation is owned by the client agent; model arguments cannot grant authority.
+  /mcp/calls/{id}:
+    get:
+      summary: Get this user receipt and unexpired encrypted-at-rest result
+      operationId: get__mcp_calls_id
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Call:
+                    $ref: '#/components/schemas/Receipt'
+                required:
+                - Ok
+                - Call
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /mcp/calls/{id}/cancel:
+    post:
+      summary: Request cancellation without promising third-party rollback
+      operationId: post__mcp_calls_id_cancel
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok:
+                    type: boolean
+                    enum:
+                    - true
+                  Status:
+                    type: string
+                    enum:
+                    - stopRequested
+                required:
+                - Ok
+                - Status
+        default:
+          description: JSON error; 400 invalid input, 401 no login, 403 denied, 404 missing, 409 stale version,
+            413 request size, 429 quota, 502 upstream, 503 unavailable, 504 timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+  /logout:
+    post:
+      operationId: api2Logout_logout
+      summary: Api2.Logout（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /auth/session:
+    post:
+      operationId: api2Login
+      summary: Api2.Login（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /auth/password/request:
+    post:
+      operationId: api2Requestpasswordreset
+      summary: Api2.RequestPasswordReset（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /auth/password/reset:
+    post:
+      operationId: api2Resetpassword
+      summary: Api2.ResetPassword（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /bootstrap:
+    get:
+      operationId: api2Bootstrap_bootstrap
+      summary: Api2.Bootstrap（服务与启动信息，完整 schema 待补充）
+      tags:
+      - system
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /groups:
+    get:
+      operationId: api2Groups_groups
+      summary: Api2.Groups（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /admin/data:
+    post:
+      operationId: api2Admindata_admin_data
+      summary: Api2.AdminData（管理员，完整 schema 待补充）
+      tags:
+      - admin
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attachments:
+    post:
+      operationId: api2Attachments
+      summary: Api2.Attachments（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attachments/upload:
+    post:
+      operationId: api2Uploadattachment
+      summary: Api2.UploadAttachment（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attachments/delete:
+    post:
+      operationId: api2Deleteattachment
+      summary: Api2.DeleteAttachment（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attachments/download:
+    get:
+      operationId: api2Downloadattachment
+      summary: Api2.DownloadAttachment（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /avatar:
+    post:
+      operationId: api2Uploadavatar_avatar
+      summary: Api2.UploadAvatar（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notes:
+    post:
+      operationId: api2Notes_notes
+      summary: Api2.Notes（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /star:
+    post:
+      operationId: api2Star_star
+      summary: Api2.Star（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /document:
+    post:
+      operationId: api2Document_document
+      summary: Api2.Document（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /save:
+    post:
+      operationId: api2Save_save
+      summary: Api2.Save（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /restore:
+    post:
+      operationId: api2Restore_restore
+      summary: Api2.Restore（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/getImage:
+    get:
+      operationId: api2Getimage
+      summary: ApiFile.GetImage（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/imageToken:
+    get:
+      operationId: api2Imagetoken
+      summary: ApiFile.ImageToken（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/getAttach:
+    get:
+      operationId: api2Getattach
+      summary: ApiFile.GetAttach（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /system/version:
+    get:
+      operationId: api2Version
+      summary: ApiSystem.Version（服务与启动信息，完整 schema 待补充）
+      tags:
+      - system
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/capabilities:
+    get:
+      operationId: api2Capabilities
+      summary: ApiShared.Capabilities（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/snapshots:
+    post:
+      operationId: api2Createsnapshot
+      summary: ApiShared.CreateSnapshot（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/snapshots/{snapshotId}/items:
+    get:
+      operationId: api2Snapshotitems
+      summary: ApiShared.SnapshotItems（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      parameters:
+      - name: snapshotId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/notes/{noteId}/content:
+    get:
+      operationId: api2Notecontent
+      summary: ApiShared.NoteContent（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      parameters:
+      - name: noteId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-fA-F0-9]{24}$
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/notes/{noteId}/files/{fileId}:
+    get:
+      operationId: api2Notefile
+      summary: ApiShared.NoteFile（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      parameters:
+      - name: noteId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-fA-F0-9]{24}$
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-fA-F0-9]{24}$
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/pasteImage:
+    post:
+      operationId: api2Pasteimagev2
+      summary: File.PasteImageV2（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/imageUpload:
+    get:
+      operationId: api2Imageuploadstatus
+      summary: File.ImageUploadStatus（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/cleanupImageUpload:
+    post:
+      operationId: api2Cleanupimageupload
+      summary: File.CleanupImageUpload（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /file/uploadAvatar:
+    post:
+      operationId: api2Uploadavatar_file_uploadAvatar
+      summary: File.UploadAvatar（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attach/uploadAttach:
+    post:
+      operationId: api2Uploadattach
+      summary: Attach.UploadAttach（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attach/deleteAttach:
+    post:
+      operationId: api2Deleteattach
+      summary: Attach.DeleteAttach（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attach/getAttachs:
+    post:
+      operationId: api2Getattachs
+      summary: Attach.GetAttachs（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attach/download:
+    get:
+      operationId: api2Download
+      summary: Attach.Download（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /attach/downloadAll:
+    get:
+      operationId: api2Downloadall
+      summary: Attach.DownloadAll（图片与附件，完整 schema 待补充）
+      tags:
+      - files
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/bootstrap:
+    get:
+      operationId: api2Bootstrap_web_bootstrap
+      summary: Web.Bootstrap（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/notes:
+    post:
+      operationId: api2Notes_web_notes
+      summary: Web.Notes（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/star:
+    post:
+      operationId: api2Star_web_star
+      summary: Web.Star（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/document:
+    post:
+      operationId: api2Document_web_document
+      summary: Web.Document（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/save:
+    post:
+      operationId: api2Save_web_save
+      summary: Web.Save（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/restore:
+    post:
+      operationId: api2Restore_web_restore
+      summary: Web.Restore（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/groups:
+    get:
+      operationId: api2Groups_web_groups
+      summary: Web.Groups（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/shareMembers:
+    post:
+      operationId: api2Sharemembers
+      summary: Web.ShareMembers（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /admin/flag:
+    post:
+      operationId: api2Adminflag
+      summary: Api2.AdminFlag（管理员，完整 schema 待补充）
+      tags:
+      - admin
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /admin/role:
+    post:
+      operationId: api2Adminrole
+      summary: Api2.AdminRole（管理员，完整 schema 待补充）
+      tags:
+      - admin
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/adminData:
+    post:
+      operationId: api2Admindata_web_adminData
+      summary: Web.AdminData（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/adminSettings:
+    post:
+      operationId: api2Adminsettings
+      summary: Web.AdminSettings（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/adminResetPwd:
+    post:
+      operationId: api2Adminresetpwd
+      summary: Web.AdminResetPwd（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /admin/resendVerification:
+    post:
+      operationId: api2Adminresendverification
+      summary: Api2.AdminResendVerification（管理员，完整 schema 待补充）
+      tags:
+      - admin
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/adminRegister:
+    post:
+      operationId: api2Adminregister
+      summary: Web.AdminRegister（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/emailStatus:
+    post:
+      operationId: api2Emailstatus
+      summary: Web.EmailStatus（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/emailChange:
+    post:
+      operationId: api2Emailchange
+      summary: Web.EmailChange（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /web/verifyEmail:
+    post:
+      operationId: api2Verifyemail
+      summary: Web.VerifyEmail（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /member/group/addGroup:
+    post:
+      operationId: api2Addgroup
+      summary: MemberGroup.AddGroup（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /member/group/updateGroupTitle:
+    post:
+      operationId: api2Updategrouptitle
+      summary: MemberGroup.UpdateGroupTitle（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /member/group/deleteGroup:
+    post:
+      operationId: api2Deletegroup
+      summary: MemberGroup.DeleteGroup（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /member/group/addUser:
+    post:
+      operationId: api2Adduser
+      summary: MemberGroup.AddUser（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /member/group/deleteUser:
+    post:
+      operationId: api2Deleteuser
+      summary: MemberGroup.DeleteUser（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /noteContentHistory/listHistories:
+    post:
+      operationId: api2Histories
+      summary: Api2.Histories（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/deleteNote:
+    post:
+      operationId: api2Deletenote
+      summary: Note.DeleteNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/deleteTrash:
+    post:
+      operationId: api2Deletetrash_note_deleteTrash
+      summary: Note.DeleteTrash（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /shared/move:
+    post:
+      operationId: api2Movesharednote
+      summary: Api2.MoveSharedNote（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/moveNote:
+    post:
+      operationId: api2Movenote
+      summary: Note.MoveNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/copyNote:
+    post:
+      operationId: api2Copynote
+      summary: Note.CopyNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/copySharedNote:
+    post:
+      operationId: api2Copysharednote
+      summary: Note.CopySharedNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/updateNotebookTitle:
+    post:
+      operationId: api2Updatenotebooktitle
+      summary: Notebook.UpdateNotebookTitle（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/reorder:
+    post:
+      operationId: api2Reordernotebooks
+      summary: Api2.ReorderNotebooks（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/moveNotebook:
+    post:
+      operationId: api2Movenotebook
+      summary: Api2.MoveNotebook（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/private:
+    post:
+      operationId: api2Notebookprivate
+      summary: Api2.NotebookPrivate（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/private:
+    post:
+      operationId: api2Noteprivate
+      summary: Api2.NotePrivate（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/updateUsername:
+    post:
+      operationId: api2Updateusername
+      summary: User.UpdateUsername（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/updatePwd:
+    post:
+      operationId: api2Updatepwd
+      summary: User.UpdatePwd（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/reSendActiveEmail:
+    post:
+      operationId: api2Resendactiveemail
+      summary: User.ReSendActiveEmail（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /share/listShareNotes:
+    post:
+      operationId: api2Listsharenotes
+      summary: Share.ListShareNotes（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /share/addShareNote:
+    post:
+      operationId: api2Addsharenote
+      summary: Share.AddShareNote（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /share/deleteShareNote:
+    post:
+      operationId: api2Deletesharenote
+      summary: Share.DeleteShareNote（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /share/deleteShareNoteBySharedUser:
+    post:
+      operationId: api2Deletesharenotebyshareduser
+      summary: Share.DeleteShareNoteBySharedUser（共享，完整 schema 待补充）
+      tags:
+      - sharing
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /auth/login:
+    post:
+      operationId: api2Tokenlogin
+      summary: Api2.TokenLogin（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /auth/logout:
+    post:
+      operationId: api2Logout_auth_logout
+      summary: ApiAuth.Logout（认证与会话，完整 schema 待补充）
+      tags:
+      - auth
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/getSyncState:
+    get:
+      operationId: api2Getsyncstate
+      summary: ApiUser.GetSyncState（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /user/info:
+    get:
+      operationId: api2Info
+      summary: ApiUser.Info（账号与分组，完整 schema 待补充）
+      tags:
+      - account
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/getSyncNotebooks:
+    get:
+      operationId: api2Getsyncnotebooks
+      summary: ApiNotebook.GetSyncNotebooks（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getSyncNotes:
+    get:
+      operationId: api2Getsyncnotes
+      summary: ApiNote.GetSyncNotes（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getNoteContents:
+    post:
+      operationId: api2Getnotecontents
+      summary: ApiNote.GetNoteContents（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getSyncNotesWithContent:
+    get:
+      operationId: api2Getsyncnoteswithcontent
+      summary: ApiNote.GetSyncNotesWithContent（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /tag/getSyncTags:
+    get:
+      operationId: api2Getsynctags
+      summary: ApiTag.GetSyncTags（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getNoteContent:
+    get:
+      operationId: api2Getnotecontent
+      summary: ApiNote.GetNoteContent（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getNote:
+    get:
+      operationId: api2Getnote
+      summary: ApiNote.GetNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getHistories:
+    get:
+      operationId: api2Gethistories
+      summary: ApiNote.GetHistories（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/getHistoryContent:
+    get:
+      operationId: api2Gethistorycontent
+      summary: ApiNote.GetHistoryContent（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/addNotebook:
+    post:
+      operationId: api2Addnotebook
+      summary: Notebook.AddNotebook（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/updateNotebook:
+    post:
+      operationId: api2Updatenotebook_notebook_updateNotebook
+      summary: ApiNotebook.UpdateNotebook（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /notebook/deleteNotebook:
+    post:
+      operationId: api2Deletenotebook_notebook_deleteNotebook
+      summary: Notebook.DeleteNotebook（笔记本，完整 schema 待补充）
+      tags:
+      - notebooks
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/addNote:
+    post:
+      operationId: api2Addnote_note_addNote
+      summary: ApiNote.AddNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/updateNote:
+    post:
+      operationId: api2Updatenote_note_updateNote
+      summary: ApiNote.UpdateNote（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /tag/addTag:
+    post:
+      operationId: api2Addtag_tag_addTag
+      summary: ApiTag.AddTag（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /tag/deleteTag:
+    post:
+      operationId: api2Deletetag_tag_deleteTag
+      summary: ApiTag.DeleteTag（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/notebook/add:
+    post:
+      operationId: api2Addnotebookidempotent
+      summary: ApiNotebook.AddNotebookIdempotent（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/notebook/update:
+    post:
+      operationId: api2Updatenotebook_client_notebook_update
+      summary: ApiNotebook.UpdateNotebook（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/notebook/delete:
+    post:
+      operationId: api2Deletenotebook_client_notebook_delete
+      summary: ApiNotebook.DeleteNotebook（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/note/add:
+    post:
+      operationId: api2Addnote_client_note_add
+      summary: ApiNote.AddNote（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/note/update:
+    post:
+      operationId: api2Updatenote_client_note_update
+      summary: ApiNote.UpdateNote（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/note/deleteTrash:
+    post:
+      operationId: api2Deletetrash_client_note_deleteTrash
+      summary: ApiNote.DeleteTrash（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/tag/add:
+    post:
+      operationId: api2Addtag_client_tag_add
+      summary: ApiTag.AddTag（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /client/tag/delete:
+    post:
+      operationId: api2Deletetag_client_tag_delete
+      summary: ApiTag.DeleteTag（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /note/restoreHistory:
+    post:
+      operationId: api2Restorehistory_note_restoreHistory
+      summary: ApiNote.RestoreHistory（笔记，完整 schema 待补充）
+      tags:
+      - notes
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /noteContentHistory/restore:
+    post:
+      operationId: api2Restorehistory_noteContentHistory_restore
+      summary: Api2.RestoreHistory（旧路径别名，完整 schema 待补充）
+      tags:
+      - legacy
+      x-coverage: skeleton
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: true
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: JSON 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  requestBodies:
+    Version:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Version'
+  responses:
+    Error:
+      description: Localizable error code; no provider response body, credentials or private task data. Unexpected
+        database/internal errors use HTTP 500 with aiOperationFailed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - Ok
+            - Msg
+            properties:
+              Ok:
+                type: boolean
+                enum:
+                - false
+              Msg:
+                type: string
+              AttachmentId:
+                type: string
+                description: Optional authorized source attachment ID for a transfer-file failure; never a filesystem
+                  path.
+    Ok:
+      description: Operation completed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - Ok
+            properties:
+              Ok:
+                type: boolean
+                enum:
+                - true
+    Profile:
+      description: Public profile, without credentials.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - Ok
+            - Profile
+            properties:
+              Ok:
+                type: boolean
+                enum:
+                - true
+              Profile:
+                $ref: '#/components/schemas/Profile'
+    Run:
+      description: Authoritative task snapshot. Generated proposals do not imply saved changes.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - Ok
+            - Run
+            properties:
+              Ok:
+                type: boolean
+                enum:
+                - true
+              Run:
+                $ref: '#/components/schemas/Run'
+  schemas:
+    Id:
+      type: string
+      pattern: ^[a-fA-F0-9]{24}$
+    Scope:
+      type: object
+      description: Immutable per session. Default is the current owned note only. Select owned notebook IDs and
+        individual shared note IDs explicitly, at most 10 combined. Descendants and unselected shared notes are
+        excluded; shared context is always read-only.
+      properties:
+        notebookIds:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/Id'
+        sharedNoteIds:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Individually authorized shared notes, rechecked on every context access and recovery. Does
+            not authorize their notebooks or siblings, or any write to the source.
+        includeContent:
+          type: boolean
+          default: false
+          description: Permits selected other notebook and shared note bodies; independent from the current-note
+            run option.
+        allowTransfers:
+          type: boolean
+          default: false
+          description: Explicitly permits copy/move proposals
+          ? independently of content access. Requires selected owned notebooks; targets and other source notes must
+            be in scope. Every mutation still needs approval.
+          : null
+        selection:
+          $ref: '#/components/schemas/Selection'
+    Selection:
+      type: object
+      required:
+      - usn
+      - contentDigest
+      - start
+      - end
+      - mode
+      description: Immutable current-note source range. Positions are Unicode code points [start,end), with no newline/Unicode
+        normalization and at most 8000 selected points. Server validates the exact owned source and extracts it.
+        Whole-content run authorization must be false. Changing range/version/mode creates a new session.
+      properties:
+        usn:
+          type: integer
+          minimum: 0
+        contentDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        start:
+          type: integer
+          minimum: 0
+        end:
+          type: integer
+          minimum: 1
+        mode:
+          type: string
+          enum:
+          - reference
+          - replace
+          description: Reference forbids body edits. Replace allows Markdown only and interprets tool content as
+            replacement for the selected passage; server preserves all unselected content and returns a complete
+            proposal for approval.
+    Version:
+      type: object
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    ReasoningLevel:
+      type: string
+      enum:
+      - default
+      - 'off'
+      - none
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+    ModelCapability:
+      type: object
+      required:
+      - id
+      - reasoningLevels
+      - source
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        reasoningLevels:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReasoningLevel'
+        source:
+          type: string
+          format: uri
+          description: Checked public documentation
+          not proof of current key access.: null
+    ProfileFields:
+      type: object
+      required:
+      - label
+      - apiStyle
+      - model
+      - baseUrl
+      - contextLimit
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+        apiStyle:
+          type: string
+          enum:
+          - openai-chat
+          - anthropic-messages
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        baseUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+        reasoning:
+          type: string
+          enum:
+          - ''
+          - default
+          - 'off'
+          - none
+          - low
+          - medium
+          - high
+          - xhigh
+          - max
+          description: Validated for the exact protocol/model pair. OpenAI empty/off is normalized to model default;
+            explicit none/efforts require a documented model.
+        contextLimit:
+          type: integer
+          minimum: 1024
+          maximum: 2000000
+        limits:
+          $ref: '#/components/schemas/ProfileLimits'
+        default:
+          type: boolean
+    ProfileLimits:
+      type: object
+      description: Saved by the model configuration owner. Missing fields default to zero. Zero disables a quota/timeout;
+        output zero uses provider defaults or context-based protocol requirements. Compression and model connection
+        tests count as model requests.
+      properties:
+        dailyRequests:
+          type: integer
+          minimum: 0
+          default: 0
+        concurrentRequests:
+          type: integer
+          minimum: 0
+          default: 0
+        maxRounds:
+          type: integer
+          minimum: 0
+          default: 0
+        timeoutSeconds:
+          type: integer
+          minimum: 0
+          default: 0
+        maxOutputTokens:
+          type: integer
+          minimum: 0
+          default: 0
+    Profile:
+      allOf:
+      - $ref: '#/components/schemas/ProfileFields'
+      - $ref: '#/components/schemas/Version'
+      - type: object
+        required:
+        - id
+        - hasKey
+        properties:
+          id:
+            $ref: '#/components/schemas/Id'
+          hasKey:
+            type: boolean
+    Session:
+      type: object
+      required:
+      - id
+      - noteId
+      - profileId
+      - profileVersion
+      - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        noteId:
+          $ref: '#/components/schemas/Id'
+        profileId:
+          $ref: '#/components/schemas/Id'
+        profileVersion:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        scope:
+          $ref: '#/components/schemas/Scope'
+        activeRunId:
+          type: string
+          description: Empty when no active task; clients restore an active session with its original profile and
+            visible scope.
+        handoff:
+          $ref: '#/components/schemas/HandoffInfo'
+    HandoffInfo:
+      type: object
+      additionalProperties: false
+      required:
+      - sourceSessionId
+      - text
+      - includeContent
+      properties:
+        sourceSessionId:
+          $ref: '#/components/schemas/Id'
+        text:
+          type: string
+          maxLength: 8000
+        includeContent:
+          type: boolean
+          description: A derived summary that includes current-note body cannot be used with that body permission
+            disabled. Start a clean session instead.
+    HandoffRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - sourceSessionId
+      - digest
+      - text
+      - requestId
+      properties:
+        sourceSessionId:
+          $ref: '#/components/schemas/Id'
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        text:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: User-authored and explicitly reviewed neutral summary; never an automatically copied provider
+            state.
+        requestId:
+          $ref: '#/components/schemas/Id'
+    HandoffDraft:
+      type: object
+      additionalProperties: false
+      required:
+      - sourceSessionId
+      - noteId
+      - usn
+      - scope
+      - includeContent
+      - messages
+      - previousSummary
+      - references
+      - digest
+      properties:
+        sourceSessionId:
+          $ref: '#/components/schemas/Id'
+        noteId:
+          $ref: '#/components/schemas/Id'
+        usn:
+          type: integer
+        scope:
+          $ref: '#/components/schemas/Scope'
+        includeContent:
+          type: boolean
+        messages:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - role
+            - content
+            properties:
+              role:
+                type: string
+                enum:
+                - user
+                - assistant
+              content:
+                type: string
+        previousSummary:
+          type: string
+          maxLength: 8000
+        references:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - noteId
+            - usn
+            properties:
+              noteId:
+                $ref: '#/components/schemas/Id'
+              usn:
+                type: integer
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    RichTextBlock:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      properties:
+        type:
+          type: string
+          enum:
+          - paragraph
+          - heading
+          - quote
+          - code
+          - bulletList
+          - numberedList
+        text:
+          type: string
+          maxLength: 20000
+        level:
+          type: integer
+          minimum: 1
+          maximum: 6
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 20000
+    RichTextEdit:
+      type: object
+      additionalProperties: false
+      required:
+      - operation
+      - nodeId
+      properties:
+        operation:
+          type: string
+          enum:
+          - replaceText
+          - appendBlock
+        nodeId:
+          type: string
+          pattern: ^rt_[a-f0-9]{24}$
+        text:
+          type: string
+          maxLength: 20000
+        block:
+          $ref: '#/components/schemas/RichTextBlock'
+    RichTextChange:
+      type: object
+      required:
+      - operation
+      - nodeId
+      - before
+      - after
+      properties:
+        operation:
+          type: string
+          enum:
+          - replaceText
+          - appendBlock
+        nodeId:
+          type: string
+          pattern: ^rt_[a-f0-9]{24}$
+        kind:
+          type: string
+          enum:
+          - paragraph
+          - heading
+          - quote
+          - code
+          - bulletList
+          - numberedList
+        before:
+          type: string
+          description: Server-derived original text
+          never HTML rendering.: null
+        after:
+          type: string
+          description: Server-derived replacement or appended block text.
+    Proposal:
+      type: object
+      required:
+      - title
+      - content
+      - tags
+      properties:
+        title:
+          type: string
+          maxLength: 1000
+        content:
+          type: string
+          description: Complete candidate Markdown or HTML body. Changed HTML must exactly match its structured
+            richTextEdits and derived richTextChanges; arbitrary HTML replacement is forbidden.
+        tags:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 100
+        richTextEdits:
+          type: array
+          minItems: 1
+          maxItems: 40
+          items:
+            $ref: '#/components/schemas/RichTextEdit'
+          description: Only owned rich text with current-body authorization and no read-only selection.
+        richTextChanges:
+          type: array
+          minItems: 1
+          maxItems: 40
+          items:
+            $ref: '#/components/schemas/RichTextChange'
+          description: Derived by the server and sealed by the proposal digest.
+    TransferNotebook:
+      type: object
+      required:
+      - id
+      - title
+      - parentId
+      - usn
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+        parentId:
+          type: string
+          description: Empty for a root notebook.
+        usn:
+          type: integer
+    AccessReader:
+      type: object
+      required:
+      - userId
+      - username
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        username:
+          type: string
+    Transfer:
+      type: object
+      required:
+      - operation
+      - source
+      - sourceNotebook
+      - targetNotebook
+      - resultNoteId
+      - attachments
+      - attachmentsDigest
+      - totalBytes
+      - access
+      description: Immutable copy/move plan. No file paths or second note body are disclosed. Confirm this plan,
+        including audience changes, before approval.
+      properties:
+        operation:
+          type: string
+          enum:
+          - copy
+          - move
+        source:
+          type: object
+          required:
+          - noteId
+          - notebookId
+          - title
+          - tags
+          - usn
+          - markdown
+          - contentDigest
+          - metadataDigest
+          properties:
+            noteId:
+              $ref: '#/components/schemas/Id'
+            notebookId:
+              $ref: '#/components/schemas/Id'
+            title:
+              type: string
+            tags:
+              type: array
+              items:
+                type: string
+            usn:
+              type: integer
+            markdown:
+              type: boolean
+            contentDigest:
+              type: string
+            metadataDigest:
+              type: string
+        sourceNotebook:
+          type: object
+          nullable: true
+          required:
+          - id
+          - title
+          - parentId
+          - usn
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            title:
+              type: string
+            parentId:
+              type: string
+            usn:
+              type: integer
+        targetNotebook:
+          $ref: '#/components/schemas/TransferNotebook'
+        resultNoteId:
+          $ref: '#/components/schemas/Id'
+        attachments:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required:
+            - id
+            - resultId
+            - title
+            - size
+            - type
+            properties:
+              id:
+                $ref: '#/components/schemas/Id'
+              resultId:
+                $ref: '#/components/schemas/Id'
+              title:
+                type: string
+              size:
+                type: integer
+                format: int64
+                minimum: 0
+              type:
+                type: string
+        attachmentsDigest:
+          type: string
+        totalBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        access:
+          type: object
+          required:
+          - before
+          - after
+          - digest
+          description: Active readers besides the owner. A copy drops direct source grants but inherits target notebook
+            grants; a move keeps direct note grants and adopts target notebook grants. Parent notebook grants are
+            not inherited.
+          properties:
+            before:
+              type: array
+              items:
+                $ref: '#/components/schemas/AccessReader'
+            after:
+              type: array
+              items:
+                $ref: '#/components/schemas/AccessReader'
+            digest:
+              type: string
+    Run:
+      type: object
+      required:
+      - id
+      - sessionId
+      - noteId
+      - status
+      - message
+      - answer
+      - snapshot
+      - proposalStatus
+      - resultUsn
+      - inputTokens
+      - outputTokens
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        sessionId:
+          $ref: '#/components/schemas/Id'
+        scope:
+          $ref: '#/components/schemas/Scope'
+        noteId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - awaiting_approval
+          - completed
+          - failed
+          - cancelled
+        error:
+          type: string
+        message:
+          type: string
+        answer:
+          type: string
+        snapshot:
+          allOf:
+          - $ref: '#/components/schemas/Proposal'
+          - type: object
+            required:
+            - noteId
+            - usn
+            - markdown
+            properties:
+              noteId:
+                $ref: '#/components/schemas/Id'
+              notebookId:
+                $ref: '#/components/schemas/Id'
+              usn:
+                type: integer
+              markdown:
+                type: boolean
+        proposal:
+          type: object
+          nullable: true
+          description: Edit fields are empty for transfer plans; use transfer instead. Never apply those empty fields
+            to the current editor.
+          required:
+          - title
+          - content
+          - tags
+          properties:
+            title:
+              type: string
+              maxLength: 1000
+            content:
+              type: string
+            tags:
+              type: array
+              maxItems: 100
+              items:
+                type: string
+                maxLength: 100
+            transfer:
+              $ref: '#/components/schemas/Transfer'
+        proposalDigest:
+          type: string
+        proposalStatus:
+          type: string
+          enum:
+          - ''
+          - pending
+          - approved
+          - rejected
+          - expired
+          - invalidated
+        proposalExpires:
+          type: string
+          format: date-time
+          nullable: true
+        resultUsn:
+          type: integer
+          minimum: 0
+        resultNoteId:
+          type: string
+          description: Server ID of the committed result note; empty before approval. For copies use the new result
+            ID
+          not the session anchor: null
+          when validating resultUsn.: null
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Service:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        mode:
+          type: string
+          enum:
+          - public
+          - personal
+        endpoint:
+          type: string
+          format: uri
+        auth:
+          type: string
+          enum:
+          - none
+          - bearer
+          - header
+        header:
+          type: string
+        credentialLabel:
+          type: string
+        credentialHelp:
+          type: string
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+        authVersion:
+          type: integer
+          format: int64
+        credentialVersion:
+          type: integer
+          format: int64
+        policyVersion:
+          type: integer
+          format: int64
+        timeoutSeconds:
+          type: integer
+          default: 0
+          description: 0 inherits the operator timeout. Otherwise 5–30 seconds.
+          oneOf:
+          - enum:
+            - 0
+          - minimum: 5
+            maximum: 30
+        concurrency:
+          type: integer
+          minimum: 0
+          maximum: 128
+          default: 0
+          description: 0 inherits the operator service-concurrency ceiling; higher values cannot exceed that ceiling.
+        dailyCalls:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+          description: 0 inherits the operator UTC daily service quota; higher values cannot exceed that ceiling.
+        lastCheckStatus:
+          type: string
+          enum:
+          - unchecked
+          - connected
+          - unavailable
+          - configuration-valid
+          readOnly: true
+        lastCheckedAt:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - name
+      - mode
+      - auth
+      - enabled
+      - configured
+      - version
+      - authVersion
+      - credentialVersion
+      - policyVersion
+      - timeoutSeconds
+      - concurrency
+      - dailyCalls
+      - lastCheckStatus
+    ServiceInput:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^([a-f0-9]{24})?$
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        mode:
+          type: string
+          enum:
+          - public
+          - personal
+        endpoint:
+          type: string
+          format: uri
+        auth:
+          type: string
+          enum:
+          - none
+          - bearer
+          - header
+        header:
+          type: string
+        credentialLabel:
+          type: string
+        credentialHelp:
+          type: string
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+        authVersion:
+          type: integer
+          format: int64
+        credentialVersion:
+          type: integer
+          format: int64
+        policyVersion:
+          type: integer
+          format: int64
+        credential:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+        testToken:
+          type: string
+          writeOnly: true
+          description: Short-lived preview proof; required for enabling new or changed configurations.
+        clearCredential:
+          type: boolean
+        timeoutSeconds:
+          type: integer
+          default: 0
+          description: 0 inherits the operator timeout. Otherwise 5–30 seconds.
+          oneOf:
+          - enum:
+            - 0
+          - minimum: 5
+            maximum: 30
+        concurrency:
+          type: integer
+          minimum: 0
+          maximum: 128
+          default: 0
+          description: 0 inherits the operator service-concurrency ceiling; higher values cannot exceed that ceiling.
+        dailyCalls:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+          description: 0 inherits the operator UTC daily service quota; higher values cannot exceed that ceiling.
+        lastCheckStatus:
+          type: string
+          enum:
+          - unchecked
+          - connected
+          - unavailable
+          - configuration-valid
+          readOnly: true
+        lastCheckedAt:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - name
+      - mode
+      - endpoint
+      - auth
+    Connection:
+      type: object
+      properties:
+        service:
+          $ref: '#/components/schemas/Service'
+        enabled:
+          type: boolean
+        hasCredential:
+          type: boolean
+        needsCredential:
+          type: boolean
+        selected:
+          type: boolean
+          description: Saved user preference; remains true when a service is globally disabled or its authentication
+            binding becomes stale. A user may disable this preference to free a slot.
+      required:
+      - service
+      - enabled
+      - hasCredential
+      - needsCredential
+      - selected
+    ConnectionInput:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        credential:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+      required:
+      - version
+      - enabled
+    Policy:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Exact tool name. A personal-service entry named * with allowed=false/risk=unknown/schemaDigest
+            empty denies all otherwise unmatched tools. It is a default policy, not a wildcard pattern.
+        allowed:
+          type: boolean
+        risk:
+          type: string
+          enum:
+          - read
+          - write
+          - unknown
+        schemaDigest:
+          type: string
+      required:
+      - name
+      - allowed
+      - risk
+      - schemaDigest
+    Tool:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        inputSchema:
+          type: object
+          additionalProperties: true
+        schemaDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        risk:
+          type: string
+          enum:
+          - read
+          - write
+          - unknown
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceName:
+          type: string
+        identity:
+          type: string
+          enum:
+          - public
+          - personal
+        revision:
+          type: string
+      required:
+      - name
+      - description
+      - inputSchema
+      - schemaDigest
+      - risk
+      - serviceId
+      - serviceName
+      - identity
+      - revision
+    CallInput:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        tool:
+          type: string
+        revision:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        arguments:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - serviceId
+      - tool
+      - revision
+      - arguments
+    Result:
+      type: object
+      properties:
+        text:
+          type: string
+        structured:
+          description: Any bounded JSON value; omitted if truncated.
+        isError:
+          type: boolean
+        truncated:
+          type: boolean
+      required:
+      - text
+      - isError
+      - truncated
+    Receipt:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        serviceId:
+          type: string
+          pattern: ^[a-f0-9]{24}$
+        tool:
+          type: string
+        status:
+          type: string
+          enum:
+          - running
+          - completed
+          - unknown
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        result:
+          $ref: '#/components/schemas/Result'
+      required:
+      - id
+      - serviceId
+      - tool
+      - status
+      - createdAt
+    VersionInput:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    Error:
+      type: object
+      properties:
+        Ok:
+          type: boolean
+          enum:
+          - false
+        Msg:
+          type: string
+          enum:
+          - NOTLOGIN
+          - noPermission
+          - mcpTestRequired
+          - mcpRegistryUnavailable
+          - mcpInvalidRequest
+          - mcpInvalidArguments
+          - mcpUnavailable
+          - mcpNotFound
+          - mcpConfigurationChanged
+          - mcpCredentialsUnavailable
+          - mcpRemoteUnavailable
+          - mcpLimitExceeded
+          - mcpToolNotAllowed
+          - mcpOperationFailed
+          - mcpTimeout
+      required:
+      - Ok
+      - Msg

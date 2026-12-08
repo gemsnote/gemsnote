@@ -1,10 +1,10 @@
 # Gemsnote API2
 
-开发中的 MCP 扩展独立记录于 [MCP 配置与接口](MCP.md)及 [MCP OpenAPI](MCP_OPENAPI.yaml)，入口由 bootstrap 的 `MCP.Configured` 判断；尚未发布，不改写已发布的 `2.0.0` 标签或 Release。
+MCP 扩展独立记录于 [MCP 配置与接口](MCP.md)，机器可读合同见 [API2 OpenAPI](API2_OPENAPI.yaml)，入口由 bootstrap 的 `MCP.Configured` 判断。
 
-Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本、工具调用和加密协议状态，浏览器通过普通 API2 执行授权后的笔记操作。JSON 与 SSE 合同见 [AI OpenAPI](AI_OPENAPI.yaml)，执行与授权规则见 [AI Agent](AI.md#客户端-agent)。
+Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本、工具调用和加密协议状态，浏览器通过普通 API2 执行授权后的笔记操作。JSON 与 SSE 合同见 [API2 OpenAPI](API2_OPENAPI.yaml)，执行与授权规则见 [AI Agent](AI.md#客户端-agent)。
 
-2.0.0 的 AI 扩展独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展从 API2 2.0.0 起提供；1.1.0 的接口记录保留在后文。
+2.0.0 的 AI 扩展说明见 [AI 接口与配置](AI.md)，schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)。该扩展从 API2 2.0.0 起提供；1.1.0 的接口记录保留在后文。
 
 该扩展还在 API2 笔记/正文同步及共享快照中增加 BlockExternalMedia，用于保留 AI 改写正文的资源保护。document 响应在顶层返回；客户端上传只能保留或启用，不能通过 false 关闭已有保护。详见 [AI 资源保护](AI.md#接受正文后的资源保护)。
 
@@ -30,7 +30,7 @@ API2 只开放路由表明确声明的动作和 HTTP 方法，不通过旧通配
 
 应用版本与 API2 协议版本目前均为 `2.0.0`，但分别由版本文件维护。`/api2/system/version` 的 `version` 是协议版本，新增 `app_version` 为服务端应用版本；关于窗口优先显示应用版本，客户端兼容性判断继续使用协议版本。登录响应对应新增 `Server.AppVersion`。
 
-Desktop 和 Mobile 的最低 API2 要求为 `2.0.0`。旧 `/api` 已移除。AI 使用客户端 Agent 与单轮模型代理，独立合同见 [AI OpenAPI](AI_OPENAPI.yaml)。
+Desktop 和 Mobile 的最低 API2 要求为 `2.0.0`。旧 `/api` 已移除。AI 使用客户端 Agent 与单轮模型代理，schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)。
 
 ### 私有笔记与笔记本
 

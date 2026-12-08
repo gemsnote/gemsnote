@@ -74,7 +74,7 @@ AI 路径始终拒绝 URL 中的 token，即使部署为旧客户端开启 `api2
 
 助手和模型配置视图固定打开时的凭据，账号变化后拒绝迟到结果和新操作，关闭视图会终止本地等待和模型请求，不会借用新账号的 token。已经保存的笔记不因关闭助手而撤销。
 
-可导入 Swagger UI / OpenAPI 工具的合同为 [AI_OPENAPI.yaml](AI_OPENAPI.yaml)。这是未发布的 AI 扩展说明，不改变现有应用或 API 版本。
+完整路由与 schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)（同时包含 API2 其余路由，可直接导入 Swagger UI / Redoc）。AI 路径的 schema 由 `scripts/test-ai.py` 对真实 HTTP 响应校验。
 
 | 方法与路径 | 请求与响应 |
 | --- | --- |
@@ -247,7 +247,7 @@ Linux 下构建 `docker build -t gemsnote:ai-development .` 后，可以设置 `
 
 加上 `GEMSNOTE_AI_TEST_BROWSER=1` 会调用 `frontend/tests/ai-live.mjs`，用 Chromium 加载该临时服务端实际提供的 Vue 页面，不拦截浏览器 API。它验证 Bearer/SSE、确认前不变、编辑保存及复制授权/确认/刷新。需要已安装 frontend 的 npm 依赖和 Chromium（系统 Chromium 或 Playwright 浏览器）；原生服务端模式还需先构建 frontend/dist。此项与 `frontend/tests/ai.mjs` 的 API 测试桩范围不同，仍使用本地模拟模型，不代表实际供应商或桌面/手机设备验证。
 
-加上 `GEMSNOTE_AI_TEST_SCHEMA=1` 可将真实 HTTP 成功响应与 AI_OPENAPI.yaml 校验，额外依赖见 [AI 测试依赖](../../scripts/requirements-ai-tests.txt)（PyYAML、jsonschema）。脚本将 OpenAPI 3.0 的 nullable 转换为 JSON Schema 空值类型，保留内部引用；检查配置、能力、选择列表、会话及任务/提案响应，而不只是 YAML 语法。此项可与镜像及浏览器验证同时启用。CI 和 Release 的 AI 验证步骤已配置独立 Python 环境、Chromium、schema 与真实 Web 页面验证；工作流尚未在 GitHub 执行本次未提交代码。
+加上 `GEMSNOTE_AI_TEST_SCHEMA=1` 可将真实 HTTP 成功响应与 API2_OPENAPI.yaml 中的 AI 路径校验，额外依赖见 [AI 测试依赖](../../scripts/requirements-ai-tests.txt)（PyYAML、jsonschema）。脚本将 OpenAPI 3.0 的 nullable 转换为 JSON Schema 空值类型，保留内部引用；检查配置、能力、选择列表、会话及任务/提案响应，而不只是 YAML 语法。此项可与镜像及浏览器验证同时启用。CI 和 Release 的 AI 验证步骤已配置独立 Python 环境、Chromium、schema 与真实 Web 页面验证；工作流尚未在 GitHub 执行本次未提交代码。
 
 
 
@@ -263,7 +263,7 @@ CI 和 Release 验证在 `openai-chat:default` 用例启用上述两项，其余
 
 本人富文本笔记在勾选“包含当前笔记正文”且未选择正文片段时，模型获得 richText 文档锚点，可以通过 propose_note_updates 返回 richTextEdits。此时禁止模型提交 content 字段；服务端从原始 HTML 计算完整 content 和 richTextChanges。没有全文授权时仍仅允许标题/标签建议。
 
-操作为 replaceText（nodeId、text）及 appendBlock（文档 nodeId、block）。block.type 仅接受 paragraph、heading、quote、code、bulletList、numberedList；heading 另带 level 1–6，列表带 items，其余带纯文本 text。所有新增文本转义，不能注入 HTML、链接或媒体。已有结构与资源不被整体重写，富文本选区仍只读。精确字段见 [OpenAPI](AI_OPENAPI.yaml)。
+操作为 replaceText（nodeId、text）及 appendBlock（文档 nodeId、block）。block.type 仅接受 paragraph、heading、quote、code、bulletList、numberedList；heading 另带 level 1–6，列表带 items，其余带纯文本 text。所有新增文本转义，不能注入 HTML、链接或媒体。已有结构与资源不被整体重写，富文本选区仍只读。精确字段见 [API2 OpenAPI](API2_OPENAPI.yaml)。
 
 Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推导，包含 operation、nodeId、before、after 以及追加时的 kind；三端以纯文本展示并按既有批准接口确认。快照、授权、来源版本或操作/候选/差异不一致时拒绝，批准重放返回原结果 USN。批准后记录历史、更新同步版本及资源引用，保持 IsMarkdown=false；正文改变仍受持久外部资源保护。
 
@@ -276,7 +276,7 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 
 确认不启动任务；用户发送下一条消息时，服务端将确认的普通文本作为不可信参考数据加入新会话。原会话、授权和来源版本变化返回 aiContextChanged，原会话仍有活动/待确认任务返回 aiTaskConflict。摘要涉及当前全文而新任务关闭全文时返回 aiHandoffContentRequired。来源权限撤销后拒绝读取和继续；引用版本变化后拒绝任务。清除新会话删除其摘要与引用，原会话保持独立。
 
-三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [OpenAPI](AI_OPENAPI.yaml)。
+三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)。
 
 ## 本地运行配置文件
 

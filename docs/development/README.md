@@ -37,7 +37,8 @@ DDL 位于 `database/schema.sql`，初始数据位于 `database/seed.sql`。`doc
 
 - [gemsnote-worker 开发指南](WORKER.md)：后台任务架构、邮件模板及回归测试。
 - [AI Agent](AI.md)：客户端 Agent、服务端配置与 LLM 代理、保留的后端任务接口、模型协议和隔离测试。
-- [MCP 配置与接口](MCP.md)：三端实现、部署配置、授权规则、[接口合同](MCP_OPENAPI.yaml)、隔离测试与验证矩阵。
+- [MCP 配置与接口](MCP.md)：三端实现、部署配置、授权规则、隔离测试与验证矩阵。
+- [API2 OpenAPI](API2_OPENAPI.yaml)：全部 `/api2` 路由与 schema，供 Swagger/Redoc 浏览和测试校验（AI 与 MCP 路径为完整定义）。
 
 ## 构建与发布
 
