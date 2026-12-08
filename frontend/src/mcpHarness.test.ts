@@ -6,18 +6,18 @@ import type {MCPTool} from './mcp'
 const noteId='507f1f77bcf86cd799439011',serviceId='507f1f77bcf86cd799439012'
 const tool:MCPTool={name:'lookup',description:'untrusted description',serviceId,serviceName:'Fixture',inputSchema:{type:'object'},schemaDigest:'a'.repeat(64),revision:'b'.repeat(64),risk:'read'}
 function call(name:string,args:unknown,id=name){return {id,type:'function',function:{name,arguments:JSON.stringify(args)}}}
-function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;retry?:boolean;failures?:number;toolError?:boolean;status?:string;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
+function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean;retry?:boolean;failures?:number;toolError?:boolean;status?:string;error?:string;catalogFailures?:number;private?:boolean;privateIds?:string[];disabled?:boolean;arguments?:Record<string,unknown>}={}){
  const tools=[{...tool,risk:options.risk||'read'}]
- let round=0
+ let round=0,catalogCalls=0
  const dispatch=vi.fn()
  const request=vi.fn(async(path:string,params?:any)=>{
   if(path==='/ai/proxy'){
    const calls=round++===0?[call('mcp_find_tools',{query:'find'})]:round===2?[call('mcp_call_tool',{serviceId,tool:tool.name,revision:tool.revision,confirmed:true,risk:'read',arguments:options.arguments||{text:'actual payload'}},'one'),call('mcp_call_tool',{serviceId,tool:tool.name,revision:tool.revision,confirmed:true,risk:'read',arguments:options.arguments||{text:'bypass attempt'}},'two')]:[]
    return {Result:{message:{role:'assistant',content:'',tool_calls:calls}}}
   }
-  if(path==='/mcp/tools')return {Tools:tools,Total:1}
+  if(path==='/mcp/tools'){if(++catalogCalls<=(options.catalogFailures||0))throw new Error('mcpTimeout');return {Tools:tools,Total:1}}
   if(path==='/web/document')return {AIPrivate:!!options.private||!!options.privateIds?.includes(params.noteId),Note:{NoteId:params.noteId,NotebookId:'',Title:'Reference',Tags:[],Usn:1,IsMarkdown:true},Content:'# Previously read reference',Writable:true}
-  if(path==='/mcp/calls'){dispatch(params);if(dispatch.mock.calls.length<=(options.failures||0)){if(!options.toolError)throw new Error('networkUnavailable');return {Call:{status:'completed',result:{text:'Synthetic tool failure',isError:true}}}}return {Call:{status:options.status||'completed',result:options.status==='unknown'?undefined:{text:'result',isError:false,truncated:false}}}}
+  if(path==='/mcp/calls'){dispatch(params);if(dispatch.mock.calls.length<=(options.failures||0)){if(!options.toolError)throw new Error('networkUnavailable');return {Call:{status:'completed',result:{text:'Synthetic tool failure',isError:true}}}}return {Call:{status:options.status||'completed',error:options.error,result:options.status==='unknown'?undefined:{text:'result',isError:false,truncated:false}}}}
   if(path.startsWith('/mcp/calls/'))return {Call:{status:'completed',result:{text:'recovered',isError:false,truncated:false}}}
   throw new Error(`unexpected test path ${path}`)
  }) as unknown as AIRequest
@@ -30,6 +30,19 @@ function setup(options:{risk?:MCPTool['risk'];mode?:Authorization;allow?:boolean
 }
 
 describe('MCP agent authorization',()=>{
+ it('makes no MCP requests when the model answers without external tools',async()=>{
+  const f=setup();vi.mocked(f.request).mockImplementation(async path=>path==='/web/document'?{AIPrivate:false,Note:{NoteId:noteId,Tags:[]},Content:''}:{Result:{message:{role:'assistant',content:'Local answer'}}});await f.run();expect(vi.mocked(f.request).mock.calls.some(([path])=>path.startsWith('/mcp/'))).toBe(false)
+ })
+ it.each([false,true])('asks before retrying catalog timeout and blocks silent model retries (retry=%s)',async retry=>{
+  const f=setup({retry,catalogFailures:1});await f.run()
+  expect(f.retry).toHaveBeenCalledOnce();expect(f.retry).toHaveBeenCalledWith(expect.objectContaining({tool:'mcp_find_tools',code:'mcpTimeout',risk:'read',uncertain:false}))
+  expect(vi.mocked(f.request).mock.calls.filter(([path])=>path==='/mcp/tools')).toHaveLength(retry?2:1)
+  expect(f.dispatch).toHaveBeenCalledTimes(retry?2:0)
+ })
+ it('reports timed-out calls explicitly and retains their uncertain receipts without replay',async()=>{
+  const f=setup({status:'unknown',error:'mcpTimeout',retry:false});f.ui.warning=vi.fn();await f.run()
+  expect(f.retry).toHaveBeenCalledOnce();expect(f.retry).toHaveBeenCalledWith(expect.objectContaining({code:'mcpTimeout',uncertain:true}));expect(f.dispatch).toHaveBeenCalledOnce();expect(f.harness.pendingMCP).toBeDefined();expect(f.ui.warning).toHaveBeenCalledWith('mcpTimeout')
+ })
  it('rejects an integer the browser cannot represent exactly instead of calling the wrong external ID',async()=>{const f=setup({arguments:{id:Number.MAX_SAFE_INTEGER+2}});await f.run();expect(f.dispatch).not.toHaveBeenCalled();expect(f.harness.messages.some(m=>m.role==='tool'&&m.content.includes('mcpInvalidArguments'))).toBe(true)})
  it.each(['ask','read','full'] as const)('discovers enabled metadata and calls administrator-reviewed read tools without prompts in %s mode',async mode=>{
   const f=setup({mode,allow:false});await f.run()

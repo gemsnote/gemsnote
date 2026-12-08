@@ -341,7 +341,7 @@ export class AIHarness {
         conversationId: this.conversationId,
         runId,
         messages: this.messages,
-        tools: this.ui.mcpServices?.().length ? [...harnessTools,...mcpHarnessTools] : harnessTools,
+        tools: this.mcpBlocked || !this.ui.mcpServices?.().length ? harnessTools : [...harnessTools,...mcpHarnessTools],
       };
       const response = this.ui.proxy
         ? await this.ui.proxy(
@@ -381,7 +381,7 @@ export class AIHarness {
           this.ui.status(call.function.name);
           result = await this.execute(call, signal);
         } catch (error) {
-          if(call.function.name.startsWith('mcp_')&&!signal.aborted&&errorCode(error)!=='permissionDenied')this.ui.warning?.(this.pendingMCP?'mcpResultUnknown':errorCode(error).startsWith('mcp')?errorCode(error):'mcpRemoteUnavailable');
+          if(call.function.name.startsWith('mcp_')&&!signal.aborted&&errorCode(error)!=='permissionDenied')this.ui.warning?.(errorCode(error)==='mcpTimeout'?'mcpTimeout':this.pendingMCP?'mcpResultUnknown':errorCode(error).startsWith('mcp')?errorCode(error):'mcpRemoteUnavailable');
           result = {
             error: signal.aborted
               ? "cancelled"
@@ -594,7 +594,17 @@ export class AIHarness {
       if(typeof args.query!=='string'||!Number.isInteger(args.offset??0)||(args.offset??0)<0)throw new Error('mcpInvalidRequest');
       // The enabled tool catalog contains metadata only, not a business call.
       signal.throwIfAborted();
-      const response=await this.request('/mcp/tools',{serviceIds:ids,query:args.query,offset:args.offset??0,limit:10,refresh:true},{signal});
+      let response:any;
+      try{
+        response=await this.request('/mcp/tools',{serviceIds:ids,query:args.query,offset:args.offset??0,limit:10,refresh:true},{signal});
+      }catch(error){
+        this.mcpBlocked=true;
+        if(!signal.aborted&&errorCode(error)!=='NOTLOGIN'&&this.ui.retryMCP&&await this.ui.retryMCP({service:'MCP',tool:name,risk:'read',arguments:args,uncertain:false,code:errorCode(error)})){
+          signal.throwIfAborted();this.mcpBlocked=false;
+          return this.execute(call,signal,true);
+        }
+        throw error;
+      }
       const tools:MCPTool[]=[];let bytes=0,consumed=0;
       for(const original of response.Tools as MCPTool[]){
         if(!ids.includes(original.serviceId)||this.ui.mcpAllowed?.(original.serviceId,original.name)===false){consumed++;continue}
@@ -635,7 +645,7 @@ export class AIHarness {
       let result:any,failure:unknown;
       try{
         const response=await this.request('/mcp/calls',{id,serviceId:item.serviceId,tool:item.name,revision:item.revision,arguments:args.arguments},{signal});
-        if(response.Call.status!=='completed'||!response.Call.result){this.mcpBlocked=true;throw new Error('mcpResultUnknown')}
+        if(response.Call.status!=='completed'||!response.Call.result){this.mcpBlocked=true;throw new Error(response.Call.error==='mcpTimeout'?'mcpTimeout':'mcpResultUnknown')}
         this.pendingMCP=undefined;this.ui.checkpoint?.();
         this.ui.mcpEvent?.({service:item.serviceName,tool:item.name,state:response.Call.result.isError?'error':'completed',summary:String(response.Call.result.text||'').slice(0,300)});
         result=response.Call.result;

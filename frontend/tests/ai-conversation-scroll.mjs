@@ -1,0 +1,66 @@
+import {chromium,expect} from '@playwright/test'
+import {preview} from 'vite'
+import {fileURLToPath} from 'node:url'
+import {existsSync} from 'node:fs'
+const server=await preview({root:fileURLToPath(new URL('..',import.meta.url)),configFile:false,preview:{host:'127.0.0.1',port:0}})
+const executablePath=['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
+const browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})})
+try{
+ for(const desktop of [false,true])for(const english of [false,true]){
+  const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  const owner='507f1f77bcf86cd799439011',id='507f1f77bcf86cd799439012',profile='507f1f77bcf86cd799439014',host=desktop?'https://fixture.example':''
+  await page.addInitScript(({owner,profile,host,english})=>{
+   localStorage.setItem('gemsnote:language',english?'en-US':'zh-CN')
+   sessionStorage.setItem('gemsnote:api2-token','fixture-token')
+   const messages=Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',text:`History ${i}\n`+'Previously discussed text.\n'.repeat(5)}))
+   sessionStorage.setItem(`gemsnote:ai-harness:${host}:${owner}:global`,JSON.stringify({profile,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages}))
+  },{owner,profile,host,english})
+  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0
+  const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
+  await page.route('**/api2/**',async route=>{
+   const path=new URL(route.request().url()).pathname
+   let data={Ok:true}
+   if(path==='/api2/bootstrap')data={Desktop:desktop,Host:host,User:{UserId:owner},AI:{Configured:true},Notebooks:[{NotebookId:profile,Title:"Fixture book",NumberNotes:1}],Tags:[]}
+   else if(path==='/api2/notes')data=[doc.Note]
+   else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
+   else if(path==='/api2/attachments')data=[]
+   else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true}]}
+   else if(path==='/api2/ai/proxy'){
+    proxyCalls++
+    if(holdProxy){holdProxy=false;await new Promise(resolve=>releaseProxy=resolve)}
+    if(fail){await route.fulfill({status:502,json:{Ok:false,Msg:'aiProviderUnavailable'}});return}
+    await route.fulfill({contentType:'text/event-stream',body:'event: result\ndata: '+JSON.stringify({message:{role:'assistant',content:'New answer\n'+'More answer text.\n'.repeat(70)}})+'\n\n'});return
+   }
+   await route.fulfill({json:data})
+  })
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/note/${id}`)
+  await expect(page.locator('.toolbar-title')).toHaveValue('Fixture')
+  const entry=page.getByRole('button',{name:english?'AI assistant':'AI 助手',exact:true})
+  await entry.click()
+  const panel=page.getByRole('dialog',{name:english?'AI assistant':'AI 助手',exact:true}),history=panel.locator('.conversation'),jump=panel.getByRole('button',{name:english?'Jump to latest message':'跳到最新消息'}),input=panel.getByRole('textbox',{name:english?'Message to AI':'给 AI 的消息'})
+  const distance=()=>history.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)
+  await expect.poll(distance).toBeLessThan(2)
+  await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
+  await panel.getByRole('button',{name:english?'Close':'收起',exact:true}).click();await entry.click()
+  await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
+  await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
+  holdRead=true;holdProxy=true
+  await input.fill('New request');await input.press('Enter')
+  await expect(panel.getByRole('status')).toContainText(english?'Working':'正在处理')
+  await expect.poll(distance).toBeLessThan(2)
+  await expect.poll(()=>!!releaseRead).toBe(true)
+  expect(proxyCalls).toBe(0) // Feedback must precede metadata checks and LLM response.
+  releaseRead();await expect.poll(()=>!!releaseProxy).toBe(true)
+  await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
+  releaseProxy();await expect(panel.getByRole('status')).toHaveCount(0)
+  await expect.poll(()=>history.evaluate(el=>el.scrollTop)).toBe(0)
+  await jump.click();await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
+  fail=true
+  await input.fill('Fail request');await input.press('Enter')
+  await expect(panel.getByRole('alert')).toBeVisible();await expect(panel.getByRole('status')).toHaveCount(0)
+  await expect.poll(distance).toBeLessThan(2)
+  expect(errors).toEqual([])
+  await page.close();console.log(`${desktop?'Desktop':'Web'} ${english?'English':'Chinese'}: open/send scroll immediately, working before response, manual history reading, jump button, error cleanup passed`)
+ }
+}finally{await browser.close();await server.close()}

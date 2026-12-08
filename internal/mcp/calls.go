@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -231,6 +232,9 @@ func (s Store) Call(ctx context.Context, owner string, in CallInput, reserve Adm
 	if callErr != nil {
 		status = "unknown"
 		code = "mcpResultUnknown"
+		if errors.Is(callErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			code = "mcpTimeout"
+		}
 	} else {
 		raw, e := json.Marshal(result)
 		if e == nil {

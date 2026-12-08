@@ -190,6 +190,7 @@ try {
   await panel.getByRole("button", { name: "接受并保存", exact: true }).click();
   await expect(panel.getByText("Done", { exact: true })).toBeVisible();
   expect(saves).toBe(1);
+  await expect(panel.locator('.changes')).toHaveCount(0);
   await panel.getByRole("button", { name: "撤销修改", exact: true }).click();
   await expect.poll(() => doc.Content).toBe("Original body");
   expect(saves).toBe(2);
@@ -205,8 +206,7 @@ try {
   await input.press("Enter");
   await expect(panel.getByText("Done", { exact: true })).toBeVisible();
   expect(saves).toBe(3);
-  await expect(panel.locator(".changes")).toContainText("Original body");
-  await expect(panel.locator(".changes")).toContainText("Updated body");
+  await expect(panel.locator(".changes")).toHaveCount(0);
   await expect(
     panel.getByRole("button", { name: "接受并保存", exact: true }),
   ).toHaveCount(0);
@@ -301,10 +301,12 @@ try {
     await panel.getByRole('button',{name:'取消',exact:true}).click();
     await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toBeVisible();expect(mcpCalls).toBe(1);
     await expect(panel.getByRole('alert')).toContainText('MCP 调用结果未确认');
+    await expect(input).toBeDisabled();
     await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
     await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toBeVisible();
     await panel.getByRole('button',{name:'查询调用结果',exact:true}).click();
     await expect(panel.getByRole('button',{name:'查询调用结果',exact:true})).toHaveCount(0);
+    await expect(input).toBeEnabled();
     await expect(panel.getByText('已取回 MCP 结果：Recovered browser fixture result',{exact:true})).toBeVisible();
     expect(mcpCalls).toBe(1);expect(errors).toEqual([]);
     await resetConversation();mcpRisk='read';mcpFail=true;

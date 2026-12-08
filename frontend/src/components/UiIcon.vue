@@ -11,6 +11,7 @@ const paths:Record<string,string>={
   check:'M4.5 12.5l5 5L20 6.5',
   'chevron-left':'M15 6l-6 6 6 6',
   'chevron-right':'M9 6l6 6-6 6',
+  'arrow-down':'M12 4v16 M5 13l7 7 7-7',
   'chevron-down':'M6 9l6 6 6-6',
   'chevron-up':'M6 15l6-6 6 6',
   more:'M5 12h.01 M12 12h.01 M19 12h.01',

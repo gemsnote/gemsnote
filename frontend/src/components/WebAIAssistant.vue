@@ -53,12 +53,39 @@ const profiles = ref<
 const messages = ref<{ role: string; text: string }[]>([]),
   phase = ref(""),
   diff = ref<Change>(),
+  lastSaved = ref<Change>(),
   reviewing = ref(false);
 const editingIndex = ref(-1),
   editDraft = ref("");
 const permission = ref<{ description: string; always: boolean; retry?:boolean }>(),
   remember = ref(false);
 const streaming = ref("");
+const conversation = ref<HTMLElement>();
+const followConversation = ref(true);
+function scrollConversation() {
+  const element = conversation.value;
+  if (element && followConversation.value) element.scrollTop = element.scrollHeight;
+}
+function jumpToLatest() {
+  followConversation.value = true;
+  scrollConversation();
+}
+function trackConversationScroll() {
+  const element = conversation.value;
+  if (element) followConversation.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 48;
+}
+watch([busy, expanded], ([running, visible], [wasRunning, wasVisible]) => {
+  if ((running && !wasRunning) || (visible && !wasVisible)) {
+    followConversation.value = true;
+    void nextTick(scrollConversation);
+  }
+});
+watch(
+  [() => messages.value.length, streaming, phase, problem, permission, reviewing, diff],
+  scrollConversation,
+  { flush: 'post' },
+);
+
 const floating=ref<HTMLElement>(),position=ref({x:24,y:70}),activeContext=ref<any>();
 const contextLabel=computed(()=>{
  const context=(busy.value?activeContext.value:props.metadata) as any;
@@ -97,7 +124,7 @@ const phaseText = computed(
   () =>
     (
       ({
-        thinking: tr("正在处理…", "Thinking…"),
+        thinking: tr("正在处理…", "Working…"),
         read_note: tr("读取笔记", "Reading note"),
         search_notes: tr("搜索笔记", "Searching notes"),
         list_notebooks: tr("读取笔记本列表", "Listing notebooks"),
@@ -135,7 +162,7 @@ function collapse() {
 async function open() {
   problem.value = "";
   if(!positioned){position.value={x:Math.max(8,window.innerWidth-664),y:70};positioned=true}
-  await nextTick();clampPosition();
+  await nextTick();clampPosition();jumpToLatest();
   try {
     const result = await client.request("/ai/profiles");
     if (disposed) return;
@@ -219,6 +246,7 @@ function reviewAnswer(allowed: boolean) {
   answerReview?.(allowed);
   answerReview = undefined;
   reviewing.value = false;
+  if (!harness.pendingWrite) diff.value = undefined;
 }
 const ui = {
   authorize,
@@ -234,6 +262,7 @@ const ui = {
   beforeWrite: () => props.prepare(),
   changed: async (id: string) => {
     await props.changed(id);
+    lastSaved.value = harness.changes.at(-1);
     if (diff.value) diff.value = { ...diff.value };
   },
   save: (payload: Params, signal: AbortSignal) =>
@@ -287,7 +316,7 @@ try {
       for(const scope of stored.grants)if(typeof scope==='string'&&scope.length<=2048)grants.add(scope);
     if(Array.isArray(stored.mcpDisabled))mcpDisabled.value=stored.mcpDisabled.filter((id:unknown)=>typeof id==='string'&&/^[a-f\d]{24}$/.test(id)).slice(0,20);
     if(Array.isArray(stored.mcpDisabledTools))mcpDisabledTools.value=stored.mcpDisabledTools.filter((key:unknown)=>typeof key==='string'&&/^[a-f\d]{24}:/.test(key)&&key.length<=153).slice(0,5120);
-    diff.value = harness.changes.at(-1);
+    lastSaved.value = harness.changes.at(-1);
     if (harness.pendingWrite) {
       pendingSave.value = true;
       diff.value = harness.pendingWrite.change;
@@ -321,6 +350,8 @@ async function changeModel() {
 }
 function persist() {
   pendingSave.value = !!harness.pendingWrite;
+  lastSaved.value = harness.changes.at(-1);
+  if (!pendingSave.value && !reviewing.value) diff.value = undefined;
   pendingMCP.value=!!harness.pendingMCP;
   try {
     sessionStorage.setItem(
@@ -351,10 +382,6 @@ async function runText(text: string, fromIndex = -1) {
   problem.value = "";
   controller = new AbortController();
   try {
-    await props.prepare();
-    controller.signal.throwIfAborted();
-    activeContext.value={...((props.metadata||{}) as Record<string,unknown>)};
-    harness.setCurrentNote(props.noteId);
     if (fromIndex >= 0) {
       const ordinal =
         messages.value
@@ -366,13 +393,23 @@ async function runText(text: string, fromIndex = -1) {
       )
         throw new Error("aiInvalidTask");
       messages.value.splice(fromIndex);
-      diff.value = harness.changes.at(-1);
+      diff.value = harness.pendingWrite?.change;
       editingIndex.value = -1;
     } else {
       prompt.value = "";
     }
     messages.value.push({ role: "user", text });
+    phase.value = "thinking";
+    await nextTick();
+    scrollConversation();
+    await props.prepare();
+    controller.signal.throwIfAborted();
+    activeContext.value={...((props.metadata||{}) as Record<string,unknown>)};
+    harness.setCurrentNote(props.noteId);
+    const answersBefore=messages.value.filter(item=>item.role==='assistant').length;
     await harness.run(text, profile, controller.signal, activeContext.value);
+    if(!controller.signal.aborted&&messages.value.filter(item=>item.role==='assistant').length===answersBefore)
+      problem.value=tr('模型没有返回答复，请重试。若工具调用失败，请检查上方提示。','The model returned no answer. Retry, or check any tool error above.');
   } catch (error) {
     if (!disposed && !controller.signal.aborted)
       problem.value =
@@ -435,6 +472,7 @@ function clear() {
   editingIndex.value = -1;
   streaming.value = "";
   diff.value = undefined;
+  lastSaved.value = undefined;
   grants.clear();
   mode.value = "ask";
   harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
@@ -447,6 +485,7 @@ async function recoverSave(retry: boolean) {
   controller = new AbortController();
   try {
     await harness.recoverWrite(retry, controller.signal);
+    lastSaved.value = harness.changes.at(-1);
     if (diff.value) diff.value = { ...diff.value };
   } catch (error) {
     if (!controller.signal.aborted)
@@ -494,6 +533,7 @@ async function undo() {
     harness.invalidate(before.Note.NoteId);
     await props.changed(before.Note.NoteId);
     diff.value = undefined;
+    lastSaved.value = harness.changes.at(-1);
     persist();
   } catch (error) {
     problem.value = errorMessage(error);
@@ -524,7 +564,8 @@ onBeforeUnmount(() => {
           <UiIcon name="close" />
         </button>
       </div>
-      <div class="conversation" aria-live="polite">
+      <div class="conversation-container">
+      <div ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
         <RouterLink v-if="!profiles.length && !busy" to="/user/account">{{
           tr("前往账号配置 AI 模型", "Configure an AI model in Account")
         }}</RouterLink>
@@ -575,7 +616,6 @@ onBeforeUnmount(() => {
           <pre v-else>{{ item.text }}</pre>
         </article>
         <pre v-if="streaming">{{ streaming }}</pre>
-        <p v-if="phaseText" class="status">{{ phaseText }}</p>
         <div v-if="permission" class="permission">
           <p>
             {{
@@ -597,7 +637,7 @@ onBeforeUnmount(() => {
             {{ permission.retry?tr('重试','Retry'):tr("允许", "Allow") }}
           </button>
         </div>
-        <div v-if="diff" class="changes">
+        <div v-if="diff && (reviewing || pendingSave)" class="changes">
           <strong>{{ tr("修改差异", "Changes") }}</strong>
           <small v-if="diff.saved">{{ tr("已保存", "Saved") }}</small>
           <div
@@ -668,10 +708,16 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      <button v-if="!followConversation" type="button" class="jump-to-latest" :aria-label="tr('跳到最新消息', 'Jump to latest message')" :title="tr('跳到最新消息', 'Jump to latest message')" @click="jumpToLatest"><UiIcon name="arrow-down"/></button>
+      </div>
+      <p v-if="busy" class="status" role="status">
+        <span v-if="!permission && !reviewing" class="working-spinner" aria-hidden="true"></span>
+        {{ permission ? tr('等待确认…', 'Waiting for approval…') : reviewing ? tr('等待确认修改…', 'Waiting for change approval…') : phaseText || tr('正在处理…', 'Working…') }}
+      </p>
       <form @submit.prevent="send">
         <textarea
           v-model="prompt"
-          :disabled="busy || !profiles.length || pendingSave"
+          :disabled="busy || !profiles.length || pendingSave || pendingMCP"
           :aria-label="tr('给 AI 的消息', 'Message to AI')"
           @keydown="keydown"
         />
@@ -698,7 +744,7 @@ onBeforeUnmount(() => {
           <button v-if="busy" type="button" @click="stop">
             {{ tr("停止", "Stop") }}
           </button>
-          <button v-if="diff?.saved && !busy" type="button" @click="undo">
+          <button v-if="lastSaved?.saved && !busy" type="button" @click="undo">
             {{ tr("撤销修改", "Undo change") }}
           </button>
           <button v-if="mcpServices.length" type="button" class="mcp-link" :aria-label="tr('MCP 详情','MCP details')" @click="mcpOpen=true">MCP</button>
@@ -759,9 +805,32 @@ onBeforeUnmount(() => {
   font-size: 20px;
   padding: 0 0.5rem;
 }
-.conversation {
+.conversation-container {
+  position: relative;
+  display: flex;
   flex: 1;
   min-height: 6rem;
+}
+.jump-to-latest {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-2);
+  cursor: pointer;
+}
+.conversation {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
   padding: 0.35rem;
 }
@@ -885,7 +954,29 @@ textarea {
   color: var(--danger);
 }
 .status {
+  flex: none;
+  margin: 0;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
+  color: var(--text-muted);
+}
+.working-spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent-ink);
+  border-radius: 50%;
+  animation: ai-working 0.8s linear infinite;
+}
+@keyframes ai-working { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .working-spinner { animation: none; }
 }
 @media (max-width: 700px) {
   .diff {

@@ -392,7 +392,7 @@ func TestPerServiceExecutionDeadline(t *testing.T) {
 	remote.wait = true
 	start := time.Now()
 	receipt, err := s.Call(ctx, owner, CallInput{ID: bson.NewObjectId().Hex(), ServiceID: r.ID, Tool: "echo", Revision: tools[0].Revision, Arguments: json.RawMessage(`{"text":"wait"}`)}, noLimit, testIdentity)
-	if err != nil || receipt.Status != "unknown" || time.Since(start) > 7*time.Second {
+	if err != nil || receipt.Status != "unknown" || receipt.Error != "mcpTimeout" || time.Since(start) > 7*time.Second {
 		t.Fatal("service timeout not enforced", err, receipt, time.Since(start))
 	}
 	var deadline time.Time
