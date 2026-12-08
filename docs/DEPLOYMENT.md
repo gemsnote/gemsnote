@@ -240,7 +240,7 @@ npm run build --prefix frontend
 go test ./...
 ```
 
-数据库 CRUD 测试需要按[数据库访问指南](development/DATABASE_ABSTRACTION_README.md)设置对应的集成测试环境变量。服务端的 GitHub Actions 会在每次 push 和 Pull Request 中执行前端测试、Go 测试、构建校验和 Docker 构建。
+数据库 CRUD 测试需要按[开发文档 · 数据库](development/README.md#数据库)设置对应的集成测试环境变量。服务端的 GitHub Actions 会在每次 push 和 Pull Request 中执行前端测试、Go 测试、构建校验和 Docker 构建。
 
 推送与应用版本一致的 `MAJOR.MINOR.PATCH` Git 标签（如 `1.0.0`，不带 `v`）后，Actions 会构建 Release 包并发布同名 GHCR 多架构镜像，也可以手动指定已有 tag 发布。标签须指向包含新版工作流的提交；构建产物文件名仍使用 `-v<version>`。本地构建、tag 要求及发布产物详见[自动化构建与发布](development/RELEASE.md)。
 
@@ -335,7 +335,7 @@ mail.redis_url=redis://127.0.0.1:6379/0
 
 AI 助手是 2.x 的内置功能，包含在发布镜像与 Release 包中，不再是可选组件或开发分支。Web、Desktop 和 Mobile 均使用客户端 Agent harness，模型请求经服务端 LLM 代理转发；需要 PostgreSQL、Redis 与下述加密和模型地址配置。
 
-Release 镜像默认关闭 AI（`conf/app.conf-default` 里 `ai.enabled=false`），源码 Compose 模板默认开启（`conf/app.conf-docker` 里 `ai.enabled=true`）。启用前须配置主密钥与模型出站白名单，并在账号的「AI 模型配置」中添加模型；未配置模型时助手入口不可用。架构与授权规则见 [客户端 Agent](development/AI_CLIENT_HARNESS.md)。
+Release 镜像默认关闭 AI（`conf/app.conf-default` 里 `ai.enabled=false`），源码 Compose 模板默认开启（`conf/app.conf-docker` 里 `ai.enabled=true`）。启用前须配置主密钥与模型出站白名单，并在账号的「AI 模型配置」中添加模型；未配置模型时助手入口不可用。架构与授权规则见 [AI Agent](development/AI.md)。
 
 Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和其余后台任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
 

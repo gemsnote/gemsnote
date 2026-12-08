@@ -1,22 +1,64 @@
 # AI Agent
 
-Web、Desktop 和 Mobile 已统一使用客户端 Agent harness，模型请求通过单轮 LLM 代理。当前架构、授权规则及工具见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。旧助手界面已移除；下文任务队列与服务端提案接口仅为仍保留的后端合同说明，当前三端界面不使用它们。
+AI 助手是 2.x 的内置功能。Web、Desktop 和 Mobile 统一使用客户端 Agent harness，模型请求经服务端单轮代理转发；模型与 API key 由每个用户在账号页自己的「AI 模型配置」中填写。
 
-当前已接入当前笔记对话、确认保存、授权范围内搜索/读取，以及单独授权的本人笔记复制/移动，仍在持续开发及验收中。架构方案见 [AI 设计](AI_DESIGN.md)，已实现与未完成清单见 [实施进度](AI_IMPLEMENTATION.md)。应用版本为 2.0.0，API2 协议版本为 2.0.0；发布版本由维护者指定。
+下文先描述当前客户端 Agent 与代理接口，再记录旧服务端任务链保留的后端合同（当前三端界面不使用）。应用版本为 2.0.0，API2 协议版本为 2.0.0。
+
+## 客户端 Agent
+
+Web 在浏览器执行 Agent harness。服务端提供 `POST /api2/ai/proxy` 单轮模型代理，使用当前账户的配置解密密钥、转换模型协议并请求模型。浏览器收到文本和工具调用后自行检查授权、调用普通笔记 API2，再把工具结果发给代理进入下一轮。
+
+请求接受普通 JSON 响应，也支持 `Accept: text/event-stream`。Web 使用 SSE 接收 delta 文本及最终 result，完整工具调用到达后才执行。请求取消会中止上游连接，配置版本或账户变化会在后续轮次拒绝旧请求。
+
+### 界面与授权
+
+Web/Desktop 打开助手及发送消息时立即滚动到对话末尾；从准备请求开始显示动态处理状态。回复和工具状态跟随滚动，用户上翻后暂停跟随并显示圆形向下箭头，点击返回最新消息。授权、重试和错误提示同样参与滚动更新。
+
+Web 与 Desktop 的入口是账号头像左侧的圆形 AI 按钮。助手是可拖动、缩放的全局浮窗，右端 X 收起；切换笔记和账号、管理页面时保持会话。每次发送捕获当前笔记及所选笔记本作为上下文，本轮执行期间切换选择不会改变操作目标。未选择笔记时仍可搜索和管理笔记本。回车发送，Alt+回车换行，输入法组合状态下回车用于选字。模型和授权选择位于输入框下面。首次请求提供当前笔记的标题、ID 和格式，正文由工具按需读取，读取当前非私有笔记自动允许。私有笔记（包括继承私有笔记本的笔记）每篇每次读取均单独确认，授权只读与完全授权也不跳过；重新发送含有该笔记内容的历史消息前再次确认。列表和标题搜索默认过滤私有内容。
+
+| 授权选择 | 其他笔记和列表读取 | 创建与编辑 |
+| --- | --- | --- | --- |
+| 每次询问 | 请求授权，可选择本会话允许 | 展示差异，等待接受 |
+| 授权只读 | 自动允许 | 展示差异，等待接受 |
+| 完全授权 | 自动允许 | 展示差异后自动保存 |
+
+删除、移动、共享始终单独确认。共享受普通 API2 权限约束。拒绝操作会返回工具错误，模型可继续说明或请求其他操作。
+
+### 工具与保存
+
+工具包括按 Unicode 码点分段读取（省略 ID 时读取当前笔记）、搜索标题（可限制笔记本）、列出和搜索笔记本、创建／重命名／移动笔记本、批量调整笔记本结构、精确文本替换、创建 Markdown 笔记、复制已读取来源的确切文本、移动、移入回收站和只读共享。编辑与复制先读取来源，替换要求原文唯一匹配。
+
+MCP 扩展在三端增加 `mcp_find_tools` 与 `mcp_call_tool`，通过服务端网关访问已启用服务。工具目录发现和管理员审核的只读调用不提示确认；写入／未知风险工具及私有内容外发保留逐次确认。仅在模型选择相关工具时执行 MCP 发现或业务调用；目录查询失败、业务调用失败或超时后询问是否重试，只有用户确认才使用新调用 ID 再执行，超时以 `mcpTimeout` 回显，保留未确认执行结果；未知结果提示重复执行风险；配置、合同和客户端接入进度见 [MCP](MCP.md)。
+
+写入前完成编辑器保存，检查来源 USN 和正文，经过工作区保存入口写入。保存期间暂停编辑器自动保存。AI 写入启用外部资源保护，成功后刷新笔记及列表。编辑前后的内容保留在本次执行记录中，撤销前重新校验服务端版本。
+
+保存结果不确定时，保留同一目标 ID、原版本和差异，暂停后续工具。用户可核对已保存结果，或重试原请求。原正文已经变化时拒绝覆盖。删除当前笔记会关闭笔记，保留全局对话。笔记本调整在所有授权模式下均展示完整路径变更并要求确认；执行前重新检查目录快照，拒绝自引用、循环父级和过期方案。批量操作逐项执行，失败或取消时保留已完成项并返回未确认项及剩余项，不自动重试。私有笔记本的名称和路径也需要逐次授权，外发到 MCP 前另行确认。
+
+### 会话与部署
+
+客户端不限制任务轮数或模型请求总时长，直到模型完成、用户取消、账号失效或服务端返回错误。每次用户发送生成独立 runId，在本次任务的所有模型请求中复用。服务端从当前账号的模型配置读取 limits，默认全部为 0（不设置额度或超时）；各配置之间独立计数。dailyRequests 按 UTC 日期计每日模型请求，concurrentRequests 控制当前并发，maxRounds 控制本次任务模型请求，timeoutSeconds 控制单次请求，maxOutputTokens 控制输出。自动压缩和连接测试也计入请求数。限额存在时用 Redis 原子计数并续租并发槽；不再读取 ai.limits 或 GEMSNOTE_AI_LIMITS。达到限额分别返回 aiDailyQuotaExceeded、aiConcurrencyExceeded、aiRoundQuotaExceeded。
+
+上下文接近模型配置窗口时，服务端使用同一配置自动生成摘要。摘要只包含可见历史，不包含供应商私有思考块或密钥；长历史按模型容量分块汇总。系统指令、当前请求和最近完整工具调用组尽可能原样保留；超大的已完成工具组整体压缩，禁止拆开工具调用／结果配对。摘要标为不可信参考，不构成授权，也不代替编辑前重新读取笔记。响应携带 compacted 和 history，客户端替换模型上下文，界面完整聊天记录继续保留。私有来源集合、未确认写入与 MCP 回执独立保存，压缩不能清除它们。已压缩的旧消息不能直接回放编辑，应发送新消息；当前保留的消息仍可编辑或重发。压缩失败保留原始历史，不静默截断并声称任务完成。
+
+切换模型需要确认并开始新对话，以免复用其他模型的私有协议状态。普通出站连接与响应超时也会约束每次请求。
+
+会话消息缓存在当前浏览器会话存储中，按服务端地址和用户 ID 隔离，每个账号一个全局会话。授权默认每次询问，手动授权保留在当前打开的会话。收起助手、退出登录、账号切换及重新同步清理缓存均停止执行；切换普通页面不会中断。恢复后保持空闲，未完成工具调用补充中断结果，用户发送消息后继续。私有协议块通过认证加密状态往返，绑定账户、配置、凭据、会话和消息，二十四小时有效。
+
+Web 代理复用 AI 加密配置、模型地址白名单、PostgreSQL 和 Redis。Desktop 已使用同一组件和工具循环，笔记操作通过本地 bridge 保存到 SQLite，正常同步再上传；原生流式输出通过 Wails 事件桥接。Mobile 采用相同客户端授权和工具流程，小屏界面见其仓库文档。三端均已移除旧助手入口，联网搜索后续实现。
 
 ## 服务端配置
 
-默认不启用。当前存储需要 PostgreSQL；配置通过服务端环境变量注入：
+默认不启用。当前存储需要 PostgreSQL。Compose 与 Release 读取 `conf/app.conf`（键名见下表第二列）；环境变量仅用于原生部署与测试覆盖，优先级高于配置文件。
 
-| 变量 | 含义 |
+| 环境变量 | app.conf 键 | 含义 |
 | --- | --- |
-| GEMSNOTE_AI_ENABLED | 必须为 true 才启用配置管理 |
-| GEMSNOTE_AI_KEYS | JSON 对象，键为密钥版本，值为标准 base64 编码的随机 32 字节主密钥 |
-| GEMSNOTE_AI_ACTIVE_KEY | 当前写入使用的主密钥版本 |
-| GEMSNOTE_AI_ORIGINS | 以空白分隔的 HTTPS 模型 origin 白名单，例如 https://api.openai.com https://api.anthropic.com |
-| GEMSNOTE_AI_PRIVATE_ORIGINS | 部署者明确允许的内网/回环模型 origin，需含非默认端口 |
-| GEMSNOTE_AI_ATTACHMENT_ORIGINS | 可选，以空白分隔的历史站点 origin；AI 复制时识别本站绝对附件链接，不是模型出站白名单 |
-| GEMSNOTE_MAIL_REDIS_URL | 可选账号请求额度计数及历史任务事件复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
+| GEMSNOTE_AI_ENABLED | `ai.enabled` | 必须为 true 才启用配置管理 |
+| GEMSNOTE_AI_KEYS | `ai.keys` | JSON 对象，键为密钥版本，值为标准 base64 编码的随机 32 字节主密钥 |
+| GEMSNOTE_AI_ACTIVE_KEY | `ai.active_key` | 当前写入使用的主密钥版本 |
+| GEMSNOTE_AI_ORIGINS | `ai.origins` | 以空白分隔的 HTTPS 模型 origin 白名单，例如 https://api.openai.com https://api.anthropic.com |
+| GEMSNOTE_AI_PRIVATE_ORIGINS | `ai.private_origins` | 部署者明确允许的内网/回环模型 origin，需含非默认端口 |
+| GEMSNOTE_AI_ATTACHMENT_ORIGINS | `ai.attachment_origins` | 可选，以空白分隔的历史站点 origin；AI 复制时识别本站绝对附件链接，不是模型出站白名单 |
+| GEMSNOTE_MAIL_REDIS_URL | `mail.redis_url` | 可选账号请求额度计数及历史任务事件复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
 
 不要把真实密钥写进仓库、命令日志或文档。主密钥与数据库分开备份。轮换时先在 KEYS 中保留旧版本并加入新版本，然后把 ACTIVE_KEY 切换到新版本；已有配置读取仍依赖旧版本。当前还未提供批量重加密工具，不得直接删除仍有配置引用的旧版本。主密钥丢失后原有模型凭据无法恢复，需要用户替换模型 API 密钥。
 
@@ -36,7 +78,7 @@ AI 路径始终拒绝 URL 中的 token，即使部署为旧客户端开启 `api2
 
 | 方法与路径 | 请求与响应 |
 | --- | --- |
-| POST /api2/ai/proxy | 单轮模型代理，JSON 请求包含 profileId、profileVersion、conversationId、messages、tools 及可选私有协议状态；支持 JSON 或 SSE 响应，见[客户端 Agent](AI_CLIENT_HARNESS.md) |
+| POST /api2/ai/proxy | 单轮模型代理，JSON 请求包含 profileId、profileVersion、conversationId、messages、tools 及可选私有协议状态；支持 JSON 或 SSE 响应，见[客户端 Agent](#客户端-agent) |
 | GET /api2/ai/profiles | 返回 {Ok:true,Profiles:[]} |
 | POST /api2/ai/profiles | 创建配置，返回 {Ok:true,Profile:{…}} |
 | PATCH /api2/ai/profiles/:id | 完整配置字段及 version，返回更新后的配置 |
@@ -77,7 +119,7 @@ Tools、Scopes 和依赖 AI worker 心跳的 Available 描述旧任务服务。�
 
 本节及其后续任务、提案和会话流程适用于旧服务端 Agent，当前三端助手界面不再使用。
 
-使用同一 gemsnote-worker 可执行文件，单独启动 `gemsnote-worker -mode ai -concurrency 2`。AI 模式需要上述 AI 配置、PostgreSQL 的 GEMSNOTE_DB_URL 和 GEMSNOTE_MAIL_REDIS_URL；与服务端使用相同主密钥、业务数据库和 Redis 数据库编号。先由服务端应用数据库迁移，再启动 worker。AI 模式不读取 app.conf，不能复用仅配置 Redis 的邮件进程环境。AI 队列名为 gemsnote.ai，不与邮件共用执行槽；多套部署须分开 Redis 数据库或实例。
+使用同一 gemsnote-worker 可执行文件，单独启动 `gemsnote-worker -mode ai -concurrency 2`。AI 模式需要上述 AI 配置、PostgreSQL 的 GEMSNOTE_DB_URL 和 GEMSNOTE_MAIL_REDIS_URL；与服务端使用相同主密钥、业务数据库和 Redis 数据库编号。先由服务端应用数据库迁移，再启动 worker。AI 模式与邮件读取同一份 `conf/app.conf`（可用 `-config` 指定路径），容器内以 `-mode ai` 单独启动即可复用同一份配置。AI 队列名为 gemsnote.ai，不与邮件共用执行槽；多套部署须分开 Redis 数据库或实例。
 
 当前任务 API 使用 JSON，均校验 Bearer 账户及资源归属：
 
@@ -143,7 +185,7 @@ Session 列表的 activeRunId 标识已有活动任务；待确认会话优先�
 
 单个任务最多引用 maxReadNotes 个不同的其他笔记（默认 10，可配置 1–50），单会话最多 200 个不同引用。失败的超限读取不留下部分引用。仅有读取授权时，修改提案仍只作用于当前笔记；其他来源笔记的复制/移动需要额外的 allowTransfers 授权和逐次确认，不开放跨笔记正文改写。
 
-当前客户端助手的限额在「账号 → AI 模型配置 → 运行限额」维护，随该模型配置存入数据库，不使用部署文件。默认全部为 0；调用过程中更改配置版本会在下次模型请求前拒绝旧版本。详见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。
+当前客户端助手的限额在「账号 → AI 模型配置 → 运行限额」维护，随该模型配置存入数据库，不使用部署文件。默认全部为 0；调用过程中更改配置版本会在下次模型请求前拒绝旧版本。详见[客户端 Agent](#客户端-agent)。
 
 | 配置字段 | 0 的含义 | 非零时的作用 |
 | --- | --- | --- |
@@ -221,7 +263,7 @@ CI 和 Release 验证在 `openai-chat:default` 用例启用上述两项，其余
 
 本人富文本笔记在勾选“包含当前笔记正文”且未选择正文片段时，模型获得 richText 文档锚点，可以通过 propose_note_updates 返回 richTextEdits。此时禁止模型提交 content 字段；服务端从原始 HTML 计算完整 content 和 richTextChanges。没有全文授权时仍仅允许标题/标签建议。
 
-操作为 replaceText（nodeId、text）及 appendBlock（文档 nodeId、block）。block.type 仅接受 paragraph、heading、quote、code、bulletList、numberedList；heading 另带 level 1–6，列表带 items，其余带纯文本 text。所有新增文本转义，不能注入 HTML、链接或媒体。已有结构与资源不被整体重写，富文本选区仍只读。限制和异常区域处理见 [设计 10.16](AI_DESIGN.md#1016-富文本结构化正文修改)，精确字段见 [OpenAPI](AI_OPENAPI.yaml)。
+操作为 replaceText（nodeId、text）及 appendBlock（文档 nodeId、block）。block.type 仅接受 paragraph、heading、quote、code、bulletList、numberedList；heading 另带 level 1–6，列表带 items，其余带纯文本 text。所有新增文本转义，不能注入 HTML、链接或媒体。已有结构与资源不被整体重写，富文本选区仍只读。精确字段见 [OpenAPI](AI_OPENAPI.yaml)。
 
 Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推导，包含 operation、nodeId、before、after 以及追加时的 kind；三端以纯文本展示并按既有批准接口确认。快照、授权、来源版本或操作/候选/差异不一致时拒绝，批准重放返回原结果 USN。批准后记录历史、更新同步版本及资源引用，保持 IsMarkdown=false；正文改变仍受持久外部资源保护。
 
@@ -234,8 +276,8 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 
 确认不启动任务；用户发送下一条消息时，服务端将确认的普通文本作为不可信参考数据加入新会话。原会话、授权和来源版本变化返回 aiContextChanged，原会话仍有活动/待确认任务返回 aiTaskConflict。摘要涉及当前全文而新任务关闭全文时返回 aiHandoffContentRequired。来源权限撤销后拒绝读取和继续；引用版本变化后拒绝任务。清除新会话删除其摘要与引用，原会话保持独立。
 
-三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [OpenAPI](AI_OPENAPI.yaml)，安全规则见 [设计 10.17](AI_DESIGN.md#1017-用户确认的跨模型摘要接续)。
+三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [OpenAPI](AI_OPENAPI.yaml)。
 
 ## 本地运行配置文件
 
-源码 Compose 使用统一 worker，AI 与邮件均从挂载的 app.conf 读取配置。环境变量的对应配置名为：`GEMSNOTE_AI_ENABLED` → `ai.enabled`，`GEMSNOTE_AI_KEYS` → `ai.keys`，`GEMSNOTE_AI_ACTIVE_KEY` → `ai.active_key`，`GEMSNOTE_AI_ORIGINS` → `ai.origins`，`GEMSNOTE_AI_PRIVATE_ORIGINS` → `ai.private_origins`，`GEMSNOTE_AI_ALLOW_FAKE_IP` → `ai.allow_fake_ip`，`GEMSNOTE_AI_ATTACHMENT_ORIGINS` → `ai.attachment_origins`，`GEMSNOTE_DB_URL` → `db.url`，`GEMSNOTE_MAIL_REDIS_URL` → `mail.redis_url`。原有环境覆盖保留用于原生部署或测试。`GEMSNOTE_CONFIG` 只覆盖 Compose 运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。
+源码 Compose 与 Release 都读取 `conf/app.conf`，键名与上表第二列一致；环境变量只作为原生部署与测试的覆盖，优先级更高。`GEMSNOTE_CONFIG` 仅覆盖 Compose 的运行时挂载路径，不改变镜像构建模板；详见[部署指南](../DEPLOYMENT.md#源码-docker-compose)。

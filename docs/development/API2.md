@@ -2,7 +2,7 @@
 
 开发中的 MCP 扩展独立记录于 [MCP 配置与接口](MCP.md)及 [MCP OpenAPI](MCP_OPENAPI.yaml)，入口由 bootstrap 的 `MCP.Configured` 判断；尚未发布，不改写已发布的 `2.0.0` 标签或 Release。
 
-Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本、工具调用和加密协议状态，浏览器通过普通 API2 执行授权后的笔记操作。JSON 与 SSE 合同见 [AI OpenAPI](AI_OPENAPI.yaml)，执行与授权规则见 [客户端 Agent](AI_CLIENT_HARNESS.md)。
+Web 客户端 Agent 使用新增的 `POST /api2/ai/proxy`。代理返回文本、工具调用和加密协议状态，浏览器通过普通 API2 执行授权后的笔记操作。JSON 与 SSE 合同见 [AI OpenAPI](AI_OPENAPI.yaml)，执行与授权规则见 [AI Agent](AI.md#客户端-agent)。
 
 2.0.0 的 AI 扩展独立合同见 [AI 接口与配置](AI.md) 和 [AI OpenAPI](AI_OPENAPI.yaml)。该扩展从 API2 2.0.0 起提供；1.1.0 的接口记录保留在后文。
 

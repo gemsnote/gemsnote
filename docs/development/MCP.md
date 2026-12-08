@@ -2,7 +2,7 @@
 
 当前工作树已加入服务端 MCP 网关，以及 Web、Desktop、Mobile 的账户配置和助手工具。仅 Web 提供管理员服务配置；原生端通过 API2 使用当前用户凭据，笔记读写仍使用本地 SQLite。功能尚未正式发布，不改写应用/API 2.0.0 版本、标签或 Release。
 
-管理员可配置公共工具批准、个人工具名限制、每服务限额／超时及最近检查状态。测试覆盖账户隔离、授权、取消、结果恢复和三端真实 API2 联调，实际验证范围见 [验收记录](MCP_ACCEPTANCE.md)。
+管理员可配置公共工具批准、个人工具名限制、每服务限额／超时及最近检查状态。测试覆盖账户隔离、授权、取消、结果恢复和三端真实 API2 联调，对应测试见文末「验证矩阵」。
 
 ## 部署配置
 
@@ -125,7 +125,24 @@ node frontend/tests/mcp.mjs
 node frontend/tests/ai-harness.mjs
 ```
 
-CI 使用同样的隔离测试。完整设计、阶段及待验收项见 [MCP 实施方案](MCP_IMPLEMENTATION_PLAN.md)。
+CI 使用同样的隔离测试。
+
+## 验证矩阵
+
+| 要求 | 实现与测试依据 |
+| --- | --- |
+| 管理员定义公共／个人服务，权限不依赖用户名 | `Api2MCPController.go` 角色检查；`scripts/mcp_fixture.py`；`frontend/tests/mcp.mjs`（CRUD、普通用户拒绝、表单／query token 拒绝） |
+| 凭据加密与隔离，不交给模型 | `internal/mcp/store.go`、`crypto.go`；`TestCredentialDomainIsolation`、`TestPersonalCredentialIsolationAndAtomicEnable`、`TestUpstreamCredentialEchoIsNotExposed` |
+| 个人凭据验证成功才启用 | `Store.Connect`；PostgreSQL + 真实 HTTP + 账户页浏览器测试（失败保留旧值、停用与独立清除） |
+| 公共工具先批准，个人限制不冒充只读 | `Store.SetPolicies/Tools`；`TestServiceControlsCheckStateAndPersonalToolRestrictions` |
+| Streamable HTTP 会话隔离 | `TestStreamableHTTPIdentityIsolationAndCancellation`（无状态与有状态、JSON/SSE、不转发 cookie） |
+| 客户端 Agent 用工具，服务端只代理与网关 | `frontend/tests/mcp-live.mjs`、`scripts/test-ai.py` 合成模型分支（Chromium → 代理 → 网关 → 普通保存） |
+| 授权矩阵与失败重试 | `frontend/src/mcpHarness.test.ts`、`frontend/tests/ai-harness.mjs`（只读免确认、写入逐次确认、新调用 ID 重试） |
+| 私有笔记逐篇、每次外发确认 | `AIHarness` 私有来源集合及相关单元测试（拒绝后不切换工具或参数绕过） |
+| 撤销、超时、幂等与未知结果 | `TestAdmissionAndRevocationFailClosed`、`TestCancelAndUnknownResultNeverReplay`；浏览器响应丢失测试 |
+| 限额与超时真实执行 | `scripts/test-mcp.sh`、`TestMCPSharedAdmission`、`TestPerServiceExecutionDeadline` |
+| 不可信 schema 与大响应有界 | `schema_validation.go` 与协议测试（schema 引用、正则成本、响应/目录大小上限） |
+| 合同一致 | `MCP_OPENAPI.yaml` 与 `scripts/test-ai.py` 的合同校验，覆盖全部 HTTP 动作及主要错误码 |
 
 ## 原生客户端
 
