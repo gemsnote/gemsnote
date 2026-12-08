@@ -12,7 +12,7 @@
 
 Asynq 队列为 `gemsnote.mail`，任务类型为 `gemsnote.mail.send`，任务载荷仅包含任务 ID。邮件正文、验证链接和 SMTP 凭据保存在独立 Redis key 中，10 分钟过期、处理完成后删除；所属账号和发送状态保留 24 小时。不要把敏感数据写入 Asynq 任务参数、错误或日志。
 
-前端查询状态为 `queued`、`sending`、`sent`、`failed`；`sent` 仅表示 SMTP 接受，不保证收件箱送达。SMTP 会话总超时为 30 秒，明确的 SMTP 失败不自动重发；Redis 基础设施错误最多重试 3 次。发送前的持久化标记用于避免恢复任务时重复投递；若中断后结果不确定，记录失败并要求用户手动重发，不承诺 SMTP 严格只投递一次。接口定义见 [API2](API2.md)。
+前端查询状态为 `queued`、`sending`、`sent`、`failed`；`sent` 仅表示 SMTP 接受，不保证收件箱送达。SMTP 会话总超时为 30 秒，明确的 SMTP 失败不自动重发；Redis 基础设施错误最多重试 3 次。发送前的持久化标记用于避免恢复任务时重复投递；若中断后结果不确定，记录失败并要求用户手动重发，不承诺 SMTP 严格只投递一次。接口定义见 [API2 OpenAPI](API2_OPENAPI.yaml)。
 
 ## 验证邮件模板
 

@@ -25,7 +25,7 @@ DDL 位于 `database/schema.sql`，初始数据位于 `database/seed.sql`。`doc
 
 ## 接口与客户端
 
-- [API2 新接口](API2.md)：Web 和新客户端使用的 `/api2` 接口规范，列出当前 2.0.0 合同及 1.1.0、1.0.0 接口记录。
+- [API2 OpenAPI](API2_OPENAPI.yaml)：全部 `/api2` 路由与 schema（含全局认证、版本、编码与错误约定），可用 Swagger UI/Redoc 打开，也是测试校验的合同源。
 
 ## Web 与 UI
 
@@ -38,7 +38,6 @@ DDL 位于 `database/schema.sql`，初始数据位于 `database/seed.sql`。`doc
 - [gemsnote-worker 开发指南](WORKER.md)：后台任务架构、邮件模板及回归测试。
 - [AI Agent](AI.md)：客户端 Agent、服务端配置与 LLM 代理、保留的后端任务接口、模型协议和隔离测试。
 - [MCP 配置与接口](MCP.md)：三端实现、部署配置、授权规则、隔离测试与验证矩阵。
-- [API2 OpenAPI](API2_OPENAPI.yaml)：全部 `/api2` 路由与 schema，供 Swagger/Redoc 浏览和测试校验（AI 与 MCP 路径为完整定义）。
 
 ## 构建与发布
 

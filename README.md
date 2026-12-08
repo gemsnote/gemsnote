@@ -37,7 +37,7 @@ Gemsnote 在原项目基础上重新设计了 Web 和客户端界面，主要实
 
 ## API 与客户端兼容性
 
-已发布的 1.x 版本提供对 Leanote 的兼容支持；后续版本不再支持。当前开发代码仅提供 [API2](docs/development/API2.md)。
+已发布的 1.x 版本提供对 Leanote 的兼容支持；后续版本不再支持。当前开发代码仅提供 [API2](docs/development/API2_OPENAPI.yaml)。
 
 ## 相关项目
 

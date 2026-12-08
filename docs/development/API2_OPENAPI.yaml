@@ -4,8 +4,23 @@ info:
   title: Gemsnote API2
   version: 2.0.0
   description: 'API2 2.0.0 的完整路由清单。`/ai/*`、`/mcp/*` 与 `/admin/mcp/*` 由 AI 与 MCP 合同完整定义，并由 scripts/test-ai.py 按本文件校验真实
-    HTTP 响应；其余路径列出方法与路径参数，请求/响应为宽松 schema（`x-coverage: skeleton`），仅用于索引与 Swagger 浏览。所有请求使用 Bearer token；写请求接受 JSON
-    或表单。'
+    HTTP 响应；其余路径列出方法与路径参数，请求/响应为宽松 schema（`x-coverage: skeleton`），仅用于索引与 Swagger 浏览。
+
+
+    全局约定：
+
+    - 前缀固定为 `/api2`，服务端只提供该前缀，旧 `/api` 已移除；只开放路由表声明的动作与方法。
+
+    - 认证：`POST /api2/auth/login`（JSON 或等价表单）一次返回 Token、User 和 Server；受保护请求统一使用 `Authorization: Bearer <token>`，不依赖
+    Cookie。`token` 查询参数仅为旧客户端兼容，新代码不要使用。
+
+    - 版本：协议版本来自 `app/version/API_VERSION`，应用版本来自 `app/version/VERSION`；`GET /api2/system/version` 返回 `version`、`app_version`、`min_version`。
+
+    - 编码：JSON、表单和 multipart 按各端点要求使用，不能互换。
+
+    - 错误：失败返回 `{Ok:false,Msg:"稳定错误码"}`，HTTP 状态码同时生效。
+
+    - 资源保护：`POST /api2/save` 的 `blockExternalMedia` 只能保留或开启，传 false 或省略不会关闭已有保护。'
   license:
     name: GPL-2.0-or-later
 servers:
