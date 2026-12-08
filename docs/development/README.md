@@ -2,6 +2,8 @@
 
 本目录集中维护 Gemsnote 的开发、架构、接口、UI 和构建发布文档。面向需要修改代码、开发客户端或维护发布流程的贡献者。
 
+链接约定：同一仓库内的文档使用相对路径；跨仓库（服务端、`gemsnote-desktop`、`gemsnote-mobile`）的引用使用 GitHub 绝对地址，指向 `main` 分支上的稳定文件。
+
 ## 数据库
 
 当前服务端只支持 PostgreSQL。部署方法见[部署指南](../DEPLOYMENT.md)。
