@@ -105,15 +105,17 @@ func (c Web) Notes(notebookId, key, tag, sort string, trash bool) revel.Result {
 		sort = defaultSortField
 	}
 	var notes []info.Note
+	size := c.noteListPageSize()
+	asc := c.Params.Values.Get("isAsc") == "true"
 	starred := c.Params.Form.Get("starred") == "true"
 	if starred {
-		_, notes = noteService.ListStarNotes(c.GetUserId(), c.GetPage(), 100, sort, false)
+		_, notes = noteService.ListStarNotes(c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else if key != "" {
-		_, notes = noteService.SearchNote(key, c.GetUserId(), c.GetPage(), 100, sort, false, false)
+		_, notes = noteService.SearchNote(key, c.GetUserId(), c.GetPage(), size, sort, asc, false)
 	} else if tag != "" {
-		_, notes = noteService.SearchNoteByTags([]string{tag}, c.GetUserId(), c.GetPage(), 100, sort, false)
+		_, notes = noteService.SearchNoteByTags([]string{tag}, c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else {
-		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, trash, c.GetPage(), 100, sort, false, false)
+		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, trash, c.GetPage(), size, sort, asc, false)
 	}
 	return c.RenderJSON(notes)
 }

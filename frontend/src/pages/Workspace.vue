@@ -207,15 +207,16 @@ const notesHeading=computed(()=>{
  if(sharedOwner.value)return t('共享笔记')
  return t('所有笔记')
 })
-const sorted=computed(()=>[...notes.value].sort((a,b)=>{
+function compareNotes(a:any,b:any){
  const result=sort.value==='Title'
   ?String(a.Title||'').localeCompare(String(b.Title||''),language.value,{sensitivity:'base',numeric:true})
   :(Date.parse(String(a[sort.value]||''))||0)-(Date.parse(String(b[sort.value]||''))||0)
  return (sortAsc.value?result:-result)||String(a.NoteId||'').localeCompare(String(b.NoteId||''))
-}))
+}
+const sorted=computed(()=>[...notes.value].sort(compareNotes))
 const sortOptions=[['UpdatedTime',false,'修改时间：降序'],['UpdatedTime',true,'修改时间：升序'],['CreatedTime',false,'创建时间：降序'],['CreatedTime',true,'创建时间：升序'],['Title',false,'标题：降序'],['Title',true,'标题：升序']] as const
 const sortValue=computed(()=>`${sort.value}:${sortAsc.value?'asc':'desc'}`)
-function setSort(field:'UpdatedTime'|'CreatedTime'|'Title',ascending:boolean){sort.value=field;sortAsc.value=ascending;sortOpen.value=false}
+function setSort(field:'UpdatedTime'|'CreatedTime'|'Title',ascending:boolean){sort.value=field;sortAsc.value=ascending;sortOpen.value=false;void load()}
 function applySort(value:unknown){const [field,order]=String(value).split(':');setSort(field as typeof sort.value,order==='asc')}
 const writable=computed(()=>!!current.value?.Writable&&!restoringHistory.value)
 const own=computed(()=>current.value?.Note.UserId===boot.value.User?.UserId)
@@ -237,36 +238,60 @@ function hideNotebooks(){notebooksVisible.value=false;sidebar.value=false;persis
 function hideNotes(){notesVisible.value=false;persistLayout()}
 function showNotes(){notesVisible.value=true;mobileNotesVisible.value=window.innerWidth<=700;sidebar.value=false;persistLayout()}
 async function bootstrap(){const previous=boot.value;boot.value=await request('/web/bootstrap');if(boot.value.Desktop&&boot.value.User?.UserId===previous.User?.UserId&&boot.value.Host===previous.Host&&previous.AI?.Configured)boot.value.AI={...previous.AI,...{ProbeSupported:boot.value.AI?.ProbeSupported}};if(!boot.value.User){authenticated.value=false;await router.replace('/login');return false}authenticated.value=true;restoreLayout();return true}
-async function load(){
- const token=++notesLoadId
- const path=sharedOwner.value?'/share/listShareNotes':'/web/notes'
- const all:any[]=[],seen=new Set<string>()
- try{
-  for(let page=1;;page++){
-   const params=sharedOwner.value
-    ?{userId:sharedOwner.value,notebookId:notebook.value,page,sortField:sort.value,isAsc:sortAsc.value}
-    :{notebookId:search.value.trim()&&searchAllNotebooks.value?'':notebook.value,key:search.value,tag:tagFilter.value,trash:trash.value,starred:starred.value,page,sort:sort.value}
-   const batch=await request<any[]>(path,params)
-   if(token!==notesLoadId)return
-   if(!Array.isArray(batch))throw new Error(t('笔记接口返回的数据格式不正确'))
-   let added=0
-   for(const item of batch){if(item?.NoteId&&!seen.has(item.NoteId)){seen.add(item.NoteId);all.push(item);added++}}
-   // Browser and desktop return 100 notes per page; shared lists may return more.
-   if(batch.length<100||added===0)break
+const listBatchSize=20,listLoading=ref(false),listHasMore=ref(false),listError=ref(''),listKey=ref(0)
+let listBuffer:any[]=[],listNextPage=1,listVisibleLimit=listBatchSize,remoteHasMore=true,noteListAbort:AbortController|undefined
+function publishNotes(){
+ const all=[...listBuffer],seen=new Set(all.map(n=>n.NoteId))
+ if(!sharedOwner.value&&!trash.value&&!starred.value&&!sharingRecipient.value){
+  for(const item of placedShares.value){
+   if(seen.has(item.NoteId)||(notebook.value&&!(search.value.trim()&&searchAllNotebooks.value)&&item.NotebookId!==notebook.value)||(tagFilter.value&&!(item.Tags||[]).includes(tagFilter.value)))continue
+   const key=search.value.trim().toLocaleLowerCase()
+   if(key&&!`${item.Title||''} ${item.Desc||''}`.toLocaleLowerCase().includes(key))continue
+   all.push(item);seen.add(item.NoteId)
   }
-  if(!sharedOwner.value&&!trash.value&&!starred.value&&!sharingRecipient.value){
-   for(const item of placedShares.value){
-    if(seen.has(item.NoteId)||(notebook.value&&!(search.value.trim()&&searchAllNotebooks.value)&&item.NotebookId!==notebook.value)||(tagFilter.value&&!(item.Tags||[]).includes(tagFilter.value)))continue
-    const key=search.value.trim().toLocaleLowerCase()
-    if(key&&!`${item.Title||''} ${item.Desc||''}`.toLocaleLowerCase().includes(key))continue
-    all.push(item);seen.add(item.NoteId)
-   }
-  }
-  if(sharingRecipient.value){const ids=new Set((boot.value.Sharing?.Recipients||[]).find((u:any)=>u.UserId===sharingRecipient.value)?.NoteIds||[]);all.splice(0,all.length,...all.filter(n=>ids.has(n.NoteId)))}
-  const key=search.value.trim().toLocaleLowerCase()
-  notes.value=sharedOwner.value&&key?all.filter(n=>`${n.Title||''} ${n.Desc||''}`.toLocaleLowerCase().includes(key)):all
- }catch(e){if(token===notesLoadId)error.value=errorMessage(e)}
+ }
+ let filtered=all
+ if(sharingRecipient.value){const ids=new Set((boot.value.Sharing?.Recipients||[]).find((u:any)=>u.UserId===sharingRecipient.value)?.NoteIds||[]);filtered=filtered.filter(n=>ids.has(n.NoteId))}
+ const key=search.value.trim().toLocaleLowerCase()
+ if(sharedOwner.value&&key)filtered=filtered.filter(n=>`${n.Title||''} ${n.Desc||''}`.toLocaleLowerCase().includes(key))
+ filtered.sort(compareNotes)
+ notes.value=filtered.slice(0,listVisibleLimit)
+ listHasMore.value=remoteHasMore||filtered.length>listVisibleLimit
 }
+async function fetchNotePage(token:number){
+ const path=sharedOwner.value?'/share/listShareNotes':'/web/notes'
+ const page=listNextPage
+ const params=sharedOwner.value
+  ?{userId:sharedOwner.value,notebookId:notebook.value,page,pageSize:listBatchSize,sortField:sort.value,isAsc:sortAsc.value}
+  :{notebookId:search.value.trim()&&searchAllNotebooks.value?'':notebook.value,key:search.value,tag:tagFilter.value,trash:trash.value,starred:starred.value,page,pageSize:listBatchSize,sort:sort.value,isAsc:sortAsc.value}
+ const batch=await request<any[]>(path,params,{signal:noteListAbort?.signal})
+ if(token!==notesLoadId)return
+ if(!Array.isArray(batch))throw new Error(t('笔记接口返回的数据格式不正确'))
+ const seen=new Set(listBuffer.map(n=>n.NoteId));let added=0
+ for(const item of batch){if(item?.NoteId&&!seen.has(item.NoteId)){seen.add(item.NoteId);listBuffer.push(item);added++}}
+ remoteHasMore=batch.length>=listBatchSize&&added>0
+ listNextPage=page+1
+}
+async function load(){
+ noteListAbort?.abort();noteListAbort=new AbortController()
+ const token=++notesLoadId
+ listBuffer=[];listNextPage=1;listVisibleLimit=listBatchSize;remoteHasMore=true;listError.value='';notes.value=[];listHasMore.value=true;listLoading.value=true;listKey.value++
+ try{await fetchNotePage(token);if(token===notesLoadId)publishNotes()}
+ catch(e){if(token===notesLoadId&&!noteListAbort.signal.aborted)listError.value=errorMessage(e)}
+ finally{if(token===notesLoadId)listLoading.value=false}
+}
+async function loadMoreNotes(){
+ if(listLoading.value||!listHasMore.value)return
+ const token=notesLoadId;listLoading.value=true;listError.value=''
+ try{
+  const nextLimit=listNextPage===1?listBatchSize:listVisibleLimit+listBatchSize
+  if(remoteHasMore)await fetchNotePage(token)
+  if(token!==notesLoadId)return
+  listVisibleLimit=nextLimit;publishNotes()
+ }catch(e){if(token===notesLoadId&&!noteListAbort?.signal.aborted)listError.value=errorMessage(e)}
+ finally{if(token===notesLoadId)listLoading.value=false}
+}
+onBeforeUnmount(()=>{noteListAbort?.abort();notesLoadId++})
 function runSearch(){clearTimeout(searchTimer);starred.value=false;void load()}
 function scheduleSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(runSearch,300)}
 async function setStar(n:any){if(sharedOwner.value||n.IsShared)return;try{const next=!n.IsStar;await request('/web/star',{noteId:n.NoteId,starred:next});n.IsStar=next;boot.value.TotalStarred=Math.max(0,Number(boot.value.TotalStarred||0)+(next?1:-1));if(boot.value.Desktop)boot.value.PendingChanges=true;if(starred.value)await load()}catch(e){error.value=errorMessage(e)}}
@@ -561,7 +586,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <button class="icon-button" :aria-label="t('所选笔记操作')" @click="showSelectionMenu($event)"><UiIcon name="more"/></button>
 <button class="icon-button" :aria-label="t('取消选择')" @click="clearNoteSelection"><UiIcon name="close"/></button>
 </div>
-<NoteListViewport :items="sorted" :aria-label="t('笔记列表')">
+<NoteListViewport :items="sorted" :reset-key="listKey" :loading="listLoading" :has-more="listHasMore&&!listError" @load-more="loadMoreNotes" :aria-label="t('笔记列表')">
 <template #default="{item:n}">
 <div class="note-row">
 <button v-if="!sharedOwner&&!trash&&!n.IsShared" class="star-button" :aria-label="t(n.IsStar?'取消加星':'加星')" @click="setStar(n)"><UiIcon name="star" :filled="n.IsStar"/></button>
@@ -572,7 +597,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 </button>
 </div>
 </template>
-<template #empty><div v-if="!notes.length" class="empty"><UiIcon :name="search.trim()?'search':'file-text'"/><p>{{search.trim()?tr('没有匹配的笔记','No matching notes'):t('这里还没有笔记')}}</p></div></template>
+<template #empty><div v-if="listLoading" class="note-load-status" role="status">{{t('正在加载…')}}</div><div v-if="listError" class="note-load-status error" role="alert">{{listError}} <button @click="loadMoreNotes">{{t('重试')}}</button></div><div v-if="!notes.length&&!listLoading&&!listError" class="empty"><UiIcon :name="search.trim()?'search':'file-text'"/><p>{{search.trim()?tr('没有匹配的笔记','No matching notes'):t('这里还没有笔记')}}</p></div></template>
 </NoteListViewport>
 <div class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节笔记栏宽度')" :aria-valuenow="notesWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notes',-10)" @keydown.arrow-right.prevent="resizeBy('notes',10)" @pointerdown.prevent="resizePanel('notes',$event)"></div>
 </section>
@@ -718,4 +743,4 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 </div>
 </div>
 </template>
-<style scoped>.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
+<style scoped>.note-load-status{padding:10px 12px;font-size:12px;color:var(--text-muted)}.note-load-status.error{color:var(--danger)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>

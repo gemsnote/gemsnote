@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -261,6 +262,8 @@ func (c Api2) Notes() revel.Result {
 		Trash      bool   `json:"trash"`
 		Starred    bool   `json:"starred"`
 		Page       int    `json:"page"`
+		PageSize   int    `json:"pageSize"`
+		IsAsc      bool   `json:"isAsc"`
 	}
 	_ = c.body(&p)
 	if c.Params.Form == nil {
@@ -276,6 +279,11 @@ func (c Api2) Notes() revel.Result {
 		}
 		c.Params.Values.Set("page", intString(p.Page))
 	}
+	if c.Params.Values == nil {
+		c.Params.Values = url.Values{}
+	}
+	c.Params.Values.Set("pageSize", strconv.Itoa(p.PageSize))
+	c.Params.Values.Set("isAsc", boolString(p.IsAsc))
 	return (Web{c.BaseController}).Notes(p.NotebookID, p.Key, p.Tag, p.Sort, p.Trash)
 }
 

@@ -225,7 +225,7 @@ Web 和新客户端均使用 `POST /api2/auth/login`，推荐 `application/json`
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api2/bootstrap` | 当前用户、笔记本、标签及统计信息 |
-| POST | `/api2/notes` | 查询笔记；字段 `notebookId`、`key`、`tag`、`sort`、`trash`、`starred`、`page` |
+| POST | `/api2/notes` | 查询笔记；字段 `notebookId`、`key`、`tag`、`sort`、`trash`、`starred`、`page`、`pageSize`、`isAsc` |
 | POST | `/api2/document` | 读取笔记及正文；字段 `noteId` |
 | POST | `/api2/save` | 新建或保存笔记；字段 `noteId`、`notebookId`、`ownerId`、`title`、`content`、`tags`、`isNew`、`isMarkdown`、`usn` |
 | POST | `/api2/star` | 设置星标；字段 `noteId`、`starred` |
@@ -239,6 +239,8 @@ Web 和新客户端均使用 `POST /api2/auth/login`，推荐 `application/json`
 | POST | `/api2/admin/data` | 管理数据查询（JSON） |
 | POST | `/api2/attachments` | 附件列表（JSON） |
 | POST | `/api2/attachments/delete` | 删除附件（JSON） |
+
+笔记列表的 `page` 从 1 开始；`pageSize` 可指定 1–100，省略或超出范围时使用 100。`isAsc=true` 为升序，默认降序，`sort` 可用 `Title`、`CreatedTime`、`UpdatedTime`；相同排序值按 ID 固定顺序。Web 每次请求 20 条，滚动接近底部时继续请求下一页；切换笔记本、搜索或排序时重置到第一页。共享列表 `/api2/share/listShareNotes` 也接受 `pageSize`、`sortField` 和 `isAsc`。
 
 已有分组的修改操作仅允许分组创建者执行，沿用表单参数。`addUser` 的 `email` 字段实际为“用户名或邮箱”，三端保留该字段名以保持协议一致。重复成员按用户 ID 判断。API2 分组错误返回 `userNotExists`、`userExistsInGroup`、`forbiddenNotMyGroup`、`notMyGroup` 等稳定 `Msg`，由客户端负责本地化；旧路径的消息行为不变。
 

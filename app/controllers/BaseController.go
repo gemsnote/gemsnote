@@ -280,3 +280,12 @@ func (c BaseController) RenderRe(re info.Re) revel.Result {
 	}
 	return c.RenderJSON(re)
 }
+
+// Optional API2 metadata page size; omitted values retain the historical default.
+func (c BaseController) noteListPageSize() int {
+	size, _ := strconv.Atoi(c.Params.Values.Get("pageSize"))
+	if size < 1 || size > 100 {
+		return 100
+	}
+	return size
+}

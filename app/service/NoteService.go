@@ -352,7 +352,7 @@ func (this *NoteService) ListNotes(userId, notebookId string,
 
 	count = db.Count(db.Notes, query)
 	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{
-		Sort: []string{sortFieldR}, Skip: skipNum, Limit: pageSize,
+		Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize,
 	})
 	return
 }
@@ -364,7 +364,7 @@ func (this *NoteService) ListStarNotes(userId string, pageNumber, pageSize int, 
 	skipNum, sortFieldR := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
 	query := bson.M{"UserId": bson.ObjectIdHex(userId), "IsStar": true, "IsTrash": false, "IsDeleted": false}
 	count = db.Count(db.Notes, query)
-	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{Sort: []string{sortFieldR}, Skip: skipNum, Limit: pageSize})
+	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize})
 	return
 }
 
@@ -377,7 +377,7 @@ func (this *NoteService) ListNotesByNoteIdsWithPageSort(noteIds []bson.ObjectId,
 
 	// 不是trash
 	db.ListByQOptions(db.Notes, bson.M{"_id": bson.M{"$in": noteIds}, "IsTrash": false}, &notes,
-		db.QueryOptions{Sort: []string{sortFieldR}, Skip: skipNum, Limit: pageSize})
+		db.QueryOptions{Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize})
 	return
 }
 
@@ -1092,7 +1092,7 @@ func (this *NoteService) SearchNote(key, userId string, pageNumber, pageSize int
 	}
 	count = db.Count(db.Notes, query)
 	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{
-		Sort: []string{sortFieldR}, Skip: skipNum, Limit: pageSize,
+		Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize,
 	})
 
 	// 如果 < pageSize 那么搜索content, 且id不在这些id之间的
@@ -1159,7 +1159,7 @@ func (this *NoteService) SearchNoteByTags(tags []string, userId string, pageNumb
 
 	count = db.Count(db.Notes, query)
 	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{
-		Sort: []string{sortFieldR}, Skip: skipNum, Limit: pageSize,
+		Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize,
 	})
 	return
 }

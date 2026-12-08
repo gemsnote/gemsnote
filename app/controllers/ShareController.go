@@ -69,12 +69,18 @@ func (c Share) AddShareNotebook(notebookId string, emails []string, perm int) re
 func (c Share) ListShareNotes(notebookId, userId string) revel.Result {
 	// 表示是默认笔记本, 不是某个特定notebook的共享
 	var notes []info.ShareNoteWithPerm
+	size := c.noteListPageSize()
+	field := c.Params.Values.Get("sortField")
+	if field != "Title" && field != "CreatedTime" && field != "UpdatedTime" {
+		field = defaultSortField
+	}
+	asc := c.Params.Values.Get("isAsc") == "true"
 	if notebookId == "" {
-		notes = shareService.ListShareNotes(c.GetUserId(), userId, c.GetPage(), pageSize, defaultSortField, false)
+		notes = shareService.ListShareNotes(c.GetUserId(), userId, c.GetPage(), size, field, asc)
 		return c.RenderJSON(notes)
 	} else {
 		// 有notebookId的
-		return c.RenderJSON(shareService.ListShareNotesByNotebookId(notebookId, c.GetUserId(), userId, c.GetPage(), pageSize, defaultSortField, false))
+		return c.RenderJSON(shareService.ListShareNotesByNotebookId(notebookId, c.GetUserId(), userId, c.GetPage(), size, field, asc))
 	}
 }
 
