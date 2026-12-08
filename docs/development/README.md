@@ -32,7 +32,7 @@ DDL 位于 `database/schema.sql`，初始数据位于 `database/seed.sql`。`doc
 ## Web 与 UI
 
 - [Mermaid 预览](MERMAID.md)：Markdown 图表语法、离线资源、安全限制和回归检查。
-- [桌面客户端文档](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/DEVELOPMENT.md)：客户端开发、缓存与同步；[桌面 UI](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/UI.md) 与 [Release 构建](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/RELEASE.md) 在客户端仓库维护。
+- [桌面客户端文档](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/DEVELOPMENT.md)：客户端开发、缓存与同步；[Release 构建](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/RELEASE.md) 与 [快速开始](https://github.com/gemsnote/gemsnote-desktop/blob/main/docs/QUICK_START.md)（含 AI 助手，需联网）在客户端仓库维护。
 
 ### 前端约定
 
