@@ -4,6 +4,8 @@ import {captureAIClient} from '../ai'
 import {language,formatDate} from '../i18n'
 import {errorMessage} from '../errors'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
+import UiIcon from './UiIcon.vue'
+import PaginationBar from './PaginationBar.vue'
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
 import MCPDiscovery from './MCPDiscovery.vue'
 import type {MCPRecommendation} from '../mcpDiscovery'
@@ -26,6 +28,7 @@ const pageCount=computed(()=>Math.max(1,Math.ceil(filteredRows.value.length/page
 const pageRows=computed(()=>filteredRows.value.slice((listPage.value-1)*pageSize,listPage.value*pageSize))
 watch([search,modeFilter,authFilter,statusFilter],()=>{listPage.value=1})
 watch(pageCount,count=>{listPage.value=Math.min(listPage.value,count)})
+const hasFilters=computed(()=>!!(search.value||modeFilter.value||authFilter.value||statusFilter.value))
 function resetFilters(){search.value='';modeFilter.value='';authFilter.value='';statusFilter.value='';listPage.value=1}
 const savedConfig=ref(''),savedConnection=ref(''),restrictTools=ref(false),newToolName=ref('')
 const discoveryOpen=ref(false),discoveryActive=ref(false),deleteConfirm=ref(false)
@@ -152,20 +155,17 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 <template>
  <section class="card">
   <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><div class="mcp-entry-actions"><button type="button" :disabled="busy" @click="startDiscovery">{{tr('MCP 发现','Discover MCP')}}</button><button class="primary" :disabled="busy" @click="edit()">{{tr('添加服务','Add service')}}</button></div></div>
-  <div class="mcp-filters" role="search" :aria-label="tr('筛选 MCP 服务','Filter MCP services')">
-   <input v-model="search" type="search" :aria-label="tr('搜索 MCP 服务','Search MCP services')" :placeholder="tr('搜索名称、说明或地址','Search name, description or endpoint')">
+  <div class="filter-bar" role="search" :aria-label="tr('筛选 MCP 服务','Filter MCP services')">
+   <label class="search-field"><UiIcon name="search"/><input v-model="search" type="search" :aria-label="tr('搜索 MCP 服务','Search MCP services')" :placeholder="tr('搜索名称、说明或地址','Search name, description or endpoint')"></label>
    <select v-model="modeFilter" :aria-label="tr('筛选类型','Filter by type')"><option value="">{{tr('所有类型','All types')}}</option><option value="public">{{tr('公共服务','Public services')}}</option><option value="personal">{{tr('个人服务','Personal services')}}</option></select>
    <select v-model="authFilter" :aria-label="tr('筛选认证','Filter by authentication')"><option value="">{{tr('所有认证方式','All authentication')}}</option><option value="none">{{tr('无认证','None')}}</option><option value="bearer">Bearer Token</option><option value="header">API Key Header</option></select>
    <select v-model="statusFilter" :aria-label="tr('筛选状态','Filter by status')"><option value="">{{tr('所有状态','All statuses')}}</option><option value="pending">{{tr('待测试','Pending test')}}</option><option value="enabled">{{tr('启用','Enabled')}}</option><option value="disabled">{{tr('停用','Disabled')}}</option><option value="failed">{{tr('测试失败','Test failed')}}</option></select>
-   <button type="button" @click="resetFilters">{{tr('重置筛选','Reset filters')}}</button>
+   <button type="button" class="filter-reset" :disabled="!hasFilters" @click="resetFilters">{{tr('重置筛选','Reset filters')}}</button>
+   <span class="filter-status">{{tr(`共 ${filteredRows.length} 项`,`${filteredRows.length} items`)}}</span>
   </div>
   <table class="mcp-table"><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in pageRows" :key="s.id"><td><button class="row-link" :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td><span class="pill" :class="serviceStatus(s)==='enabled'?'on':serviceStatus(s)==='failed'?'failed':'off'">{{statusLabel(serviceStatus(s))}}</span></td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
   <p v-if="!filteredRows.length" class="muted">{{tr('没有匹配的 MCP 服务。','No matching MCP services.')}}</p>
-  <div class="mcp-pagination" :aria-label="tr('MCP 服务分页','MCP service pagination')">
-   <button type="button" :disabled="listPage<=1" @click="listPage--">{{tr('上一页','Previous page')}}</button>
-   <span role="status" aria-live="polite">{{tr(`共 ${filteredRows.length} 项 · 第 ${listPage} / ${pageCount} 页`,`Total ${filteredRows.length} · Page ${listPage} / ${pageCount}`)}}</span>
-   <button type="button" :disabled="listPage>=pageCount" @click="listPage++">{{tr('下一页','Next page')}}</button>
-  </div>
+  <PaginationBar class="mcp-pagination" :page="listPage" :page-count="pageCount" :total="filteredRows.length" :label="tr('MCP 服务分页','MCP service pagination')" @update:page="listPage=$event"/>
   <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
   <p v-if="notice&&!draft" role="status">{{notice}}</p>
   <MCPDiscovery v-if="discoveryActive" :open="discoveryOpen&&props.active!==false" @close="discoveryOpen=false;discoveryActive=false" @selected="acceptRecommendation"/>
@@ -260,10 +260,6 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 .card-head h2 { margin: 0 }
 .card-head p { margin: 4px 0 0 }
 .mcp-entry-actions { margin-left: auto; flex: none; display:flex;gap:8px;flex-wrap:wrap }
-.mcp-filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0 8px }
-.mcp-filters input { flex:1 1 220px; min-width:0 }
-.mcp-filters select { width:auto; min-width:135px }
-.mcp-pagination { display:flex; align-items:center; justify-content:flex-end; gap:12px; margin-top:12px; flex-wrap:wrap; font-size:12px }
 .pill.failed { background:var(--danger-soft); color:var(--danger) }
 .mcp-table { width: 100%; border-collapse: collapse; margin-top: 8px }
 .mcp-table th { font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border) }

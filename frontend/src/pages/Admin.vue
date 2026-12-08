@@ -5,6 +5,8 @@ import { useRouter, useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vu
 import { request } from '../api'
 import Navigation from '../components/Navigation.vue'
 import MCPAdmin from '../components/MCPAdmin.vue'
+import UiIcon from '../components/UiIcon.vue'
+import PaginationBar from '../components/PaginationBar.vue'
 import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
 import {setAssistantAccount} from '../globalAssistant'
@@ -173,7 +175,12 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
     </nav>
     <p v-if="message&&activeTab==='user-management'" role="status">{{ message }}</p>
     <section v-show="activeTab==='user-management'" id="user-management" class="card" role="tabpanel" aria-labelledby="admin-tab-user-management" tabindex="0"><div class="user-management-head"><h2>{{t('用户管理')}}</h2><button type="button" class="primary" @click="openUserDialog">{{t('添加用户')}}</button></div>
-      <form class="user-search" role="search" @submit.prevent="page=1;load()"><input v-model="keywords" :placeholder="t('搜索用户')" :aria-label="t('搜索用户')"><button type="submit">{{t('搜索')}}</button></form>
+      <form class="filter-bar" role="search" @submit.prevent="page=1;load()">
+        <label class="search-field"><UiIcon name="search"/><input v-model="keywords" type="search" :placeholder="t('搜索用户')" :aria-label="t('搜索用户')"></label>
+        <button type="submit" class="primary">{{t('搜索')}}</button>
+        <button type="button" class="filter-reset" :disabled="!keywords" @click="keywords='';page=1;load()">{{t('清除')}}</button>
+        <span class="filter-status">{{t('本页 {count} 项',{count:data.Users.length})}}</span>
+      </form>
       <table><thead><tr><th>{{t('用户名')}}</th><th>{{t('邮箱')}}</th><th>{{t('角色')}}</th><th>{{t('状态')}}</th><th>{{t('操作')}}</th></tr></thead><tbody>
         <tr v-for="u in data.Users" :key="u.UserId">
           <td>{{u.Username}}</td><td>{{u.Email}}<small v-if="u.Verified" class="email-state">{{t('邮箱已验证')}}</small><button v-else type="button" class="email-state email-link" :disabled="resendBusy||u.Flag==='D'||['queued','sending'].includes(verification[u.UserId]?.state)" :title="t('重发验证邮件')" @click="resendVerification(u)">{{t('邮箱未验证')}}</button>
@@ -185,7 +192,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
           <td><button @click="resetId=u.UserId;resetPwd=''">{{t('重置密码')}}</button></td>
         </tr>
       </tbody></table>
-      <div class="inline"><button :disabled="page===1" @click="page--;load()">{{t('上一页')}}</button><span>{{page}}</span><button :disabled="data.Users.length<20" @click="page++;load()">{{t('下一页')}}</button></div>
+      <PaginationBar class="user-pagination" :page="page" :has-next="data.Users.length>=20" :page-size="20" :label="t('用户分页')" @update:page="page=$event;load()"/>
       <div v-if="created" class="created-invitation" role="status">
         <p>{{created.username}} · {{created.email}}</p>
         <p v-if="created.state==='queued'||created.state==='sending'">{{t('验证邮件正在发送，请稍候。')}}</p>
@@ -237,9 +244,6 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
 .admin-sections{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--border)}
 .admin-sections button{border:0;border-bottom:3px solid transparent;border-radius:var(--radius-sm) var(--radius-sm) 0 0;padding:10px 18px;background:transparent;color:var(--text-muted)}
 .admin-sections button[aria-selected="true"]{border-bottom-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
-.user-search{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap}
-.user-search input{flex:1;width:0;min-width:0}
-.user-search button{flex:none;white-space:nowrap}
 .user-management-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}
 .user-management-head h2{margin:0}
 .new-user-dialog{border:0;box-shadow:var(--shadow-3)}

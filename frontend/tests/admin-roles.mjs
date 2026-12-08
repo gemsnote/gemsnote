@@ -65,7 +65,7 @@ try{
   await leavePrompt.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
   await expect(settingsTab).toHaveAttribute('aria-selected','true');await expect(mailHost).toHaveValue('unsaved.example.test')
   await usersTab.click();await leavePrompt.locator('button[type=submit]').click();await expect(page.locator('#site-settings')).not.toBeVisible()
-  const draftSearch=page.getByRole('search').getByRole('textbox');await draftSearch.fill('other');await draftSearch.press('Enter');await expect.poll(()=>searches.at(-1)?.keywords).toBe('other')
+  const draftSearch=page.getByRole('search').getByRole('searchbox');await draftSearch.fill('other');await draftSearch.press('Enter');await expect.poll(()=>searches.at(-1)?.keywords).toBe('other')
   await settingsTab.click();await leavePrompt.locator('button[type=submit]').click();await expect(mailHost).toHaveValue('unsaved.example.test');await mailHost.fill(originalHost)
   await usersTab.click();await usersTab.focus();await usersTab.press('ArrowRight')
   await expect(settingsTab).toBeFocused();await expect(settingsTab).toHaveAttribute('aria-selected','true')
@@ -74,7 +74,7 @@ try{
   const addUserAtTop=page.locator('.user-management-head').getByRole('button',{name:label('添加用户','Add user'),exact:true})
   await expect(addUserAtTop).toBeVisible();expect((await addUserAtTop.boundingBox()).y).toBeLessThan((await page.getByRole('search').boundingBox()).y)
   // The search action stays beside the input even on a narrow viewport.
-  const search=page.getByRole('search'),searchInput=search.getByRole('textbox'),searchButton=search.getByRole('button',{name:label('搜索','Search'),exact:true})
+  const search=page.getByRole('search'),searchInput=search.getByRole('searchbox'),searchButton=search.getByRole('button',{name:label('搜索','Search'),exact:true})
   for(const width of [1280,640]){
    await page.setViewportSize({width,height:900})
    const inputBox=await searchInput.boundingBox(),buttonBox=await searchButton.boundingBox()
