@@ -60,14 +60,31 @@ try {
   // Both must appear even though their metadata is fetched on different pages.
   outgoing.push('old-own')
   catalogue=Array.from({length:251},(_,i)=>i===4?own:{...own,NoteId:i===231?'old-own':`filler-${i}`,Title:i===231?'Older shared note':`Filler ${i}`})
-  await page.reload()
-  await expect(page.locator('.note-item')).toHaveCount(251)
   notePages.length=0
+  await page.reload()
+  const list=page.locator('.list-items')
+  await expect(list).toBeVisible()
+  // The list now loads 20 rows per batch; reaching the end pulls the next one.
+  for(let i=0;i<40&&!notePages.includes(3);i++){
+   await list.evaluate(el=>{el.scrollTop=el.scrollHeight})
+   await page.waitForTimeout(120)
+  }
+  expect(notePages.slice(0,3)).toEqual([1,2,3])
+  // Keep scrolling until the incremental window covers all buffered rows.
+  for(let i=0;i<40;i++){
+   const rows=Math.round(await list.evaluate(el=>el.scrollHeight/108))
+   if(rows>=251)break
+   await list.evaluate(el=>{el.scrollTop=el.scrollHeight})
+   await page.waitForTimeout(120)
+  }
+  expect(Math.round(await list.evaluate(el=>el.scrollHeight/108))).toBeGreaterThanOrEqual(251)
+  // The outgoing share fetched on page 3 (index 231) is reachable at the end.
+  await list.evaluate(el=>{el.scrollTop=el.scrollHeight})
+  await expect(page.getByText('Older shared note',{exact:true})).toBeVisible()
   await page.getByRole('button',{name:/Reader Alice/}).click()
   await expect(page.locator('.note-list h2')).toHaveText('Reader Alice')
   await expect(page.locator('.note-item')).toHaveCount(2)
   await expect(page.locator('.note-list')).toContainText('Older shared note')
-  expect(notePages).toEqual([1,2,3])
   catalogue=[own]
   await page.getByRole('button',{name:'Author shares',exact:true}).click()
   await expect(page.locator('.note-item')).toHaveCount(1)
