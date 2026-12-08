@@ -67,9 +67,11 @@ docker compose logs -f gemsnote
 
 Compose 会挂载 PostgreSQL 配置、初始化 SQL、`files/` 和 `public/upload/`，数据库持久化在 `data/`。启动前确认配置和 SQL 已存在且是普通文件。端口仅绑定宿主机 `127.0.0.1:9000`；远程访问应配置 HTTPS 反向代理。
 
-## 三、启用 gemsnote-worker 邮件任务
+## 三、配置 gemsnote-worker 后台任务
 
-创建新用户、验证或修改邮箱、找回密码需要 `gemsnote-worker`、Redis 和 SMTP。仅试用笔记功能时可暂不启用。
+`gemsnote-worker` 是必选的后台任务服务：创建用户、验证或修改邮箱、找回密码都依赖它，后续 AI 任务也由它执行。Docker Compose 会随栈启动 `redis` 和 `gemsnote-worker`；Release 包需要按下面的命令行单独常驻运行。
+
+邮件任务还需要在服务端或环境变量中配置 SMTP。
 
 **Release 部署**：准备可访问的 Redis，在 `conf/app.conf` 的全局配置段加入 `mail.redis_url=redis://127.0.0.1:6379/0` 并重启服务端。另开终端，在 Release 解压目录运行：
 
@@ -90,12 +92,12 @@ worker 已随 Release 包编译，无需 Go 或 Python；正式使用时应配�
 **GHCR Docker 部署**：在前述部署目录执行：
 
 ```bash
-docker compose --profile mail pull
-docker compose --profile mail up -d
-docker compose --profile mail logs --tail=100 gemsnote-worker redis
+docker compose pull
+docker compose up -d
+docker compose logs --tail=100 gemsnote-worker redis
 ```
 
-这会额外启动 `redis` 和 `gemsnote-worker`。worker 与服务端使用同一个 Gemsnote 镜像，通过不同入口启动。三个 Compose 文件的邮件服务均需显式启用 `mail` profile。
+`redis` 和 `gemsnote-worker` 与服务端一起启动，无需额外开关。worker 与服务端使用同一个 Gemsnote 镜像，通过不同入口启动。
 
 启动后，管理员进入 Web「头像 → 管理 → 站点与邮件」，填写实际站点 URL 和 SMTP 配置。SSL 开启通常使用 465 端口，关闭时使用 STARTTLS（通常为 587）。站点 URL 应是用户实际访问当前实例的地址。完整运行、升级和排错步骤见[后台任务服务](DEPLOYMENT.md#后台任务服务)。
 

@@ -48,7 +48,7 @@ GHCR 的 Gemsnote 镜像同时包含服务端与 Asynq 邮件 worker，分别使
 
 Dockerfile 同时编译服务端和 worker，运行镜像仅复制可执行文件与必要资源。`gemsnote` 服务使用 `/opt/gemsnote/docker-entry-server.sh`，`gemsnote-worker` 服务使用 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`；两者引用同一 GHCR 镜像和版本，不发布独立 worker 镜像。
 
-Release 中的 `run.sh` / `run.bat` 只启动服务端，worker 需另行运行；Docker 则通过 `--profile mail` 启用 worker 和 Redis。运行与升级见[后台任务服务部署](../DEPLOYMENT.md#后台任务服务)。发布前除基础检查外，应执行[worker 邮件回归](WORKER.md#worker-与账号回归测试)，确认包内包含目标平台的 worker、镜像入口可执行、队列发送及失败状态正常。
+Release 中的 `run.sh` / `run.bat` 只启动服务端，worker 需另行运行；Docker Compose 会同时启动 worker 和 Redis，两者都是必选服务。运行与升级见[后台任务服务部署](../DEPLOYMENT.md#后台任务服务)。发布前除基础检查外，应执行[worker 邮件回归](WORKER.md#worker-与账号回归测试)，确认包内包含目标平台的 worker、镜像入口可执行、队列发送及失败状态正常。
 
 AI 计划从 2.x 开始发布，1.x 发布版不支持 AI。开发中的 AI 复用包内同一个 worker 二进制，以 `-mode ai` 独立运行；不新增发布镜像或自动升级版本。构建包含 AI 的版本时，同时交付对应的 [AI 配置说明](AI.md)。源码测试使用仓库中的 `docker-compose.build.yml` 独立构建配置（不放入 Release 包），并运行 `GEMSNOTE_AI_E2E=1 python3 scripts/test-ai.py`。主密钥、模型凭据及私有 `.env.ai` 不得进入产物。AI 与邮件的启动配置不同，详见[AI 部署](../DEPLOYMENT.md#可选-ai-agent开发中)。
 

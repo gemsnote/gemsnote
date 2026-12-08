@@ -246,17 +246,17 @@ go test ./...
 
 ## 后台任务服务
 
-`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，默认邮件模式负责邮箱验证、更换邮箱和找回密码等任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。邮件模式下 Redis 保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。不启用邮件 worker 不影响笔记功能，但新用户无法收到验证邮件，邮箱修改和找回密码也无法发送邮件。开发中的 AI 模式需要单独的 worker 进程，见[可选 AI Agent](#可选-ai-agent开发中)。
+`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，默认邮件模式负责邮箱验证、更换邮箱和找回密码等任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。邮件模式下 Redis 保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。worker 是必选服务：它不运行时新用户收不到验证邮件，邮箱修改和找回密码也无法发送邮件。开发中的 AI 模式需要单独的 worker 进程，见[可选 AI Agent](#可选-ai-agent开发中)。
 
 ### Docker 启动 worker
 
-三个 Compose 文件都提供可选的 `mail` profile。使用 GHCR 镜像：
+两个 Compose 文件都会启动 `redis` 与 `gemsnote-worker`，不需要额外的 profile。使用 GHCR 镜像：
 
 ```bash
-docker compose --profile mail up -d
+docker compose up -d
 ```
 
-这会增加 `redis` 和 `gemsnote-worker` 两个服务。`gemsnote` 和 `gemsnote-worker` 使用同一个 `ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION}` 镜像，分别运行在独立容器中。默认入口 `/opt/gemsnote/docker-entry-server.sh` 启动 Go 服务端；worker 通过 Compose 覆盖入口为 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`，以非 root 用户启动 Asynq。两个容器都通过 `redis://redis:6379/0` 连接邮件队列。新版本发布前，本地测试使用源码 Compose：
+`redis` 和 `gemsnote-worker` 与服务端一起启动。`gemsnote` 和 `gemsnote-worker` 使用同一个 `ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION}` 镜像，分别运行在独立容器中。默认入口 `/opt/gemsnote/docker-entry-server.sh` 启动 Go 服务端；worker 通过 Compose 覆盖入口为 `/opt/gemsnote/docker-entry-gemsnote-worker.sh`，以非 root 用户启动 Asynq。两个容器都通过 `redis://redis:6379/0` 连接邮件队列。新版本发布前，本地测试使用源码 Compose：
 
 ```bash
 docker compose -f docker-compose.build.yml up -d --build
@@ -265,12 +265,12 @@ docker compose -f docker-compose.build.yml up -d --build
 Redis 不发布宿主机端口，任务队列使用独立的 `mail-redis-data` 卷持久化。排查发送失败：
 
 ```bash
-docker compose --profile mail logs --tail=100 gemsnote-worker redis
+docker compose logs --tail=100 gemsnote-worker redis
 ```
 
-源码部署时给这些命令加对应的 `-f` 参数。仅重建 Go 服务端镜像不会启动 Asynq，必须启用 `mail` profile。
+源码部署时给这些命令加对应的 `-f` 参数。仅重建 Go 服务端镜像不会启动 Asynq，必须保留 `gemsnote-worker` 服务。
 
-`mail` profile 在三个 Compose 文件中默认关闭。服务端和 worker 是两个独立容器，需同时使用同一版本镜像；worker 不挂载业务配置、附件或图片目录。其入口脚本以 UID 10001 运行，默认并发数为 2，Compose 停止宽限期为 45 秒。需要调整并发时，可为 `gemsnote-worker` 服务设置 `command: ["-concurrency", "4"]`。
+服务端和 worker 是两个独立容器，需同时使用同一版本镜像；worker 不挂载业务配置、附件或图片目录。其入口脚本以 UID 10001 运行，默认并发数为 2，Compose 停止宽限期为 45 秒。需要调整并发时，可为 `gemsnote-worker` 服务设置 `command: ["-concurrency", "4"]`。
 
 ### Release 和源码启动 worker
 
@@ -327,7 +327,7 @@ mail.redis_url=redis://127.0.0.1:6379/0
 | `mailAuthenticationFailed` | SMTP 用户名、密码或邮件服务商授权凭据。 |
 | `mailRecipientRejected` | 收件地址及服务商的收件人限制。 |
 | `mailDeliveryFailed` | SMTP 投递失败或中断后的结果不确定；检查日志后由用户手动重发。 |
-| 长时间排队或 `mailTaskExpired` | 是否启用了 `mail` profile、worker 是否运行并连接到同一 Redis、任务是否超过 10 分钟。 |
+| 长时间排队或 `mailTaskExpired` | `gemsnote-worker` 是否运行并连接到同一 Redis、任务是否超过 10 分钟。 |
 
 敏感任务内容最多保留 10 分钟，处理完成后删除；发送状态保留 24 小时。整个 SMTP 会话限时 30 秒。SMTP 失败不自动重发，Redis 基础设施错误最多重试 3 次；若进程中断后无法确认邮件是否已投递，将标记失败供用户手动重发，避免自动重复投递。每个账号发送验证邮件有 60 秒间隔限制。
 
@@ -344,9 +344,9 @@ docker compose -f docker-compose.build.yml down --remove-orphans
 docker compose -f docker-compose.build.yml up -d --build
 ```
 
-GHCR 部署使用 `docker compose --profile mail down --remove-orphans`，随后 `docker compose --profile mail pull` 和 `docker compose --profile mail up -d`。保持原来的项目名和部署目录，不要使用 `down -v`；服务名改为 `redis`，已有 `mail-redis-data` 卷名保留，避免丢失队列。此操作会短暂停止服务。
+GHCR 部署使用 `docker compose down --remove-orphans`，随后 `docker compose pull` 和 `docker compose up -d`。保持原来的项目名和部署目录，不要使用 `down -v`；服务名改为 `redis`，已有 `mail-redis-data` 卷名保留，避免丢失队列。此操作会短暂停止服务。
 
-此前的 `mail-worker` 服务现已改名为 `gemsnote-worker`，可执行文件统一为 `gemsnote-worker`，入口脚本为 `docker-entry-gemsnote-worker.sh`。已使用 Asynq 的实例只需更新部署配置、重新构建或拉取镜像，再执行 `docker compose --profile mail up -d --remove-orphans`（源码部署加对应 `-f` 和 `--build`）；这会移除旧服务容器。邮件队列、Redis 数据卷和 `GEMSNOTE_MAIL_REDIS_URL` 配置不变，未处理的 Asynq 任务可继续消费。Release 部署需同步更新系统服务中的程序路径。
+此前的 `mail-worker` 服务现已改名为 `gemsnote-worker`，可执行文件统一为 `gemsnote-worker`，入口脚本为 `docker-entry-gemsnote-worker.sh`。已使用 Asynq 的实例只需更新部署配置、重新构建或拉取镜像，再执行 `docker compose up -d --remove-orphans`（源码部署加对应 `-f` 和 `--build`）；这会移除旧服务容器。邮件队列、Redis 数据卷和 `GEMSNOTE_MAIL_REDIS_URL` 配置不变，未处理的 Asynq 任务可继续消费。Release 部署需同步更新系统服务中的程序路径。
 
 ## 可选 AI Agent（开发中）
 

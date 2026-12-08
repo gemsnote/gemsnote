@@ -35,6 +35,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - 127.0.0.1:9000:9000
     volumes:
@@ -50,7 +52,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    profiles: [mail]
     restart: unless-stopped
     command: [redis-server, --appendonly, "yes"]
     volumes:
@@ -62,7 +63,6 @@ services:
       retries: 10
 
   gemsnote-worker:
-    profiles: [mail]
     stop_grace_period: 45s
     entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
     image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.0}

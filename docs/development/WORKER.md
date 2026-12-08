@@ -49,7 +49,7 @@ MAIL_TEST_IMAGE=gemsnote:mail-test MAIL_TEST_VENV=/tmp/gemsnote-mail-test-venv b
 
 ## 源码构建的统一 worker
 
-`docker-compose.build.yml` 默认启动 Redis、服务端和统一 worker，无需 profile。`gemsnote-worker -mode all -concurrency 2` 在一个进程内运行邮件与 AI，各自保持独立队列和并发池（每类 2 个槽）。任一处理器失败会取消并等待另一个退出，进程统一响应终止信号。`mail` 和 `ai` 单独模式仍可用于独立部署。运行配置要求在挂载的 app.conf 中提供 AI 密钥，AI 功能计划从 2.x 开始发布。
+`docker-compose.yml` 与 `docker-compose.build.yml` 都默认启动 Redis、服务端和统一 worker，不再使用 Compose profile。`gemsnote-worker -mode all -concurrency 2` 在一个进程内运行邮件与 AI，各自保持独立队列和并发池（每类 2 个槽）。任一处理器失败会取消并等待另一个退出，进程统一响应终止信号。`mail` 和 `ai` 单独模式仍可用于独立部署。运行配置要求在挂载的 app.conf 中提供 AI 密钥，AI 功能计划从 2.x 开始发布。
 
 统一本地运行通过 `GEMSNOTE_CONFIG` 覆盖默认的 `conf/app.conf-docker` 挂载路径，服务端和 worker 使用同一文件；构建仍用 `app.conf-default`。worker 使用 `-config <path> -run-mode prod` 解析文件，不启动 Web 或执行迁移。AI 配置为 `ai.enabled/keys/active_key/origins/private_origins/attachment_origins/limits`；连接配置为 `db.url`（或 db.host 等字段）与 `mail.redis_url`。
 
