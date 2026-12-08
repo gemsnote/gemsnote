@@ -71,6 +71,8 @@ try{
   await expect(settingsTab).toBeFocused();await expect(settingsTab).toHaveAttribute('aria-selected','true')
   await settingsTab.press('End');await expect(mcpTab).toBeFocused();await expect(mcpTab).toHaveAttribute('aria-selected','true')
   await mcpTab.press('Home');await expect(usersTab).toBeFocused();await expect(page.getByRole('tabpanel')).toHaveCount(1)
+  const addUserAtTop=page.locator('.user-management-head').getByRole('button',{name:label('添加用户','Add user'),exact:true})
+  await expect(addUserAtTop).toBeVisible();expect((await addUserAtTop.boundingBox()).y).toBeLessThan((await page.getByRole('search').boundingBox()).y)
   // The search action stays beside the input even on a narrow viewport.
   const search=page.getByRole('search'),searchInput=search.getByRole('textbox'),searchButton=search.getByRole('button',{name:label('搜索','Search'),exact:true})
   for(const width of [1280,640]){

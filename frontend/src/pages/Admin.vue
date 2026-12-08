@@ -172,7 +172,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
       <button v-for="(tab,index) in adminTabs" :id="`admin-tab-${tab.id}`" :key="tab.id" type="button" role="tab" :aria-selected="activeTab===tab.id" :aria-controls="tab.id" :tabindex="activeTab===tab.id?0:-1" @click="selectTab(tab.id)" @keydown="tabKeydown($event,index)">{{t(tab.label)}}</button>
     </nav>
     <p v-if="message&&activeTab==='user-management'" role="status">{{ message }}</p>
-    <section v-show="activeTab==='user-management'" id="user-management" class="card" role="tabpanel" aria-labelledby="admin-tab-user-management" tabindex="0"><h2>{{t('用户管理')}}</h2>
+    <section v-show="activeTab==='user-management'" id="user-management" class="card" role="tabpanel" aria-labelledby="admin-tab-user-management" tabindex="0"><div class="user-management-head"><h2>{{t('用户管理')}}</h2><button type="button" class="primary" @click="openUserDialog">{{t('添加用户')}}</button></div>
       <form class="user-search" role="search" @submit.prevent="page=1;load()"><input v-model="keywords" :placeholder="t('搜索用户')" :aria-label="t('搜索用户')"><button type="submit">{{t('搜索')}}</button></form>
       <table><thead><tr><th>{{t('用户名')}}</th><th>{{t('邮箱')}}</th><th>{{t('角色')}}</th><th>{{t('状态')}}</th><th>{{t('操作')}}</th></tr></thead><tbody>
         <tr v-for="u in data.Users" :key="u.UserId">
@@ -186,7 +186,6 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
         </tr>
       </tbody></table>
       <div class="inline"><button :disabled="page===1" @click="page--;load()">{{t('上一页')}}</button><span>{{page}}</span><button :disabled="data.Users.length<20" @click="page++;load()">{{t('下一页')}}</button></div>
-      <div class="user-list-actions"><button type="button" @click="openUserDialog">{{t('添加用户')}}</button></div>
       <div v-if="created" class="created-invitation" role="status">
         <p>{{created.username}} · {{created.email}}</p>
         <p v-if="created.state==='queued'||created.state==='sending'">{{t('验证邮件正在发送，请稍候。')}}</p>
@@ -241,7 +240,8 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
 .user-search{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap}
 .user-search input{flex:1;width:0;min-width:0}
 .user-search button{flex:none;white-space:nowrap}
-.user-list-actions{margin-top:16px}
+.user-management-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.user-management-head h2{margin:0}
 .new-user-dialog{border:0;box-shadow:var(--shadow-3)}
 .new-user-dialog::backdrop{background:var(--backdrop)}
 .dialog-actions,.mcp-setup-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:18px}

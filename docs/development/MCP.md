@@ -136,3 +136,5 @@ Mobile 的功能及验证说明见 [Mobile MCP](https://github.com/gemsnote/gems
 预检接口为 `POST /api2/admin/mcp/services/preview`，请求是服务配置，个人服务额外使用 `previewCredential`。成功返回 `Tools` 和 `TestToken`，保存配置时通过 `testToken` 回传证明。服务端拒绝没有有效测试依据的启用请求（`mcpTestRequired`）。保存或关闭表单会清理临时凭据；测试不调用业务工具。删除服务在配置弹窗内再次确认，并级联移除用户连接和工具策略。
 
 工具 schema 的正则使用有界 RE2 引擎；JSON Schema/ECMAScript 中合法的转义斜线 `\/` 在编译时兼容转换，不改写保存的 schema 或 schemaDigest。字符类按匹配指令及范围存储成本估算，避免正常时区表达式因范围重复计费被误拒绝；正则长度、展开成本和参数验证工作量限制继续生效。
+
+管理端服务列表支持按名称、说明或地址即时搜索，类型（公共／个人）、认证（无认证／Bearer／Header）和状态（待测试／启用／停用／测试失败）筛选可组合使用。列表在前端筛选已有管理员列表，每页固定 20 行，切换筛选回到第一页；删除最后一页唯一项时回到上一有效页。“重置筛选”清空搜索和筛选条件。
