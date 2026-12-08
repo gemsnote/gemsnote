@@ -1,6 +1,6 @@
 # 安装和部署指南
 
-当前服务端使用 PostgreSQL。数据库中的附件记录不包含文件实体，备份和恢复时也要保留 `files/`。开发中的 AI 扩展由后续版本发布。
+当前服务端使用 PostgreSQL。数据库中的附件记录不包含文件实体，备份和恢复时也要保留 `files/`。AI 助手自 2.x 起内置，配置见 [AI Agent](#ai-agent)。
 
 ## 容器日志
 
@@ -246,7 +246,7 @@ go test ./...
 
 ## 后台任务服务
 
-`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，默认邮件模式负责邮箱验证、更换邮箱和找回密码等任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。邮件模式下 Redis 保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。worker 是必选服务：它不运行时新用户收不到验证邮件，邮箱修改和找回密码也无法发送邮件。开发中的 AI 模式需要单独的 worker 进程，见[可选 AI Agent](#可选-ai-agent开发中)。
+`gemsnote-worker` 是使用 Asynq 的独立 Go 后台进程，默认邮件模式负责邮箱验证、更换邮箱和找回密码等任务。服务端负责校验、渲染模板并入队，worker 通过 SMTP 投递。邮件模式下 Redis 保存任务队列和发送状态，笔记及用户数据仍在业务数据库中。worker 是必选服务：它不运行时新用户收不到验证邮件，邮箱修改和找回密码也无法发送邮件。AI 任务由同一个 worker 二进制处理（容器内 `-mode all`，独立部署可用 `-mode ai`），见 [AI Agent](#ai-agent)。
 
 ### Docker 启动 worker
 
@@ -333,11 +333,9 @@ mail.redis_url=redis://127.0.0.1:6379/0
 
 管理员创建账号成功但邮件发送失败时，不要重复创建用户。修复配置后，在用户管理点击“邮箱未验证”确认重发，或让用户使用登录页的“找回密码”。邮件已被 SMTP 接受仍可能进入垃圾邮件或发生后续退信。
 
-### 从旧任务服务升级
+### 从旧服务名升级
 
-Asynq 与 Celery 的任务协议不兼容。先暂停创建账号、发送验证邮件等入队操作，保持旧 worker 运行直至旧任务处理完成，再同时升级服务端和 worker；不要混用新旧版本。无法处理的旧任务不会自动转入新队列，升级后通过页面重新发送。
-
-切换时停止旧 Compose 项目，避免旧 `mail-redis` 与新 `redis` 同时使用同一个数据卷。以下以源码 PostgreSQL 部署为例：
+服务端和 worker 使用同一版本，升级时一起更新，不要混用新旧版本。旧的 `mail-redis` 数据卷与新 `redis` 卷不能同时挂载，切换时先停止旧 Compose 项目。以下以源码 PostgreSQL 部署为例：
 
 ```bash
 docker compose -f docker-compose.build.yml down --remove-orphans
@@ -348,13 +346,13 @@ GHCR 部署使用 `docker compose down --remove-orphans`，随后 `docker compos
 
 此前的 `mail-worker` 服务现已改名为 `gemsnote-worker`，可执行文件统一为 `gemsnote-worker`，入口脚本为 `docker-entry-gemsnote-worker.sh`。已使用 Asynq 的实例只需更新部署配置、重新构建或拉取镜像，再执行 `docker compose up -d --remove-orphans`（源码部署加对应 `-f` 和 `--build`）；这会移除旧服务容器。邮件队列、Redis 数据卷和 `GEMSNOTE_MAIL_REDIS_URL` 配置不变，未处理的 Asynq 任务可继续消费。Release 部署需同步更新系统服务中的程序路径。
 
-## 可选 AI Agent（开发中）
+## AI Agent
 
-Web 当前使用客户端 Agent 和服务端 LLM 代理，需要 PostgreSQL、Redis 与下述 AI 加密和模型地址配置。Web 模型代理直接处理请求。AI Worker 继续处理当前 Desktop/Mobile 的旧任务流程，配置和架构见 [客户端 Agent](development/AI_CLIENT_HARNESS.md)。
+AI 助手是 2.x 的内置功能，包含在发布镜像与 Release 包中，不再是可选组件或开发分支。Web、Desktop 和 Mobile 均使用客户端 Agent harness，模型请求经服务端 LLM 代理转发；需要 PostgreSQL、Redis 与下述加密和模型地址配置。
 
-AI 计划在 2.x 及以后版本发布，1.x 发布镜像不包含以下功能。当前测试应从包含 AI 实现的源码构建镜像/Release；未来发布版本由维护者指定。发布镜像的普通部署默认关闭 AI；源码构建测试配置默认启用 AI。
+Release 镜像默认关闭 AI（`conf/app.conf-default` 里 `ai.enabled=false`），源码 Compose 模板默认开启（`conf/app.conf-docker` 里 `ai.enabled=true`）。启用前须配置主密钥与模型出站白名单，并在账号的「AI 模型配置」中添加模型；未配置模型时助手入口不可用。架构与授权规则见 [客户端 Agent](development/AI_CLIENT_HARNESS.md)。
 
-Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和 AI 模型任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
+Web 进程负责鉴权、配置管理、事件订阅和用户批准后的事务保存；统一 `gemsnote-worker -mode all` 进程负责邮件投递和其余后台任务，读取与 Web 相同的 app.conf。worker 无需挂载笔记文件目录。也可保留 mail 或 ai 单独模式部署。
 
 开发中的复制/移动业务实现由 Web 执行，当前仍未向客户端开放。文件复制要求 Web 可写 `files`，文件系统允许同目录硬链接发布；不支持时返回复制失败，不覆盖已有文件。多个 Web 副本须共用同一份笔记文件存储。AI worker 不参与文件读写，无需增加文件卷或文件权限。
 
@@ -395,9 +393,9 @@ GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.buil
 
 `docker-compose.build.yml` 默认启动 PostgreSQL、Redis、服务端和统一 `gemsnote-worker`，不使用 profile。worker 使用 `-config conf/app.conf -mode all -concurrency 2`，邮件和 AI 各有独立队列及 2 个处理槽。终止时等待两类任务收尾；任一处理器失败会取消另一处理器并退出，供容器重启。worker 只解析配置，不执行 Web 启动或数据库迁移。
 
-本地镜像标签由 `GEMSNOTE_VERSION` 指定，默认 `2.0.0`，应与 `app/version/VERSION` 一致；镜像版本标签也使用同一值。AI 从 2.x 开始提供，已发布的 1.x 镜像不包含本次 AI 实现。现有环境变量覆盖仍为原生部署和测试保留，本地 Compose 无需传递应用配置环境变量。
+本地镜像标签由 `GEMSNOTE_VERSION` 指定，默认 `2.0.0`，应与 `app/version/VERSION` 一致；镜像版本标签也使用同一值。AI 自 2.x 起内置在镜像中。现有环境变量覆盖仍为原生部署和测试保留，本地 Compose 无需传递应用配置环境变量。
 
-构建测试会自动执行数据库迁移，即使 AI 关闭也可能新增 AI 表与迁移记录。请在独立目录使用独立数据库和文件存储测试；不要让旧发布实例与新版构建共用 `./data`。关闭 AI 不会撤销迁移。2.x 镜像中的 AI 默认关闭，启用前须按 [AI 配置](development/AI.md)设置主密钥、模型出站白名单及 Redis。
+构建测试会自动执行数据库迁移，即使 AI 关闭也可能新增 AI 表与迁移记录。请在独立目录使用独立数据库和文件存储测试；不要让旧发布实例与新版构建共用 `./data`。关闭 AI 不会撤销迁移。Release 镜像中的 AI 默认关闭，启用前须按 [AI 配置](development/AI.md)设置主密钥、模型出站白名单及 Redis。
 
 ### Release / 原生进程
 

@@ -1,4 +1,4 @@
-# AI Agent（开发中）
+# AI Agent
 
 Web、Desktop 和 Mobile 已统一使用客户端 Agent harness，模型请求通过单轮 LLM 代理。当前架构、授权规则及工具见[客户端 AI Agent](AI_CLIENT_HARNESS.md)。旧助手界面已移除；下文任务队列与服务端提案接口仅为仍保留的后端合同说明，当前三端界面不使用它们。
 

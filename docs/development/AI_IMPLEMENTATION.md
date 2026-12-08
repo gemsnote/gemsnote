@@ -47,7 +47,7 @@ Web 面板改为分隔线和 X、回车发送、Alt+回车换行，模型与三�
 - `internal/ai/profile_limits.go`：当前客户端代理从账号的模型配置读取可选额度，0 不设置限额；不读取部署级 ai.limits。`internal/ai/compaction.go` 自动压缩超长上下文。`internal/ai/limits.go` 仅保留历史服务端任务 API 的内部约束，当前助手不使用该执行链。
 - `ai-event-cleanup` 迁移及 SQL 删除 outbox：清空会话时原子记录待删除事件，worker 可重试清理 Redis；删除标记阻止迟到的输出重建流。
 - SSE 独立于 Revel 缓冲压缩，持续检查原始令牌和笔记访问权；AI 始终拒绝 URL token，跨实例限制每账户 8 个订阅，慢连接受写超时控制。
-- 已补 [AI OpenAPI](AI_OPENAPI.yaml)、[部署说明](../DEPLOYMENT.md#可选-ai-agent开发中) 和 `docker-compose.build.yml` 独立源码构建配置；Release 包仅带发布镜像基础 Compose 文件，CI 和新发布提交接入隔离 HTTP 测试。
+- 已补 [AI OpenAPI](AI_OPENAPI.yaml)、[部署说明](../DEPLOYMENT.md#ai-agent) 和 `docker-compose.build.yml` 独立源码构建配置；Release 包仅带发布镜像基础 Compose 文件，CI 和新发布提交接入隔离 HTTP 测试。
 - `ai-context-scope` 迁移、`internal/ai/scope.go` 与 `context_tools.go`：会话固定本人笔记本授权，默认仅当前笔记；新增完整分页笔记本列表、授权搜索（多标签 AND）、只读分段读取，正文权限单独控制。引用首次 USN 固定，分段、下一次模型请求、结果及批准不能混用变化后的版本。
 - 三端新增显式授权选择（最多 10 个本人服务端笔记本，不自动包含子级），变更范围创建新会话；Desktop bridge/Flutter 路径白名单同步接入，未上传内容不冒充服务端搜索结果。工具执行状态采用当前界面语言显示。
 - Session 列表标识活动任务并优先返回待确认会话。三端重开后恢复原模型/原授权范围，显示正文权限，不自动启动请求；已有待确认提案时，新任务在付费请求前被拒绝，防止遗留提案被隐藏。
