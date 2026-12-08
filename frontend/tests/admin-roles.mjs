@@ -52,6 +52,25 @@ try{
   })
   await page.goto(base+'/admin')
   const label=(zh,en)=>language==='zh-CN'?zh:en
+  const usersTab=page.getByRole('tab',{name:label('用户管理','User management'),exact:true})
+  const settingsTab=page.getByRole('tab',{name:label('站点与邮件','Site and email'),exact:true})
+  const mcpTab=page.getByRole('tab',{name:label('MCP 服务','MCP services'),exact:true})
+  await expect(usersTab).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('tabpanel')).toHaveCount(1)
+  await settingsTab.click();await expect(page).toHaveURL(/#site-settings$/)
+  const mailHost=page.getByLabel(label('邮件服务器','Mail server'),{exact:true}),originalHost=await mailHost.inputValue()
+  await mailHost.fill('unsaved.example.test')
+  const leavePrompt=page.locator('.app-dialog')
+  await usersTab.click();await expect(leavePrompt).toBeVisible()
+  await leavePrompt.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
+  await expect(settingsTab).toHaveAttribute('aria-selected','true');await expect(mailHost).toHaveValue('unsaved.example.test')
+  await usersTab.click();await leavePrompt.locator('button[type=submit]').click();await expect(page.locator('#site-settings')).not.toBeVisible()
+  const draftSearch=page.getByRole('search').getByRole('textbox');await draftSearch.fill('other');await draftSearch.press('Enter');await expect.poll(()=>searches.at(-1)?.keywords).toBe('other')
+  await settingsTab.click();await leavePrompt.locator('button[type=submit]').click();await expect(mailHost).toHaveValue('unsaved.example.test');await mailHost.fill(originalHost)
+  await usersTab.click();await usersTab.focus();await usersTab.press('ArrowRight')
+  await expect(settingsTab).toBeFocused();await expect(settingsTab).toHaveAttribute('aria-selected','true')
+  await settingsTab.press('End');await expect(mcpTab).toBeFocused();await expect(mcpTab).toHaveAttribute('aria-selected','true')
+  await mcpTab.press('Home');await expect(usersTab).toBeFocused();await expect(page.getByRole('tabpanel')).toHaveCount(1)
   // The search action stays beside the input even on a narrow viewport.
   const search=page.getByRole('search'),searchInput=search.getByRole('textbox'),searchButton=search.getByRole('button',{name:label('搜索','Search'),exact:true})
   for(const width of [1280,640]){
@@ -64,7 +83,7 @@ try{
   await searchInput.fill('other');await searchButton.click();await expect.poll(()=>searches.at(-1)?.keywords).toBe('other')
   await searchInput.fill('');await searchInput.press('Enter');await expect.poll(()=>searches.at(-1)?.keywords).toBe('')
   // Unconfigured MCP remains discoverable without issuing rejected admin requests.
-  await page.getByRole('navigation',{name:label('管理页面导航','Administration sections')}).getByRole('link',{name:label('MCP 服务','MCP services'),exact:true}).click()
+  await page.getByRole('tablist',{name:label('管理页面导航','Administration sections')}).getByRole('tab',{name:label('MCP 服务','MCP services'),exact:true}).click()
   const mcp=page.locator('#mcp-settings')
   await expect(mcp.getByRole('status')).toContainText(label('MCP 服务端配置尚未就绪','The MCP server configuration is not ready'))
   await expect(mcp).toContainText(label('MCP 默认启用','MCP is enabled by default'))
@@ -73,6 +92,7 @@ try{
   await expect(mcp.getByRole('button')).toBeEnabled();expect(mcpReads).toBe(0)
   mcpReady=true;await mcp.getByRole('button',{name:label('重新检查','Check again'),exact:true}).click()
   await expect(mcp.getByRole('button',{name:label('添加服务','Add service'),exact:true})).toBeVisible();expect(mcpReads).toBe(1)
+  await page.getByRole('tab',{name:label('用户管理','User management'),exact:true}).click()
   const self=page.getByRole('row').filter({hasText:'current-admin'})
   await expect(self.getByRole('combobox')).toBeDisabled()
   await expect(self.getByRole('combobox')).toHaveValue('admin')
@@ -132,6 +152,7 @@ try{
   await expect(dialog).not.toBeVisible()
   await expect(page.getByText(label('验证邮件已发送，请用户点击链接验证邮箱并设置密码。','Verification email sent. Ask the user to verify their email and set a password using the link.'),{exact:true})).toBeVisible()
   expect(createCount).toBe(2)
+  await page.getByRole('tab',{name:label('站点与邮件','Site and email'),exact:true}).click()
   const settings=page.locator('form').filter({has:page.getByLabel(label('邮件服务器','Mail server'),{exact:true})})
   await settings.getByLabel(label('邮件密码','Mail password'),{exact:true}).fill('temporary-test-password')
   await settings.getByRole('button',{name:label('保存设置','Save settings'),exact:true}).click()
@@ -140,6 +161,9 @@ try{
   await expect.poll(()=>typeof releaseSave).toBe('function');releaseSave();releaseSave=undefined
   await expect(settings.getByRole('status')).toHaveText(label('设置已保存','Settings saved'))
   await expect(settings.getByLabel(label('邮件密码','Mail password'),{exact:true})).toHaveValue('')
+  expect(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented})).toBe(false)
+  await usersTab.click();await expect(usersTab).toHaveAttribute('aria-selected','true');await expect(leavePrompt).not.toBeVisible()
+  await settingsTab.click()
   failSettings=true
   await settings.getByLabel(label('邮件服务器','Mail server'),{exact:true}).fill('smtp.example.test')
   await expect(settings.getByRole('status')).toHaveCount(0)
@@ -147,6 +171,10 @@ try{
   await expect.poll(()=>typeof releaseSave).toBe('function');releaseSave();releaseSave=undefined
   await expect(settings.getByRole('alert')).toContainText(label('设置保存失败','Could not save settings'))
   await expect(settings.getByRole('button',{name:label('保存设置','Save settings'),exact:true})).toBeEnabled()
+  await page.locator('.settings-back').click();await expect(leavePrompt).toBeVisible()
+  await leavePrompt.getByRole('button',{name:label('取消','Cancel'),exact:true}).click()
+  await expect(page).toHaveURL(/admin#site-settings$/)
+  expect(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented})).toBe(true)
   // A logged-in administrator opening another account's invitation must still
   // reach setup, rather than being redirected to their own notebook page.
   let resetRequests=0
@@ -155,6 +183,7 @@ try{
    expect(route.request().postDataJSON()).toMatchObject({token:'setup-proof',pwd:'New-user-pass12!'})
    resetRequests++;return route.fulfill({json:{Ok:true}})
   })
+  page.once('dialog',dialog=>dialog.accept())
   await page.goto(base+'/user/activeEmail?token=email-proof')
   await expect(page).toHaveURL(/findPassword\/setup-proof\?setup=1/)
   await expect(page.getByRole('heading',{name:label('设置密码','Set password'),exact:true})).toBeVisible()

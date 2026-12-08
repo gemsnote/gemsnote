@@ -10,6 +10,8 @@ const translations: Record<string, string> = {
  'AI 助手':'AI assistant',
  'MCP 服务':'MCP services',
  '管理页面导航':'Administration sections',
+ '有未保存的更改，仍要切换标签吗？更改会暂时保留。':'There are unsaved changes. Switch tabs anyway? Your edits will be kept for now.',
+ '有未保存的更改，离开后将丢失。确定离开吗？':'There are unsaved changes that will be lost when you leave. Leave anyway?',
  'MCP 服务端配置尚未就绪。':'The MCP server configuration is not ready.',
  'MCP 默认启用。请配置加密主密钥、PostgreSQL 和 Redis，重启服务后重新检查。服务地址由管理员直接配置。':'MCP is enabled by default. Configure encryption keys, PostgreSQL and Redis, restart the server, then check again. Service addresses are configured directly by administrators.',
  '查看 MCP 部署配置':'MCP deployment instructions',

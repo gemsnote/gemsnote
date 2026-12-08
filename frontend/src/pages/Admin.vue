@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {errorMessage} from '../errors'
-import { ref, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRouter, useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { request } from '../api'
 import Navigation from '../components/Navigation.vue'
 import MCPAdmin from '../components/MCPAdmin.vue'
@@ -9,6 +9,28 @@ import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
 import {setAssistantAccount} from '../globalAssistant'
 
+const mcpAdmin=ref<InstanceType<typeof MCPAdmin>>()
+function settingsSignature(settings:any){return JSON.stringify(Object.entries(settings||{}).filter(([,value])=>value!==''&&value!==undefined&&value!==null).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,String(value)]))}
+const settingsSnapshot=ref('')
+const settingsDirty=computed(()=>settingsSnapshot.value!==''&&settingsSignature(data.value.Settings)!==settingsSnapshot.value)
+const hasUnsavedChanges=computed(()=>settingsDirty.value||!!mcpAdmin.value?.hasUnsavedChanges||!!(newUserOpen.value&&(username.value||email.value))||!!(resetId.value&&resetPwd.value))
+let navigationPrompt:Promise<boolean>|undefined
+function confirmNavigation(switching:boolean):Promise<boolean>{
+ if(!hasUnsavedChanges.value)return Promise.resolve(true)
+ if(navigationPrompt)return navigationPrompt
+ const text=t(switching?'有未保存的更改，仍要切换标签吗？更改会暂时保留。':'有未保存的更改，离开后将丢失。确定离开吗？')
+ const inline=mcpAdmin.value?.confirmNavigation(text)
+ navigationPrompt=(inline||confirmAction(text)).finally(()=>{navigationPrompt=undefined})
+ return navigationPrompt
+}
+onBeforeRouteLeave(()=>confirmNavigation(false))
+onBeforeRouteUpdate((to,from)=>{
+ const tab=(hash:string)=>adminTabs.find(item=>`#${item.id}`===hash)?.id||'user-management'
+ return tab(to.hash)!==tab(from.hash)?confirmNavigation(true):true
+})
+function beforeUnload(event:BeforeUnloadEvent){if(hasUnsavedChanges.value){event.preventDefault();event.returnValue=''}}
+onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
+onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
 const roleBusy=ref(false)
 const mcpConfigured=ref(false),mcpChecking=ref(false),mcpError=ref('')
 async function checkMCP(){
@@ -18,6 +40,22 @@ async function checkMCP(){
 }
 const data = ref<any>({ Users: [], Settings: {} })
 const router = useRouter()
+const route = useRoute()
+const adminTabs=[{id:'user-management',label:'用户管理'},{id:'site-settings',label:'站点与邮件'},{id:'mcp-settings',label:'MCP 服务'}] as const
+const activeTab=computed(()=>adminTabs.find(tab=>`#${tab.id}`===route.hash)?.id||'user-management')
+function selectTab(id:string){return router.replace({hash:`#${id}`})}
+async function tabKeydown(event:KeyboardEvent,index:number){
+ let target=index
+ if(event.key==='ArrowRight')target=(index+1)%adminTabs.length
+ else if(event.key==='ArrowLeft')target=(index+adminTabs.length-1)%adminTabs.length
+ else if(event.key==='Home')target=0
+ else if(event.key==='End')target=adminTabs.length-1
+ else return
+ event.preventDefault()
+ await selectTab(adminTabs[target].id)
+ await nextTick()
+ document.getElementById(`admin-tab-${activeTab.value}`)?.focus()
+}
 const user = ref<any>({})
 const message = ref(''), keywords = ref(''), page = ref(1)
 const username = ref(''), email = ref(''), resetId = ref(''), resetPwd = ref('')
@@ -56,15 +94,16 @@ async function saveSettings(){
  try{
   await request('/web/adminSettings',{...data.value.Settings})
   data.value.Settings.emailPassword=''
+  settingsSnapshot.value=settingsSignature(data.value.Settings)
   settingsResult.value='设置已保存'
  }catch(error){settingsError.value=errorMessage(error)}
  finally{settingsSaving.value=false}
 }
 
 const creating = ref(false), createError=ref('')
-const newUserDialog=ref<HTMLDialogElement>()
-function openUserDialog(){username.value='';email.value='';createError.value='';newUserDialog.value?.showModal()}
-function closeUserDialog(){if(creating.value)return;newUserDialog.value?.close();username.value='';email.value='';createError.value=''}
+const newUserDialog=ref<HTMLDialogElement>(),newUserOpen=ref(false)
+function openUserDialog(){username.value='';email.value='';createError.value='';newUserOpen.value=true;newUserDialog.value?.showModal()}
+function closeUserDialog(){if(creating.value)return;newUserDialog.value?.close();newUserOpen.value=false;username.value='';email.value='';createError.value=''}
 const created = ref<{username:string;email:string;userId:string;taskId:string;state:string;error:string}|null>(null)
 let mailTimer:ReturnType<typeof setTimeout>|undefined
 const mailAbort=new AbortController()
@@ -88,7 +127,7 @@ async function createUser() {
   const result=await request('/web/adminRegister',{username:name,email:address})
   clearTimeout(mailTimer)
   created.value={username:name,email:address,userId:result.UserId,taskId:result.TaskId,state:result.MailError?'failed':'queued',error:result.MailError?errorMessage(result.MailError):''}
-  username.value='';email.value='';newUserDialog.value?.close()
+  username.value='';email.value='';newUserDialog.value?.close();newUserOpen.value=false
   message.value=t('用户已创建，请用户通过验证邮件设置密码。')
   if(result.TaskId)mailTimer=setTimeout(checkInvitation,1000)
   await load()
@@ -97,11 +136,11 @@ async function createUser() {
 }
 
 async function load() {
-  try { data.value = await request('/web/adminData', { keywords: keywords.value, page: page.value }) }
+  try {const result=await request('/web/adminData', { keywords: keywords.value, page: page.value });if(settingsDirty.value)result.Settings=data.value.Settings;else settingsSnapshot.value=settingsSignature(result.Settings);data.value=result}
   catch (error) { message.value = errorMessage(error) }
 }
 async function action(path: string, params: any) {
-  try { await request(path, params); message.value = t('操作成功'); await load() }
+  try { await request(path, params);if(path==='/web/adminResetPwd'){resetPwd.value='';resetId.value=''} message.value = t('操作成功'); await load() }
   catch (error) { message.value = errorMessage(error) }
 }
 async function setRole(target:any,event:Event){
@@ -129,9 +168,11 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
 <template>
   <div class="shell settings-shell"><Navigation admin :user="user" back-only/><main class="settings">
     <h1>{{t('系统管理')}}</h1>
-    <nav class="admin-sections" :aria-label="t('管理页面导航')"><a href="#user-management">{{t('用户管理')}}</a><a href="#site-settings">{{t('站点与邮件')}}</a><a href="#mcp-settings">{{t('MCP 服务')}}</a></nav>
-    <p role="status">{{ message }}</p>
-    <section id="user-management" class="card"><h2>{{t('用户管理')}}</h2>
+    <nav class="admin-sections" role="tablist" :aria-label="t('管理页面导航')">
+      <button v-for="(tab,index) in adminTabs" :id="`admin-tab-${tab.id}`" :key="tab.id" type="button" role="tab" :aria-selected="activeTab===tab.id" :aria-controls="tab.id" :tabindex="activeTab===tab.id?0:-1" @click="selectTab(tab.id)" @keydown="tabKeydown($event,index)">{{t(tab.label)}}</button>
+    </nav>
+    <p v-if="message&&activeTab==='user-management'" role="status">{{ message }}</p>
+    <section v-show="activeTab==='user-management'" id="user-management" class="card" role="tabpanel" aria-labelledby="admin-tab-user-management" tabindex="0"><h2>{{t('用户管理')}}</h2>
       <form class="user-search" role="search" @submit.prevent="page=1;load()"><input v-model="keywords" :placeholder="t('搜索用户')" :aria-label="t('搜索用户')"><button type="submit">{{t('搜索')}}</button></form>
       <table><thead><tr><th>{{t('用户名')}}</th><th>{{t('邮箱')}}</th><th>{{t('角色')}}</th><th>{{t('状态')}}</th><th>{{t('操作')}}</th></tr></thead><tbody>
         <tr v-for="u in data.Users" :key="u.UserId">
@@ -141,7 +182,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
           <td><button type="button" class="status-toggle" :class="u.Flag==='D'?'is-disabled':'is-available'" :disabled="roleBusy||u.UserId===user.UserId" :aria-label="t(u.Flag==='D'?'启用用户':'禁用用户')" :title="u.UserId===user.UserId?t('不能禁用自己的账号'):`${t(u.Flag==='D'?'已禁用':'可用')} · ${t(u.Flag==='D'?'启用用户':'禁用用户')}`" @click="setFlag(u)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-if="u.Flag==='D'" d="m6 6 12 12M18 6 6 18"/><path v-else d="m4 12 5 5L20 6"/></svg>
           </button></td>
-          <td><button @click="resetId=u.UserId">{{t('重置密码')}}</button></td>
+          <td><button @click="resetId=u.UserId;resetPwd=''">{{t('重置密码')}}</button></td>
         </tr>
       </tbody></table>
       <div class="inline"><button :disabled="page===1" @click="page--;load()">{{t('上一页')}}</button><span>{{page}}</span><button :disabled="data.Users.length<20" @click="page++;load()">{{t('下一页')}}</button></div>
@@ -153,9 +194,9 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
         <template v-else-if="created.state==='failed'"><p class="error">{{t('账号已创建，但验证邮件发送失败。')}} {{t(created.error)}}</p><p>{{t('请检查邮件配置。用户可通过登录页的找回密码重新获取链接，无需重复创建账号。')}}</p></template>
         <button type="button" @click="dismissInvitation">{{t('关闭')}}</button>
       </div>
-      <form v-if="resetId" class="inline" @submit.prevent="action('/web/adminResetPwd',{userId:resetId,pwd:resetPwd})"><label>{{t('新密码')}}<input v-model="resetPwd" type="password" required></label><button>{{t('确认重置')}}</button><button type="button" @click="resetId=''">{{t('取消')}}</button></form>
+      <form v-if="resetId" class="inline" @submit.prevent="action('/web/adminResetPwd',{userId:resetId,pwd:resetPwd})"><label>{{t('新密码')}}<input v-model="resetPwd" type="password" required></label><button>{{t('确认重置')}}</button><button type="button" @click="resetId='';resetPwd=''">{{t('取消')}}</button></form>
     </section>
-    <section id="site-settings" class="card"><h2>{{t('站点与邮件')}}</h2><form @submit.prevent="saveSettings" @input="settingsResult='';settingsError=''" :aria-busy="settingsSaving"><fieldset class="settings-fields" :disabled="settingsSaving">
+    <section v-show="activeTab==='site-settings'" id="site-settings" class="card" role="tabpanel" aria-labelledby="admin-tab-site-settings" tabindex="0"><h2>{{t('站点与邮件')}}</h2><form @submit.prevent="saveSettings" @input="settingsResult='';settingsError=''" :aria-busy="settingsSaving"><fieldset class="settings-fields" :disabled="settingsSaving||settingsSnapshot===''">
       <label>{{t('站点 URL')}}<input v-model="data.Settings.siteUrl" type="url"></label>
       <label>{{t('邮件服务器')}}<input v-model="data.Settings.emailHost"></label><label>{{t('邮件端口')}}<input v-model="data.Settings.emailPort"></label>
       <label>{{t('邮件账号')}}<input v-model="data.Settings.emailUsername"></label><label>{{t('邮件密码')}}<input v-model="data.Settings.emailPassword" type="password" :placeholder="t('留空保持原值')"></label>
@@ -169,13 +210,15 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
       <p v-if="settingsResult" role="status" class="settings-saved">{{t(settingsResult)}}</p>
       <p v-if="settingsError" role="alert" class="error">{{t('设置保存失败')}}：{{settingsError}}</p>
     </form></section>
-    <MCPAdmin v-if="mcpConfigured" id="mcp-settings" />
-    <section v-else id="mcp-settings" class="card mcp-setup" aria-labelledby="mcp-heading">
+    <section v-show="activeTab==='mcp-settings'" id="mcp-settings" role="tabpanel" aria-labelledby="admin-tab-mcp-settings" tabindex="0">
+    <MCPAdmin v-if="mcpConfigured" ref="mcpAdmin" :active="activeTab==='mcp-settings'" />
+    <section v-else class="card mcp-setup" aria-labelledby="mcp-heading">
       <h2 id="mcp-heading">{{t('MCP 服务')}}</h2>
       <p role="status">{{t('MCP 服务端配置尚未就绪。')}}</p>
       <p>{{t('MCP 默认启用。请配置加密主密钥、PostgreSQL 和 Redis，重启服务后重新检查。服务地址由管理员直接配置。')}}</p>
       <div class="mcp-setup-actions"><a href="https://github.com/gemsnote/gemsnote/blob/main/docs/development/MCP.md" target="_blank" rel="noopener noreferrer">{{t('查看 MCP 部署配置')}}</a><button type="button" :disabled="mcpChecking" @click="checkMCP">{{t(mcpChecking?'正在检查…':'重新检查')}}</button></div>
       <p v-if="mcpError" role="alert" class="error">{{mcpError}}</p>
+    </section>
     </section>
     <dialog ref="newUserDialog" class="dialog new-user-dialog" aria-labelledby="new-user-title" @cancel.prevent="closeUserDialog">
       <h2 id="new-user-title">{{t('添加用户')}}</h2>
@@ -192,7 +235,9 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
 </template>
 
 <style scoped>
-.admin-sections{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:16px}
+.admin-sections{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--border)}
+.admin-sections button{border:0;border-bottom:3px solid transparent;border-radius:var(--radius-sm) var(--radius-sm) 0 0;padding:10px 18px;background:transparent;color:var(--text-muted)}
+.admin-sections button[aria-selected="true"]{border-bottom-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
 .user-search{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap}
 .user-search input{flex:1;width:0;min-width:0}
 .user-search button{flex:none;white-space:nowrap}

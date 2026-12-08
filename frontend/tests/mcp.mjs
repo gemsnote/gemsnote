@@ -90,7 +90,7 @@ try{
  await expect(area.locator('.mcp-row').filter({hasText:'Fixture Public'}).getByRole('checkbox')).toBeChecked()
  await area.locator('.mcp-row').filter({hasText:'Fixture Public'}).getByRole('checkbox').click()
  await expect.poll(()=>connections[0].selected).toBe(false)
- await page.goto(base+'/admin');await page.getByRole('button',{name:'Fixture Public',exact:true}).click()
+ await page.goto(base+'/admin#mcp-settings');await page.getByRole('button',{name:'Fixture Public',exact:true}).click()
  const dialog=page.getByRole('dialog',{name:'MCP 服务配置'})
  await expect(dialog).toBeVisible();const secret=dialog.getByLabel('公共凭据（不回显，留空保留）')
  await expect(secret).toHaveValue('');expect(await secret.getAttribute('type')).toBe('password')

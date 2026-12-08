@@ -7,6 +7,7 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
 import MCPDiscovery from './MCPDiscovery.vue'
 import type {MCPRecommendation} from '../mcpDiscovery'
+const props=defineProps<{active?:boolean}>()
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),rows=ref<MCPService[]>([]),draft=ref<MCPService>(),credential=ref(''),clearCredential=ref(false),busy=ref(false),problem=ref(''),notice=ref(''),tools=ref<MCPTool[]>([]),policies=ref<MCPPolicy[]>([])
 const savedConfig=ref(''),savedConnection=ref(''),restrictTools=ref(false),newToolName=ref('')
@@ -15,8 +16,21 @@ const testToken=ref(''),testedSignature=ref('')
 function testSignature(){return draft.value?JSON.stringify([draft.value.id,draft.value.version,connectionSignature(draft.value),draft.value.timeoutSeconds,credential.value,clearCredential.value]):''}
 const testPassed=computed(()=>!!draft.value&&(testToken.value?testedSignature.value===testSignature():!connectionDirty.value&&draft.value.lastCheckStatus==='connected'))
 watch(testSignature,()=>{if(draft.value&&!testPassed.value)draft.value.enabled=false})
+const savedPolicies=ref(''),leaveMessage=ref('')
+let leaveResolve:((accepted:boolean)=>void)|undefined
+let leavePromise:Promise<boolean>|undefined
+function policySignature(){return JSON.stringify([policies.value,restrictTools.value])}
+const hasUnsavedChanges=computed(()=>!!draft.value&&(dirty.value||policySignature()!==savedPolicies.value||!!newToolName.value.trim()))
+function confirmNavigation(message:string):Promise<boolean>|undefined{
+ if(!draft.value||props.active===false)return undefined
+ if(leavePromise)return leavePromise
+ leaveMessage.value=message
+ leavePromise=new Promise(resolve=>{leaveResolve=resolve});return leavePromise
+}
+function resolveNavigation(accepted:boolean){leaveMessage.value='';const resolve=leaveResolve;leaveResolve=undefined;leavePromise=undefined;resolve?.(accepted)}
+defineExpose({hasUnsavedChanges,confirmNavigation})
 async function startDiscovery(){discoveryActive.value=false;await nextTick();discoveryActive.value=true;discoveryOpen.value=true}
-function backToDiscovery(){closeEditor();discoveryOpen.value=true}
+async function backToDiscovery(){if(hasUnsavedChanges.value&&!await confirmNavigation(tr('有未保存的更改，返回后将丢失。仍要返回选择 MCP 吗？','Unsaved changes will be lost. Return to the MCP choices?')))return;closeEditor();discoveryOpen.value=true}
 async function acceptRecommendation(value:MCPRecommendation){
  discoveryOpen.value=false
  await nextTick()
@@ -47,15 +61,17 @@ async function details(preserveChanges=false){
    return p?{...p}:{name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest}
   })
  }
+ if(!preserveChanges)savedPolicies.value=policySignature()
 }
 function addPersonalRule(){const name=newToolName.value.trim();if(!name||name==='*'||policies.value.some(p=>p.name===name)){problem.value=tr('请输入不同的完整工具名。','Enter a unique, exact tool name.');return}if(policies.value.length>=255){problem.value=tr('最多配置 255 个工具名。','At most 255 tool names can be configured.');return}policies.value.push({name,allowed:true,risk:'unknown',schemaDigest:''});newToolName.value='';problem.value=''}
 async function load(){rows.value=(await client.request('/admin/mcp/services')).Services}
-onMounted(()=>load().catch(e=>problem.value=errorMessage(e)));onBeforeUnmount(()=>{credential.value='';client.close()})
+onMounted(()=>load().catch(e=>problem.value=errorMessage(e)));onBeforeUnmount(()=>{resolveNavigation(false);credential.value='';client.close()})
 async function edit(s?:MCPService){
  if(busy.value)return
  problem.value='';notice.value='';credential.value='';clearCredential.value=false;tools.value=[];policies.value=[];testToken.value='';testedSignature.value='';deleteConfirm.value=false
  restrictTools.value=false;newToolName.value=''
  acceptService(s||{id:'',name:'',description:'',mode:'public',endpoint:'',auth:'none',header:'',credentialLabel:'',credentialHelp:'',enabled:false,configured:false,version:0,authVersion:0,credentialVersion:0,policyVersion:0,timeoutSeconds:0,concurrency:0,dailyCalls:0,lastCheckStatus:'unchecked'})
+ savedPolicies.value=policySignature()
  if(s){busy.value=true;try{await details()}catch(e){problem.value=errorMessage(e)}finally{busy.value=false}}
 }
 async function save(){
@@ -98,7 +114,22 @@ async function test(){
   notice.value=tr('连接成功。请确认工具策略后保存。','Connected. Review tool policies and save.')
  }catch(e){draft.value!.lastCheckStatus='unavailable';problem.value=errorMessage(e);try{await load()}catch{}}finally{busy.value=false}
 }
-function closeEditor(){draft.value=undefined;credential.value='';clearCredential.value=false;testToken.value='';deleteConfirm.value=false}
+function closeEditor(){resolveNavigation(false);draft.value=undefined;credential.value='';clearCredential.value=false;testToken.value='';deleteConfirm.value=false}
+const selectedToolCount=computed(()=>tools.value.filter(t=>policies.value.some(p=>p.name===t.name&&p.allowed)).length)
+const allToolsSelected=computed(()=>tools.value.length>0&&selectedToolCount.value===tools.value.length)
+function selectAllTools(event:Event){
+ if(busy.value||!testPassed.value)return
+ const selected=(event.target as HTMLInputElement).checked
+ for(const tool of tools.value)rule(tool).allowed=selected
+}
+function setSelectedRisk(event:Event){
+ const select=event.target as HTMLSelectElement
+ const risk=select.value
+ if(!busy.value&&testPassed.value&&(risk==='read'||risk==='write'||risk==='unknown')){
+  for(const tool of tools.value){const policy=rule(tool);if(policy.allowed)policy.risk=risk}
+ }
+ select.value=''
+}
 function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p={name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest};policies.value.push(p)}return p}
 </script>
 <template>
@@ -107,16 +138,16 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
   <table class="mcp-table"><thead><tr><th>{{tr('名称','Name')}}</th><th>{{tr('类型','Type')}}</th><th>{{tr('认证','Authentication')}}</th><th>{{tr('状态','Status')}}</th><th>{{tr('最近检查','Last check')}}</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td><button class="row-link" :disabled="busy" @click="edit(s)">{{s.name}}</button></td><td>{{s.mode==='public'?tr('公共','Public'):tr('个人','Personal')}}</td><td>{{s.auth}}</td><td><span class="pill" :class="s.enabled?'on':'off'">{{(!s.lastCheckStatus||s.lastCheckStatus==='unchecked'||s.lastCheckStatus==='configuration-valid')?tr('待测试','Pending test'):s.enabled?tr('启用','Enabled'):tr('停用','Disabled')}}</span></td><td>{{checkLabel(s.lastCheckStatus)}}<small v-if="s.lastCheckedAt">{{formatDate(s.lastCheckedAt)}}</small></td></tr></tbody></table>
   <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
   <p v-if="notice&&!draft" role="status">{{notice}}</p>
-  <MCPDiscovery v-if="discoveryActive" :open="discoveryOpen" @close="discoveryOpen=false;discoveryActive=false" @selected="acceptRecommendation"/>
+  <MCPDiscovery v-if="discoveryActive" :open="discoveryOpen&&props.active!==false" @close="discoveryOpen=false;discoveryActive=false" @selected="acceptRecommendation"/>
 
-  <DialogRoot v-if="draft" :open="true" @update:open="value=>{if(!value&&!busy)closeEditor()}">
+  <DialogRoot v-if="draft" :open="props.active!==false" @update:open="value=>{if(!value&&props.active!==false&&!busy&&!leaveMessage)closeEditor()}">
    <DialogPortal>
     <DialogOverlay class="dialog-overlay"/>
     <DialogContent class="mcp-panel dialog-surface" :aria-label="tr('MCP 服务配置','MCP service configuration')">
      <DialogTitle as-child><h2 class="mcp-title">{{tr('MCP 服务配置','MCP service configuration')}}</h2></DialogTitle>
      <form class="mcp-form" @submit.prevent="save">
       <div class="mcp-scroll">
-      <fieldset :disabled="busy" class="mcp-fields">
+      <fieldset :disabled="busy||!!leaveMessage" class="mcp-fields">
        <section class="mcp-section">
         <h3>{{tr('基本信息','Basics')}}</h3>
         <div class="field-grid">
@@ -172,13 +203,22 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
          <ul class="tool-rules"><li v-for="p in policies" :key="p.name"><label class="check-row"><input v-model="p.allowed" type="checkbox" :disabled="busy">{{p.name}}</label><button type="button" class="small-button" :disabled="busy" @click="policies=policies.filter(item=>item.name!==p.name)">{{tr('移除规则','Remove rule')}}</button></li></ul>
         </template>
         <template v-else>
+         <div v-if="tools.length" class="tool-bulk">
+          <label class="check-row"><input type="checkbox" :checked="allToolsSelected" :indeterminate="selectedToolCount>0&&!allToolsSelected" :disabled="busy||!testPassed" @change="selectAllTools">{{tr('全选','Select all')}}</label>
+          <select :aria-label="tr('批量设置选中功能','Set selected tools')" :disabled="busy||!testPassed||!selectedToolCount" @change="setSelectedRisk">
+           <option value="">{{tr('批量设置选中功能…','Set selected tools…')}}</option>
+           <option value="read">{{tr('已确认只读','Verified read-only')}}</option>
+           <option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option>
+           <option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option>
+          </select>
+         </div>
          <div v-for="tool in tools" :key="tool.name" class="tool-policy"><div class="tool-head"><label class="check-row"><input v-model="rule(tool).allowed" type="checkbox" :disabled="busy||!testPassed">{{tool.name}}</label><select v-model="rule(tool).risk" :disabled="busy||!testPassed"><option value="unknown">{{tr('未知：每次确认','Unknown: confirm each call')}}</option><option value="read">{{tr('已确认只读','Verified read-only')}}</option><option value="write">{{tr('有副作用：每次确认','Side effects: confirm each call')}}</option></select></div><details><summary>{{tr('说明及参数','Description and schema')}}</summary><p>{{tool.description}}</p><pre>{{JSON.stringify(tool.inputSchema,null,2)}}</pre></details></div>
         </template>
        </section>
       </fieldset>
       </div>
-      <div class="mcp-messages"><div v-if="deleteConfirm" role="alert"><p>{{tr('删除此 MCP 服务及所有用户连接？','Delete this MCP service and all user connections?')}}</p><button type="button" :disabled="busy" @click="deleteConfirm=false">{{tr('取消删除','Cancel deletion')}}</button><button type="button" :disabled="busy" @click="remove">{{tr('确认删除','Confirm deletion')}}</button></div><p v-if="notice" role="status">{{notice}}</p><p v-if="problem" class="error" role="alert">{{problem}}</p></div>
-      <footer class="mcp-actions"><button v-if="draft.id" class="danger" type="button" :disabled="busy" @click="deleteConfirm=true">{{tr('删除','Delete')}}</button><button v-if="discoveryActive" type="button" :disabled="busy" @click="backToDiscovery">{{tr('返回选择 MCP','Back to MCP choices')}}</button><span class="spacer"/><button type="button" :disabled="busy" @click="closeEditor">{{tr('取消','Cancel')}}</button><button class="primary" :disabled="busy">{{tr('保存','Save')}}</button></footer>
+      <div class="mcp-messages"><div v-if="leaveMessage" class="leave-confirm" role="alert"><p>{{leaveMessage}}</p><button type="button" @click="resolveNavigation(false)">{{tr('取消','Cancel')}}</button><button type="button" @click="resolveNavigation(true)">{{tr('继续','Continue')}}</button></div><div v-if="deleteConfirm" role="alert"><p>{{tr('删除此 MCP 服务及所有用户连接？','Delete this MCP service and all user connections?')}}</p><button type="button" :disabled="busy" @click="deleteConfirm=false">{{tr('取消删除','Cancel deletion')}}</button><button type="button" :disabled="busy" @click="remove">{{tr('确认删除','Confirm deletion')}}</button></div><p v-if="notice" role="status">{{notice}}</p><p v-if="problem" class="error" role="alert">{{problem}}</p></div>
+      <footer class="mcp-actions"><button v-if="draft.id" class="danger" type="button" :disabled="busy||!!leaveMessage" @click="deleteConfirm=true">{{tr('删除','Delete')}}</button><button v-if="discoveryActive" type="button" :disabled="busy||!!leaveMessage" @click="backToDiscovery">{{tr('返回选择 MCP','Back to MCP choices')}}</button><span class="spacer"/><button type="button" :disabled="busy||!!leaveMessage" @click="closeEditor">{{tr('取消','Cancel')}}</button><button class="primary" :disabled="busy||!!leaveMessage">{{tr('保存','Save')}}</button></footer>
      </form>
     </DialogContent>
    </DialogPortal>
@@ -225,6 +265,8 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 .tool-rules { list-style: none; margin: 0 0 8px; padding: 0 }
 .tool-rules li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border-soft) }
 .tool-rules li .check-row { flex: 1; min-width: 0; margin: 6px 0 }
+.tool-bulk { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:4px 0 8px }
+.tool-bulk select { width:auto; margin-left:auto; min-width:180px }
 .tool-policy { border-top: 1px solid var(--border-soft); padding: 6px 0 }
 .tool-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
 .tool-head .check-row { flex: 1; min-width: 0; margin: 4px 0 }
