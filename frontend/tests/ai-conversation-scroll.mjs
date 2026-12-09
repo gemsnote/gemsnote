@@ -10,12 +10,12 @@ try{
   const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   const owner='507f1f77bcf86cd799439011',id='507f1f77bcf86cd799439012',profile='507f1f77bcf86cd799439014',host=desktop?'https://fixture.example':''
-  await page.addInitScript(({owner,profile,host,english})=>{
+  await page.addInitScript(({owner,id,profile,host,english})=>{
    localStorage.setItem('gemsnote:language',english?'en-US':'zh-CN')
    sessionStorage.setItem('gemsnote:api2-token','fixture-token')
    const messages=Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',text:`History ${i}\n`+'Previously discussed text.\n'.repeat(5)}))
-   sessionStorage.setItem(`gemsnote:ai-harness:${host}:${owner}:global`,JSON.stringify({profile,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages}))
-  },{owner,profile,host,english})
+   sessionStorage.setItem(`gemsnote:ai-harness:${host}:${owner}:global`,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
+  },{owner,id,profile,host,english})
   let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
   await page.route('**/api2/**',async route=>{
@@ -26,6 +26,7 @@ try{
    else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
    else if(path==='/api2/attachments')data=[]
    else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true}]}
+   else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Old conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})}]}
    else if(path==='/api2/ai/client-sessions'){await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
    else if(path==='/api2/ai/proxy'){
     proxyCalls++
@@ -40,6 +41,7 @@ try{
   const entry=page.getByRole('button',{name:english?'AI assistant':'AI 助手',exact:true})
   await entry.click()
   const panel=page.getByRole('dialog',{name:english?'AI assistant':'AI 助手',exact:true}),history=panel.locator('.conversation'),jump=panel.getByRole('button',{name:english?'Jump to latest message':'跳到最新消息'}),input=panel.getByRole('textbox',{name:english?'Message to AI':'给 AI 的消息'})
+  await expect(panel.locator('article')).toHaveCount(40)
   await expect(panel.getByRole('combobox',{name:english?'Model':'模型'})).toContainText('Fixture')
   const distance=()=>history.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)
   await expect.poll(distance).toBeLessThan(2)

@@ -135,7 +135,25 @@ function toggleMCPService(id:string){mcpDisabled.value=mcpDisabled.value.include
 function toggleMCPTool(tool:MCPTool){const key=`${tool.serviceId}:${tool.name}`;mcpDisabledTools.value=mcpDisabledTools.value.includes(key)?mcpDisabledTools.value.filter(value=>value!==key):[...mcpDisabledTools.value,key];persist()}
 let disposed = false,
   controller: AbortController | undefined;
-let remoteSaveTimer: number | undefined;
+const remoteSaveTimers = new Map<string, number>();
+const remoteSaveQueues = new Map<string, Promise<void>>();
+function saveRemote(item: AISession) {
+  const snapshot = JSON.stringify(item);
+  const previous = remoteSaveQueues.get(item.id) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    await client.request('/ai/client-sessions', {id:item.id,noteId:item.noteId,title:item.title,snapshot}, {method:'POST'});
+  }).catch(error => {
+    if (!disposed) problem.value = tr('AI 会话未保存到服务端：','AI conversation was not saved to the server: ') + errorMessage(error);
+  });
+  remoteSaveQueues.set(item.id, next);
+  return next;
+}
+function scheduleRemoteSave(item: AISession, immediate = false) {
+  window.clearTimeout(remoteSaveTimers.get(item.id));
+  const snapshot = JSON.parse(JSON.stringify(item)) as AISession;
+  if (immediate) void saveRemote(snapshot);
+  else remoteSaveTimers.set(item.id, window.setTimeout(() => { remoteSaveTimers.delete(item.id); void saveRemote(snapshot); }, 400));
+}
 let answerPermission: ((value: boolean | "session") => void) | undefined,
   answerReview: ((value: boolean) => void) | undefined;
 const grants = new Set<string>();
@@ -199,7 +217,13 @@ async function open() {
     if (Array.isArray(remote.Sessions)) {
       const known = new Map(sessions.value.map(item => [item.id, item]));
       for (const item of remote.Sessions as any[]) if (item?.id && item.snapshot) {
-        try { const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot; known.set(item.id, {...item, ...snapshot, id:item.id, noteId:item.noteId, noteTitle:item.noteTitle || snapshot.noteTitle, title:item.title, updatedAt:typeof item.updatedAt === 'number' ? item.updatedAt : (Date.parse(item.updatedAt)||Date.now())}); } catch {}
+        try {
+          const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot;
+          const remoteItem = {...item, ...snapshot, id:item.id, noteId:item.noteId, noteTitle:item.noteTitle || snapshot.noteTitle, title:item.title, updatedAt:typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : (Date.parse(item.updatedAt)||Date.now())};
+          const local = known.get(item.id);
+          if (local && local.updatedAt >= remoteItem.updatedAt) { if (local.updatedAt > remoteItem.updatedAt) scheduleRemoteSave(local); continue; }
+          known.set(item.id, remoteItem);
+        } catch {}
       }
       sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
       if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
@@ -305,6 +329,7 @@ const ui = {
     if(disposed)return;
     const state=({running:tr('正在调用','Calling'),completed:tr('已完成','Completed'),error:tr('工具返回错误','Tool returned an error'),unknown:tr('结果未确认','Result unknown')} as Record<string,string>)[event.state]||event.state;
     messages.value.push({role:'mcp',text:`${event.service} · ${event.tool} · ${state}${event.summary?'\n'+event.summary:''}`});
+    persist();
   },
   beforeWrite: () => props.prepare(),
   changed: async (id: string) => {
@@ -337,6 +362,7 @@ const ui = {
     if (!disposed) {
       streaming.value = "";
       messages.value.push({ role: "assistant", text });
+      persist();
     }
   },
 };
@@ -431,27 +457,25 @@ function persist() {
   lastSaved.value = harness.changes.at(-1);
   if (!pendingSave.value && !reviewing.value) diff.value = undefined;
   pendingMCP.value=!!harness.pendingMCP;
+  const item = currentSession();
+  if (item) {
+    item.noteId = item.noteId || props.noteId;
+    item.state = harness.snapshot(); item.messages = messages.value.map(value => ({ ...value }));
+    item.profile = selected.value; item.grants = [...grants];
+    item.mcpDisabled = [...mcpDisabled.value]; item.mcpDisabledTools = [...mcpDisabledTools.value];
+    item.title = sessionTitle(item.messages, item.title || tr('新会话', 'New session')); item.updatedAt = Date.now();
+  }
+  sessions.value.sort((a,b) => b.updatedAt-a.updatedAt);
   try {
-    const item = currentSession();
-    if (item) {
-      item.noteId = item.noteId || props.noteId;
-      item.state = harness.snapshot(); item.messages = messages.value.map(value => ({ ...value }));
-      item.profile = selected.value; item.grants = [...grants];
-      item.mcpDisabled = [...mcpDisabled.value]; item.mcpDisabledTools = [...mcpDisabledTools.value];
-      item.title = sessionTitle(item.messages, item.title || tr('新会话', 'New session')); item.updatedAt = Date.now();
-    }
-    sessions.value.sort((a,b) => b.updatedAt-a.updatedAt);
     sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: sessions.value.slice(0, 30)}));
-    if (item) {
-      window.clearTimeout(remoteSaveTimer);
-      remoteSaveTimer = window.setTimeout(() => { void client.request('/ai/client-sessions', {id:item.id,noteId:item.noteId,title:item.title,snapshot:JSON.stringify(item)}, {method:'POST'}).catch(() => undefined); }, 400);
-    }
   } catch {
     problem.value = tr(
       "浏览器无法缓存 AI 会话，刷新后可能无法恢复对话。",
       "The browser could not cache this AI conversation. Reloading may lose the conversation.",
     );
+    try { if (item) sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: [item]})); } catch {}
   }
+  if (item) scheduleRemoteSave(item);
 }
 function createSession() {
   if (busy.value || pendingSave.value || pendingMCP.value) return;
@@ -465,7 +489,9 @@ async function removeSession(id: string) {
   const item = sessions.value.find(value => value.id === id);
   if (!item || !await confirmAction(tr('删除此会话及其记录？', 'Delete this conversation and its history?'))) return;
   if (busy.value || pendingSave.value || pendingMCP.value) return;
-  if (id === activeSessionId.value) window.clearTimeout(remoteSaveTimer);
+  window.clearTimeout(remoteSaveTimers.get(id));
+  remoteSaveTimers.delete(id);
+  await remoteSaveQueues.get(id);
   try { await client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}); }
   catch (error) { problem.value = errorMessage(error); return; }
   sessions.value = sessions.value.filter(value => value.id !== id);
@@ -522,6 +548,7 @@ async function runText(text: string, fromIndex = -1) {
       prompt.value = "";
     }
     messages.value.push({ role: "user", text });
+    persist();
     phase.value = "thinking";
     await nextTick();
     scrollConversation();

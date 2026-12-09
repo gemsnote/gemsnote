@@ -43,7 +43,7 @@ func (s Tasks) ClientSessions(ctx context.Context, owner string) ([]ClientSessio
 	return result, rows.Err()
 }
 func (s Tasks) SaveClientSession(ctx context.Context, owner string, item ClientSession) error {
-	if !validIDs(owner) || !validIDs(item.ID) || item.NoteID != "" && !validIDs(item.NoteID) || item.Title == "" || len(item.Title) > 200 || len(item.Snapshot) > 1024*1024 {
+	if !validIDs(owner) || !validIDs(item.ID) || item.NoteID != "" && !validIDs(item.NoteID) || item.Title == "" || len(item.Title) > 200 || len(item.Snapshot) > 8*1024*1024 {
 		return ErrClientSession
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO ai_client_sessions(id,user_id,note_id,title,snapshot,updated_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(id) DO UPDATE SET note_id=EXCLUDED.note_id,title=EXCLUDED.title,snapshot=EXCLUDED.snapshot,updated_at=now() WHERE ai_client_sessions.user_id=$2`, item.ID, owner, item.NoteID, item.Title, item.Snapshot)
