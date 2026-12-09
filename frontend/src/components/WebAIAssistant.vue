@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import UiIcon from "./UiIcon.vue";
 import { captureAIClient, type AIRequest } from "../ai";
 import type { Params } from "../api";
@@ -35,6 +35,7 @@ const props = defineProps<{
 const emit=defineEmits<{'update:open':[value:boolean]}>();
 const tr = (zh: string, en: string) => (language.value === "en-US" ? en : zh);
 const client = captureAIClient();
+const router = useRouter();
 const expanded=computed({get:()=>props.open,set:value=>emit('update:open',value)});
 const busy = ref(false),
   problem = ref(""),
@@ -63,6 +64,7 @@ const streaming = ref("");
 type AISession = {
   id: string;
   noteId: string;
+  noteTitle?: string;
   title: string;
   updatedAt: number;
   state: any;
@@ -197,7 +199,7 @@ async function open() {
     if (Array.isArray(remote.Sessions)) {
       const known = new Map(sessions.value.map(item => [item.id, item]));
       for (const item of remote.Sessions as any[]) if (item?.id && item.snapshot) {
-        try { const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot; known.set(item.id, {...item, ...snapshot, id:item.id, noteId:item.noteId, title:item.title, updatedAt:typeof item.updatedAt === 'number' ? item.updatedAt : (Date.parse(item.updatedAt)||Date.now())}); } catch {}
+        try { const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot; known.set(item.id, {...item, ...snapshot, id:item.id, noteId:item.noteId, noteTitle:item.noteTitle || snapshot.noteTitle, title:item.title, updatedAt:typeof item.updatedAt === 'number' ? item.updatedAt : (Date.parse(item.updatedAt)||Date.now())}); } catch {}
       }
       sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
       if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
@@ -342,7 +344,7 @@ let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
 let activeProfile = "";
 const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
 function newSession(noteId = props.noteId): AISession {
-  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, grants: [], mcpDisabled: [], mcpDisabledTools: [] };
+  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, noteTitle: noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, grants: [], mcpDisabled: [], mcpDisabledTools: [] };
 }
 function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
 function restoreSession(session: AISession) {
@@ -384,7 +386,7 @@ try {
       () => mode.value,
       stored.state,
     );
-    const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
+    const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, noteTitle: stored.state.noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
     sessions.value = [migrated];
     activeSessionId.value = migrated.id;
     messages.value = migrated.messages;
@@ -477,16 +479,21 @@ function switchSession(id: string) {
   if (id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
   const item = sessions.value.find(value => value.id === id); if (!item) return;
   persist(); activeSessionId.value = id; restoreSession(item); sessionMenu.value = false; persist();
+  if (item.noteId && item.noteId !== props.noteId) void router.push(`/note/${item.noteId}`);
 }
 async function acceptNoteSwitch(create: boolean) {
   noteSwitchPrompt.value = false;
   if (create) createSession();
-  else { const item = currentSession(); if (item) { item.noteId = props.noteId; harness.setCurrentNote(props.noteId); persist(); } }
+  else { const item = currentSession(); if (item) { item.noteId = props.noteId; item.noteTitle = (props.metadata as any)?.title; harness.setCurrentNote(props.noteId); persist(); } }
 }
 watch(() => props.noteId, value => {
   if (!value || value === currentSession()?.noteId || !props.open) return;
   if (messages.value.length) noteSwitchPrompt.value = true;
-  else { const item = currentSession(); if (item) { item.noteId = value; harness.setCurrentNote(value); persist(); } }
+  else { const item = currentSession(); if (item) { item.noteId = value; item.noteTitle = (props.metadata as any)?.title; harness.setCurrentNote(value); persist(); } }
+});
+watch(() => (props.metadata as any)?.title, title => {
+  const item = currentSession();
+  if (item && item.noteId && item.noteId === props.noteId && title) item.noteTitle = title;
 });
 async function runText(text: string, fromIndex = -1) {
   if(fromIndex>=0&&pendingMCP.value)return;
@@ -685,7 +692,7 @@ onBeforeUnmount(() => {
       <div v-if="sessionMenu" class="session-menu">
         <div class="session-menu-title">{{tr('会话','Conversations')}}</div>
         <div v-for="item in sessions" :key="item.id" class="session-row" :class="{active:item.id===activeSessionId}">
-          <button type="button" class="session-select" @click="switchSession(item.id)"><strong>{{item.title}}</strong><small>{{item.noteId ? item.noteId : tr('未绑定笔记','No note')}}</small></button>
+          <button type="button" class="session-select" @click="switchSession(item.id)"><strong>{{item.title}}</strong><small>{{item.noteId ? item.noteTitle || tr('笔记不可用','Note unavailable') : tr('未关联笔记','No linked note')}}</small></button>
           <button type="button" class="session-delete" :aria-label="tr('删除会话','Delete conversation')" :title="tr('删除会话','Delete conversation')" @click="removeSession(item.id)"><UiIcon name="close" /></button>
         </div>
       </div>

@@ -18,13 +18,16 @@ var ErrClientSession = errors.New("aiInvalidClientSession")
 type ClientSession struct {
 	ID        string          `json:"id"`
 	NoteID    string          `json:"noteId"`
+	NoteTitle string          `json:"noteTitle,omitempty"`
 	Title     string          `json:"title"`
 	Snapshot  json.RawMessage `json:"snapshot"`
 	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
 func (s Tasks) ClientSessions(ctx context.Context, owner string) ([]ClientSession, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,note_id,title,snapshot,updated_at FROM ai_client_sessions WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 30`, owner)
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.id,s.note_id,COALESCE(n.title,''),s.title,s.snapshot,s.updated_at
+		FROM ai_client_sessions s LEFT JOIN notes n ON n.id=s.note_id AND n.user_id=s.user_id AND NOT n.is_deleted AND NOT n.is_trash
+		WHERE s.user_id=$1 ORDER BY s.updated_at DESC LIMIT 30`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +35,7 @@ func (s Tasks) ClientSessions(ctx context.Context, owner string) ([]ClientSessio
 	result := []ClientSession{}
 	for rows.Next() {
 		var item ClientSession
-		if err := rows.Scan(&item.ID, &item.NoteID, &item.Title, &item.Snapshot, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.NoteID, &item.NoteTitle, &item.Title, &item.Snapshot, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
