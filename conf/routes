@@ -80,6 +80,9 @@ PATCH   /api2/ai/profiles/:id                    Api2.AIUpdateProfile
 DELETE  /api2/ai/profiles/:id                    Api2.AIDeleteProfile
 POST    /api2/ai/profiles/:id/test               Api2.AITestProfile
 GET     /api2/ai/sessions                       Api2.AISessions
+GET     /api2/ai/client-sessions                Api2.AIClientSessions
+POST    /api2/ai/client-sessions                Api2.AISaveClientSession
+DELETE  /api2/ai/client-sessions/:id            Api2.AIDeleteClientSession
 POST    /api2/ai/sessions                       Api2.AINewSession
 GET     /api2/ai/sessions/:id/handoff           Api2.AIHandoffDraft
 GET     /api2/ai/sessions/:id/runs              Api2.AIHistory

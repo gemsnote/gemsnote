@@ -95,6 +95,49 @@ func (c Api2) AISessions(noteId string) revel.Result {
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "Sessions": result})
 }
 
+func (c Api2) AIClientSessions() revel.Result {
+	store, err := service.AIProfiles()
+	if err != nil {
+		return c.aiError(err)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	items, err := (ai.Tasks{DB: store.DB, Limits: store.Limits}).ClientSessions(ctx, c.GetUserId())
+	if err != nil {
+		return c.aiError(err)
+	}
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "Sessions": items})
+}
+func (c Api2) AISaveClientSession() revel.Result {
+	var item ai.ClientSession
+	if err := c.body(&item); err != nil {
+		c.Response.Status = 400
+		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidJSON"})
+	}
+	store, err := service.AIProfiles()
+	if err != nil {
+		return c.aiError(err)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	if err = (ai.Tasks{DB: store.DB, Limits: store.Limits}).SaveClientSession(ctx, c.GetUserId(), item); err != nil {
+		return c.aiError(err)
+	}
+	return c.RenderJSON(info.Re{Ok: true})
+}
+func (c Api2) AIDeleteClientSession(id string) revel.Result {
+	store, err := service.AIProfiles()
+	if err != nil {
+		return c.aiError(err)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	if err = (ai.Tasks{DB: store.DB, Limits: store.Limits}).DeleteClientSession(ctx, c.GetUserId(), id); err != nil {
+		return c.aiError(err)
+	}
+	return c.RenderJSON(info.Re{Ok: true})
+}
+
 func (c Api2) AIHistory(id string) revel.Result {
 	store, err := service.AIProfiles()
 	if err != nil {

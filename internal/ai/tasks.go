@@ -31,7 +31,7 @@ const TaskSchema = `CREATE TABLE IF NOT EXISTS ai_sessions (
  UNIQUE(user_id,request_id),CHECK(status IN ('queued','running','awaiting_approval','completed','failed','cancelled')));
  CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_active_session ON ai_runs(session_id) WHERE status IN ('queued','running','awaiting_approval');
  CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_pending_note ON ai_runs(user_id,note_id) WHERE status='awaiting_approval';
- CREATE INDEX IF NOT EXISTS idx_ai_runs_queue ON ai_runs(created_at) WHERE status='queued';` + EventCleanupSchema + ScopeSchema + TransferSchema + AccessSchema + HandoffSchema
+ CREATE INDEX IF NOT EXISTS idx_ai_runs_queue ON ai_runs(created_at) WHERE status='queued';` + EventCleanupSchema + ScopeSchema + TransferSchema + AccessSchema + HandoffSchema + ClientSessionSchema
 
 var (
 	ErrHandoffContent = errors.New("aiHandoffContentRequired")

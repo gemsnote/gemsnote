@@ -60,6 +60,22 @@ const editingIndex = ref(-1),
 const permission = ref<{ description: string; always: boolean; retry?:boolean }>(),
   remember = ref(false);
 const streaming = ref("");
+type AISession = {
+  id: string;
+  noteId: string;
+  title: string;
+  updatedAt: number;
+  state: any;
+  messages: { role: string; text: string }[];
+  profile: string;
+  grants: string[];
+  mcpDisabled: string[];
+  mcpDisabledTools: string[];
+};
+const sessions = ref<AISession[]>([]);
+const activeSessionId = ref("");
+const sessionMenu = ref(false);
+const noteSwitchPrompt = ref(false);
 const conversation = ref<HTMLElement>();
 const followConversation = ref(true);
 function scrollConversation() {
@@ -117,6 +133,7 @@ function toggleMCPService(id:string){mcpDisabled.value=mcpDisabled.value.include
 function toggleMCPTool(tool:MCPTool){const key=`${tool.serviceId}:${tool.name}`;mcpDisabledTools.value=mcpDisabledTools.value.includes(key)?mcpDisabledTools.value.filter(value=>value!==key):[...mcpDisabledTools.value,key];persist()}
 let disposed = false,
   controller: AbortController | undefined;
+let remoteSaveTimer: number | undefined;
 let answerPermission: ((value: boolean | "session") => void) | undefined,
   answerReview: ((value: boolean) => void) | undefined;
 const grants = new Set<string>();
@@ -164,6 +181,16 @@ async function open() {
   if(!positioned){position.value={x:Math.max(8,window.innerWidth-664),y:70};positioned=true}
   await nextTick();clampPosition();jumpToLatest();
   try {
+    const remote = await client.request('/ai/client-sessions');
+    if (Array.isArray(remote.Sessions)) {
+      const known = new Map(sessions.value.map(item => [item.id, item]));
+      for (const item of remote.Sessions as any[]) if (item?.id && item.snapshot) {
+        try { const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot; known.set(item.id, {...item, ...snapshot, id:item.id, noteId:item.noteId, title:item.title, updatedAt:typeof item.updatedAt === 'number' ? item.updatedAt : (Date.parse(item.updatedAt)||Date.now())}); } catch {}
+      }
+      sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
+      if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
+      const active = currentSession(); if (active) restoreSession(active);
+    }
     const result = await client.request("/ai/profiles");
     if (disposed) return;
     profiles.value = result.Profiles;
@@ -296,9 +323,36 @@ const ui = {
 let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
 let activeProfile = "";
 const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
+function newSession(noteId = props.noteId): AISession {
+  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: '', grants: [], mcpDisabled: [], mcpDisabledTools: [] };
+}
+function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
+function restoreSession(session: AISession) {
+  stop();
+  harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state);
+  messages.value = session.messages.map(item => ({ ...item }));
+  for (const scope of session.grants) grants.add(scope);
+  mcpDisabled.value = [...session.mcpDisabled];
+  mcpDisabledTools.value = [...session.mcpDisabledTools];
+  selected.value = session.profile || '';
+  activeProfile = selected.value;
+  lastSaved.value = harness.changes.at(-1);
+  pendingSave.value = !!harness.pendingWrite;
+  diff.value = harness.pendingWrite?.change;
+  pendingMCP.value = !!harness.pendingMCP;
+  noteSwitchPrompt.value = false;
+}
+function sessionTitle(items: { role: string; text: string }[], fallback: string) {
+  const first = items.find(item => item.role === 'user')?.text.trim();
+  return (first || fallback).slice(0, 40);
+}
 try {
   const stored = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
-  if (
+  if (stored && Array.isArray(stored.sessions)) {
+    sessions.value = stored.sessions.filter((item: any) => item && typeof item.id === 'string').slice(0, 30);
+    activeSessionId.value = sessions.value.some(item => item.id === stored.activeSessionId) ? stored.activeSessionId : sessions.value[0]?.id || '';
+    if (activeSessionId.value) restoreSession(currentSession()!);
+  } else if (
     stored &&
     /^[a-f\d]{24}$/.test(stored.state?.conversationId) &&
     Array.isArray(stored.state.messages) &&
@@ -311,7 +365,10 @@ try {
       () => mode.value,
       stored.state,
     );
-    messages.value = stored.messages;
+    const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
+    sessions.value = [migrated];
+    activeSessionId.value = migrated.id;
+    messages.value = migrated.messages;
     if(Array.isArray(stored.grants)&&stored.grants.length<=200)
       for(const scope of stored.grants)if(typeof scope==='string'&&scope.length<=2048)grants.add(scope);
     if(Array.isArray(stored.mcpDisabled))mcpDisabled.value=stored.mcpDisabled.filter((id:unknown)=>typeof id==='string'&&/^[a-f\d]{24}$/.test(id)).slice(0,20);
@@ -354,17 +411,20 @@ function persist() {
   if (!pendingSave.value && !reviewing.value) diff.value = undefined;
   pendingMCP.value=!!harness.pendingMCP;
   try {
-    sessionStorage.setItem(
-      cacheKey,
-      JSON.stringify({
-        state: harness.snapshot(),
-        messages: messages.value,
-        profile: selected.value,
-        grants: [...grants],
-        mcpDisabled: [...mcpDisabled.value],
-        mcpDisabledTools: [...mcpDisabledTools.value],
-      }),
-    );
+    const item = currentSession();
+    if (item) {
+      item.noteId = item.noteId || props.noteId;
+      item.state = harness.snapshot(); item.messages = messages.value.map(value => ({ ...value }));
+      item.profile = selected.value; item.grants = [...grants];
+      item.mcpDisabled = [...mcpDisabled.value]; item.mcpDisabledTools = [...mcpDisabledTools.value];
+      item.title = sessionTitle(item.messages, item.title || tr('新会话', 'New session')); item.updatedAt = Date.now();
+    }
+    sessions.value.sort((a,b) => b.updatedAt-a.updatedAt);
+    sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: sessions.value.slice(0, 30)}));
+    if (item) {
+      window.clearTimeout(remoteSaveTimer);
+      remoteSaveTimer = window.setTimeout(() => { void client.request('/ai/client-sessions', {id:item.id,noteId:item.noteId,title:item.title,snapshot:JSON.stringify(item)}, {method:'POST'}).catch(() => undefined); }, 400);
+    }
   } catch {
     problem.value = tr(
       "浏览器无法缓存 AI 会话，刷新后可能无法恢复对话。",
@@ -372,6 +432,37 @@ function persist() {
     );
   }
 }
+function createSession() {
+  if (busy.value || pendingSave.value || pendingMCP.value) return;
+  persist();
+  const item = newSession(props.noteId);
+  sessions.value.unshift(item); activeSessionId.value = item.id;
+  grants.clear(); mode.value = 'ask'; restoreSession(item); sessionMenu.value = false; persist();
+}
+async function removeSession(id: string) {
+  if (sessions.value.length <= 1 || busy.value) return;
+  const item = sessions.value.find(value => value.id === id);
+  if (!item || !await confirmAction(tr('删除此会话及其记录？', 'Delete this conversation and its history?'))) return;
+  sessions.value = sessions.value.filter(value => value.id !== id);
+  void client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}).catch(() => undefined);
+  if (id === activeSessionId.value) { activeSessionId.value = sessions.value[0].id; restoreSession(sessions.value[0]); }
+  sessionMenu.value = false; persist();
+}
+function switchSession(id: string) {
+  if (id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
+  const item = sessions.value.find(value => value.id === id); if (!item) return;
+  persist(); activeSessionId.value = id; restoreSession(item); sessionMenu.value = false; persist();
+}
+async function acceptNoteSwitch(create: boolean) {
+  noteSwitchPrompt.value = false;
+  if (create) createSession();
+  else { const item = currentSession(); if (item) { item.noteId = props.noteId; harness.setCurrentNote(props.noteId); persist(); } }
+}
+watch(() => props.noteId, value => {
+  if (!value || value === currentSession()?.noteId || !props.open) return;
+  if (messages.value.length) noteSwitchPrompt.value = true;
+  else { const item = currentSession(); if (item) { item.noteId = value; harness.setCurrentNote(value); persist(); } }
+});
 async function runText(text: string, fromIndex = -1) {
   if(fromIndex>=0&&pendingMCP.value)return;
   if (busy.value || pendingSave.value || pendingMCP.value || !text.trim() || !selected.value)
@@ -556,6 +647,8 @@ onBeforeUnmount(() => {
     <section v-if="expanded" ref="floating" class="web-ai-panel floating-ai" role="dialog" aria-modal="false" :aria-label="tr('AI 助手', 'AI assistant')" :style="{left:position.x+'px',top:position.y+'px'}">
       <div class="divider" @pointerdown="startDrag">
         <strong>{{tr('AI 助手','AI assistant')}}</strong><span class="current-context" :title="contextLabel">{{contextLabel}}</span>
+        <button type="button" class="session-action" :title="tr('新建会话','New conversation')" :aria-label="tr('新建会话','New conversation')" @click="createSession"><UiIcon name="plus" /></button>
+        <button type="button" class="session-action" :title="tr('会话列表','Conversation list')" :aria-label="tr('会话列表','Conversation list')" @click.stop="sessionMenu=!sessionMenu"><UiIcon name="menu" /></button>
         <button
           class="close"
           :aria-label="tr('收起', 'Close')"
@@ -563,6 +656,13 @@ onBeforeUnmount(() => {
         >
           <UiIcon name="close" />
         </button>
+      </div>
+      <div v-if="sessionMenu" class="session-menu">
+        <div class="session-menu-title">{{tr('会话','Conversations')}}</div>
+        <div v-for="item in sessions" :key="item.id" class="session-row" :class="{active:item.id===activeSessionId}">
+          <button type="button" class="session-select" @click="switchSession(item.id)"><strong>{{item.title}}</strong><small>{{item.noteId ? item.noteId : tr('未绑定笔记','No note')}}</small></button>
+          <button v-if="sessions.length>1" type="button" class="session-delete" :aria-label="tr('删除会话','Delete conversation')" @click="removeSession(item.id)"><UiIcon name="trash" /></button>
+        </div>
       </div>
       <div class="conversation-container">
       <div ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
@@ -690,6 +790,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p v-if="problem" role="alert" class="error">{{ problem }}</p>
+        <div v-if="noteSwitchPrompt" class="permission session-switch"><p>{{tr('当前笔记已切换，如何处理当前会话？','The current note changed. What should happen to this conversation?')}}</p><button type="button" @click="acceptNoteSwitch(false)">{{tr('切换当前会话','Use this note in current conversation')}}</button><button type="button" @click="acceptNoteSwitch(true)">{{tr('新建会话','Start a new conversation')}}</button></div>
         <div v-if="pendingMCP&&!busy" class="permission"><p>{{tr('MCP 调用结果尚未确认，已停止后续外部调用。','The MCP result is unconfirmed. Further external calls are paused.')}}</p><small>{{harness.pendingMCP?.id}}</small><button type="button" @click="recoverMCP()">{{tr('查询调用结果','Check call result')}}</button><button type="button" @click="recoverMCP(true)">{{tr('已核对外部结果','I checked the external result')}}</button></div>
         <div v-if="pendingSave && !busy" class="permission">
           <button @click="recoverSave(false)">
@@ -797,6 +898,18 @@ onBeforeUnmount(() => {
   touch-action:none;
   flex-shrink: 0;
 }
+.session-action { margin-left: 4px; padding: 2px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.session-action:first-of-type { margin-left: auto; }
+.session-menu { position: absolute; z-index: 5; top: 42px; right: 8px; width: min(330px, calc(100% - 16px)); max-height: 300px; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 6px 18px #0003; }
+.session-menu-title { padding: 4px 6px; color: var(--text-muted); font-size: 11px; }
+.session-row { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--border); }
+.session-row.active { background: var(--surface-muted); }
+.session-select { flex: 1; min-width: 0; padding: 7px 6px; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.session-select strong, .session-select small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-select small { color: var(--text-muted); font-size: 10px; }
+.session-delete { padding: 5px; border: 0; background: transparent; color: var(--danger); cursor: pointer; }
+.session-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.session-switch p { flex: 1 1 100%; margin: 0; }
 .divider strong{flex:none;font-size:13px}
 .current-context{min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--text-muted)}
 .close {

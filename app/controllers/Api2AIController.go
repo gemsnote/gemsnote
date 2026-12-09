@@ -56,6 +56,9 @@ func (c Api2) aiError(err error) revel.Result {
 	case errors.Is(err, ai.ErrTask):
 		msg = "aiInvalidTask"
 		c.Response.Status = 400
+	case errors.Is(err, ai.ErrClientSession):
+		msg = "aiInvalidClientSession"
+		c.Response.Status = 400
 	case errors.Is(err, ai.ErrTaskConflict):
 		msg = "aiTaskConflict"
 		c.Response.Status = 409
