@@ -7,11 +7,15 @@ import (
 )
 
 type providerRunKey struct{}
+type providerSessionKey struct{}
 type providerRunScope struct{ Owner, Run string }
 
 // Only the engine creates this scope, after claiming the authoritative task.
 func withProviderRun(ctx context.Context, owner, run string) context.Context {
 	return context.WithValue(ctx, providerRunKey{}, providerRunScope{Owner: owner, Run: run})
+}
+func withProviderSession(ctx context.Context, session string) context.Context {
+	return context.WithValue(ctx, providerSessionKey{}, session)
 }
 
 // This value exists only between model rounds in one worker. Unexported fields

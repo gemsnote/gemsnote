@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+
+	appversion "github.com/gemsnote/gemsnote/app/version"
 )
 
 // Protocol describes implemented wire capabilities, not an unverified model list.
@@ -66,6 +68,7 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 	} else {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
+	setProviderHeaders(req, p)
 	response, err := client.Do(req)
 	if err != nil {
 		cleanup()
@@ -89,6 +92,28 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 		return nil, nil, failure
 	}
 	return response, cleanup, nil
+}
+
+func setProviderHeaders(req *http.Request, p Profile) {
+	base := strings.TrimRight(p.BaseURL, "/")
+	if p.APIStyle != "openai-chat" {
+		return
+	}
+	switch base {
+	case "https://opencode.ai/inference/go/v1":
+		session, _ := req.Context().Value(providerSessionKey{}).(string)
+		if session == "" {
+			if scope, ok := req.Context().Value(providerRunKey{}).(providerRunScope); ok {
+				session = scope.Run
+			}
+		}
+		if session != "" {
+			req.Header.Set("x-opencode-session", session)
+		}
+		req.Header.Set("User-Agent", "gemsnote/"+appversion.Current)
+	case "https://api.cline.bot/api/v1":
+		req.Header.Set("X-Response-Format", "openai")
+	}
 }
 
 func accountChatUsage(result *ChatResult, bodyBytes int) {

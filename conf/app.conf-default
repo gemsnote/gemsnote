@@ -31,7 +31,7 @@ ai.enabled=false
 ai.keys=
 # 当前使用的主密钥版本，例如 v1。
 ai.active_key=
-# 允许服务端 LLM 代理访问的 HTTPS 源，空格分隔。
+# 自定义 OpenAI Completion 的 HTTPS 源白名单，空格分隔；内置供应商地址自动允许。
 ai.origins=
 # 允许访问的内网源；只有列出的源可以解析到私网地址。
 ai.private_origins=

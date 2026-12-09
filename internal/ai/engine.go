@@ -114,6 +114,7 @@ func (e Engine) Execute(ctx context.Context, id string) error {
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(limits.TaskTimeoutSeconds)*time.Second)
 	defer cancel()
 	runCtx = withProviderRun(runCtx, w.Owner, w.Run.ID)
+	runCtx = withProviderSession(runCtx, w.Run.SessionID)
 	monitorDone := make(chan struct{})
 	defer close(monitorDone)
 	go func() {

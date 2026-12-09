@@ -20,6 +20,20 @@ func TestOutboundRejectsUnapprovedOrigins(t *testing.T) {
 	}
 }
 
+func TestBuiltinProviderOriginsDoNotRequireOperatorConfiguration(t *testing.T) {
+	p := OutboundPolicy{}
+	for _, raw := range BuiltinOrigins {
+		if _, _, err := p.Validate(raw + "/v1"); err != nil {
+			t.Fatalf("built-in %s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"https://unknown.example/v1", "http://api.openai.com/v1", "https://api.openai.com:444/v1"} {
+		if _, _, err := p.Validate(raw); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
+
 func TestOutboundRejectsPrivateDNSAndMetadata(t *testing.T) {
 	for _, address := range []string{"127.0.0.1", "10.0.0.1", "::1", "::ffff:127.0.0.1", "169.254.169.254", "100.100.100.200"} {
 		p := OutboundPolicy{Origins: []string{"https://models.example"}, Lookup: func(context.Context, string) ([]netip.Addr, error) {

@@ -14,6 +14,15 @@ import (
 
 var ErrEndpoint = errors.New("aiEndpointNotAllowed")
 
+// Built-in provider hosts are fixed by the application. Operator origins only
+// extend this list for custom OpenAI-compatible endpoints.
+var BuiltinOrigins = []string{
+	"https://api.openai.com", "https://api.anthropic.com",
+	"https://generativelanguage.googleapis.com", "https://api.deepseek.com",
+	"https://dashscope.aliyuncs.com", "https://api.minimax.io",
+	"https://open.bigmodel.cn", "https://opencode.ai", "https://api.cline.bot",
+}
+
 // Origins is an exact origin allowlist controlled by the operator, never by
 // profile owners. PrivateOrigins is a separate explicit opt-in for local services.
 type OutboundPolicy struct {
@@ -63,7 +72,7 @@ func (p OutboundPolicy) Validate(raw string) (*url.URL, bool, error) {
 		return nil, false, err
 	}
 	private := containsOrigin(p.PrivateOrigins, key)
-	if !private && (!containsOrigin(p.Origins, key) || u.Scheme != "https") {
+	if !private && (!containsOrigin(p.Origins, key) && !containsOrigin(BuiltinOrigins, key) || u.Scheme != "https") {
 		return nil, false, ErrEndpoint
 	}
 	return u, private, nil

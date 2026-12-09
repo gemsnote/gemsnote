@@ -50,6 +50,20 @@ export const aiProviders = [
     models: ["glm-5.3"],
   },
   {
+    id: "opencode-go",
+    name: "OpenCode Go",
+    style: "openai-chat",
+    url: "https://opencode.ai/inference/go/v1",
+    models: [] as string[],
+  },
+  {
+    id: "cline-pass",
+    name: "Cline Pass",
+    style: "openai-chat",
+    url: "https://api.cline.bot/api/v1",
+    models: [] as string[],
+  },
+  {
     id: "custom",
     name: "OpenAI Completion",
     style: "openai-chat",
