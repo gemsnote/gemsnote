@@ -71,6 +71,13 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "ai-client-sessions", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(ai.ClientSessionSchema)
+			return err
+		}
+		return nil
+	}},
 	{id: "ai-event-cleanup", up: func(database Database) error {
 		if postgres, ok := database.(*PostgresDatabase); ok {
 			_, err := postgres.db.Exec(ai.EventCleanupSchema)

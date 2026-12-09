@@ -181,6 +181,18 @@ async function open() {
   if(!positioned){position.value={x:Math.max(8,window.innerWidth-664),y:70};positioned=true}
   await nextTick();clampPosition();jumpToLatest();
   try {
+    const result = await client.request("/ai/profiles");
+    if (disposed) return;
+    profiles.value = Array.isArray(result.Profiles) ? result.Profiles : [];
+    if (!profiles.value.some(profile=>profile.id===selected.value))
+      selected.value =
+        (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
+    activeProfile = selected.value;
+  } catch (error) {
+    if (!disposed) problem.value = errorMessage(error);
+  }
+  if (disposed) return;
+  try {
     const remote = await client.request('/ai/client-sessions');
     if (Array.isArray(remote.Sessions)) {
       const known = new Map(sessions.value.map(item => [item.id, item]));
@@ -191,13 +203,19 @@ async function open() {
       if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
       const active = currentSession(); if (active) restoreSession(active);
     }
-    const result = await client.request("/ai/profiles");
-    if (disposed) return;
-    profiles.value = result.Profiles;
-    if (!profiles.value.some(profile=>profile.id===selected.value))
-      selected.value =
-        (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
-    activeProfile = selected.value;
+  } catch {
+    // A failed history request must not prevent the model and local conversation from loading.
+  }
+  if (!currentSession()) {
+    const item = newSession(props.noteId);
+    sessions.value.unshift(item);
+    activeSessionId.value = item.id;
+    restoreSession(item);
+  }
+  if (!profiles.value.some(profile=>profile.id===selected.value))
+    selected.value = (profiles.value.find(profile=>profile.default)||profiles.value[0])?.id || '';
+  activeProfile = selected.value;
+  try {
     const mcpReady=props.mcpConfigured||(props.mcpProbeSupported&&(await client.request("/ai/capabilities")).MCP?.Configured===true);
     if(mcpReady){
       const services=await client.request('/mcp/services');if(disposed)return;
@@ -324,13 +342,14 @@ let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
 let activeProfile = "";
 const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
 function newSession(noteId = props.noteId): AISession {
-  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: '', grants: [], mcpDisabled: [], mcpDisabledTools: [] };
+  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, grants: [], mcpDisabled: [], mcpDisabledTools: [] };
 }
 function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
 function restoreSession(session: AISession) {
   stop();
   harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state);
   messages.value = session.messages.map(item => ({ ...item }));
+  grants.clear();
   for (const scope of session.grants) grants.add(scope);
   mcpDisabled.value = [...session.mcpDisabled];
   mcpDisabledTools.value = [...session.mcpDisabledTools];
@@ -440,12 +459,18 @@ function createSession() {
   grants.clear(); mode.value = 'ask'; restoreSession(item); sessionMenu.value = false; persist();
 }
 async function removeSession(id: string) {
-  if (sessions.value.length <= 1 || busy.value) return;
+  if (busy.value || pendingSave.value || pendingMCP.value) return;
   const item = sessions.value.find(value => value.id === id);
   if (!item || !await confirmAction(tr('删除此会话及其记录？', 'Delete this conversation and its history?'))) return;
+  if (busy.value || pendingSave.value || pendingMCP.value) return;
+  if (id === activeSessionId.value) window.clearTimeout(remoteSaveTimer);
+  try { await client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}); }
+  catch (error) { problem.value = errorMessage(error); return; }
   sessions.value = sessions.value.filter(value => value.id !== id);
-  void client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}).catch(() => undefined);
-  if (id === activeSessionId.value) { activeSessionId.value = sessions.value[0].id; restoreSession(sessions.value[0]); }
+  if (id === activeSessionId.value) {
+    if (!sessions.value.length) sessions.value.push(newSession(props.noteId));
+    activeSessionId.value = sessions.value[0].id; restoreSession(sessions.value[0]);
+  }
   sessionMenu.value = false; persist();
 }
 function switchSession(id: string) {
@@ -661,7 +686,7 @@ onBeforeUnmount(() => {
         <div class="session-menu-title">{{tr('会话','Conversations')}}</div>
         <div v-for="item in sessions" :key="item.id" class="session-row" :class="{active:item.id===activeSessionId}">
           <button type="button" class="session-select" @click="switchSession(item.id)"><strong>{{item.title}}</strong><small>{{item.noteId ? item.noteId : tr('未绑定笔记','No note')}}</small></button>
-          <button v-if="sessions.length>1" type="button" class="session-delete" :aria-label="tr('删除会话','Delete conversation')" @click="removeSession(item.id)"><UiIcon name="trash" /></button>
+          <button type="button" class="session-delete" :aria-label="tr('删除会话','Delete conversation')" :title="tr('删除会话','Delete conversation')" @click="removeSession(item.id)"><UiIcon name="close" /></button>
         </div>
       </div>
       <div class="conversation-container">

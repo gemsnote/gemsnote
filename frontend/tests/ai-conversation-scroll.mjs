@@ -26,6 +26,7 @@ try{
    else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
    else if(path==='/api2/attachments')data=[]
    else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true}]}
+   else if(path==='/api2/ai/client-sessions'){await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
    else if(path==='/api2/ai/proxy'){
     proxyCalls++
     if(holdProxy){holdProxy=false;await new Promise(resolve=>releaseProxy=resolve)}
@@ -39,6 +40,7 @@ try{
   const entry=page.getByRole('button',{name:english?'AI assistant':'AI 助手',exact:true})
   await entry.click()
   const panel=page.getByRole('dialog',{name:english?'AI assistant':'AI 助手',exact:true}),history=panel.locator('.conversation'),jump=panel.getByRole('button',{name:english?'Jump to latest message':'跳到最新消息'}),input=panel.getByRole('textbox',{name:english?'Message to AI':'给 AI 的消息'})
+  await expect(panel.getByRole('combobox',{name:english?'Model':'模型'})).toContainText('Fixture')
   const distance=()=>history.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)
   await expect.poll(distance).toBeLessThan(2)
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()

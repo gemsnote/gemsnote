@@ -27,13 +27,13 @@ func TestMigrationsIndependentOfReleaseVersion(t *testing.T) {
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 15 || database.recorded[0] != "shared-note-placements" || database.recorded[1] != "ai-profiles" || database.recorded[2] != "ai-tasks" || database.recorded[3] != "ai-event-cleanup" || database.recorded[4] != "ai-context-scope" || database.recorded[5] != "ai-transfers" || database.recorded[6] != "ai-transfer-files" || database.recorded[7] != "ai-transfer-access" || database.recorded[8] != "ai-note-media-policy" || database.recorded[9] != "ai-session-handoffs" || database.recorded[10] != "private-notes-and-notebooks" || database.recorded[11] != "mcp-services-and-calls" || database.recorded[12] != "mcp-service-controls" || database.recorded[13] != "ai-profile-request-limits" || database.recorded[14] != "mcp-tested-activation" {
+	if len(database.recorded) != 16 || database.recorded[0] != "shared-note-placements" || database.recorded[1] != "ai-profiles" || database.recorded[2] != "ai-tasks" || database.recorded[3] != "ai-client-sessions" || database.recorded[4] != "ai-event-cleanup" || database.recorded[5] != "ai-context-scope" || database.recorded[6] != "ai-transfers" || database.recorded[7] != "ai-transfer-files" || database.recorded[8] != "ai-transfer-access" || database.recorded[9] != "ai-note-media-policy" || database.recorded[10] != "ai-session-handoffs" || database.recorded[11] != "private-notes-and-notebooks" || database.recorded[12] != "mcp-services-and-calls" || database.recorded[13] != "mcp-service-controls" || database.recorded[14] != "ai-profile-request-limits" || database.recorded[15] != "mcp-tested-activation" {
 		t.Fatalf("unexpected migrations: %v", database.recorded)
 	}
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 15 {
+	if len(database.recorded) != 16 {
 		t.Fatal("migration ran twice")
 	}
 }
