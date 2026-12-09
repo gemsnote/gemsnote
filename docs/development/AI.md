@@ -48,6 +48,8 @@ Web 代理复用 AI 加密配置、模型地址白名单、PostgreSQL 和 Redis�
 
 ## 服务端配置
 
+客户端会话通过 `GET /api2/ai/client-sessions` 获取，`POST /api2/ai/client-sessions` 保存快照，`DELETE /api2/ai/client-sessions/:id` 删除。所有操作绑定当前登录用户，不能通过提交用户 ID 访问其他账户。会话允许不关联笔记，关联字段 `noteId` 使用服务端 ID；列表返回 `noteTitle` 供显示。单个快照最大 8 MiB，列表返回最近 30 项。快照包含对话和客户端工具上下文，不包含模型密钥；各端本地缓存按服务器和账户隔离。客户端按快照更新时间合并，避免旧服务端记录覆盖较新本地记录，保存失败必须提示。
+
 默认不启用。当前存储需要 PostgreSQL。Compose 与 Release 读取 `conf/app.conf`（键名见下表第二列）；环境变量仅用于原生部署与测试覆盖，优先级高于配置文件。
 
 | 环境变量 | app.conf 键 | 含义 |
