@@ -61,7 +61,7 @@ func TestPostgresImportedMetadataAndNotebookDelete(t *testing.T) {
 		t.Fatal(msg)
 	}
 	note = service.NoteS.GetNoteById(noteID)
-	if !note.IsTrash || note.IsDeleted || service.NoteS.GetNoteContent(noteID, user.Hex()).Content != "# Body\n" || !service.NotebookS.GetNotebookById(book.Hex()).IsDeleted {
+	if !note.IsTrash || note.IsDeleted || service.NoteS.GetNoteContent(noteID, user.Hex()).Content != "# Body\n" || service.NotebookS.GetNotebookById(book.Hex()).IsDeleted || !service.NotebookS.GetNotebookById(book.Hex()).IsTrash {
 		t.Fatal("notes must remain recoverable in Trash")
 	}
 	empty := bson.NewObjectId()
@@ -69,7 +69,7 @@ func TestPostgresImportedMetadataAndNotebookDelete(t *testing.T) {
 		t.Fatal("empty fixture")
 	}
 	(Notebook{makeController("/api2/notebook/deleteNotebook", nil)}).DeleteNotebook(empty.Hex(), true)
-	if !service.NotebookS.GetNotebookById(empty.Hex()).IsDeleted {
+	if !service.NotebookS.GetNotebookById(empty.Hex()).IsTrash || service.NotebookS.GetNotebookById(empty.Hex()).IsDeleted {
 		t.Fatal("empty notebook was not deleted")
 	}
 }

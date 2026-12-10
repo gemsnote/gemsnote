@@ -3476,7 +3476,7 @@ paths:
                 toUserId: {type: string}
                 includeChildren: {type: boolean, default: false}
       responses:
-        '200': {description: 'JSON {Ok, Msg}；取消整本授权不删除单篇笔记的独立授权'}
+        '200': {description: 'JSON {Ok, Msg}；取消整本授权不删除单篇笔记的独立授权，仅影响 toUserId。仍有用户分组授权时返回 notebookShareStillGranted，应修改对应分组共享。'}
   /notebook/copyShared:
     post:
       operationId: api2CopySharedNotebook
@@ -3486,6 +3486,17 @@ paths:
         sharedCopyExists。update 复用原笔记本及笔记 ID，更新对应来源内容，添加来源新增项，
         保留本地新增项和已移动副本的位置；不删除本地内容。副本来源仅记录于此功能上线后的复制操作，
         无法按名称可靠识别更早创建的副本。
+        大笔记本使用分批协议：客户端生成一个 24 位十六进制 copyId，并始终携带同一份请求参数和
+        batchSize=100 重复请求，直到 Complete=true。每次最多处理 100 篇笔记；慢资源时在条目之间
+        提前返回进度以避免长请求。任务清单、预分配目标 ID 和断点记录在数据库中，响应丢失或服务重启
+        后重试同一 copyId 会继续未完成项，不会重复创建。网络错误或 502/503/504 可用同一请求重试，
+        不应更换 copyId。更新副本的修改与断点在同一事务提交。完成前逐项核对副本、正文及来源关系；
+        CopiedNotes=TotalNotes 且 Complete=true 才表示成功。清单固定于任务开始时，期间新增的来源笔记
+        不在本次清单中；来源版本变化返回 notebookCopySourceChanged，需重新确认更新已有副本。
+        之前同步请求超时留下的部分副本，可选择更新旧副本，再启动新的分批任务补齐。无批次参数的请求
+        最多允许复制 100 篇，超出返回 notebookCopyBatchRequired，且不创建副本。
+        取消通过 /notebook/cancelCopy 请求；服务端在当前条目完成并保存断点后停止，只有 Cancelled=true
+        才确认停止。已完成的副本会保留。继续复制先调用 /notebook/resumeCopy，再复用原 copyId 请求。
       requestBody:
         required: true
         content:
@@ -3501,8 +3512,49 @@ paths:
                 copyMode: {type: string, enum: [new, update]}
                 targetId: {type: string, description: update 时由 copyTargets 返回的目标笔记本 ID}
                 usn: {type: integer, description: update 时目标笔记本的 USN}
+                copyId: {type: string, pattern: '^[a-fA-F0-9]{24}$', description: 分批任务的客户端稳定 ID；失败重试或续传必须复用}
+                batchSize: {type: integer, enum: [100], description: 分批请求固定为100篇；最后一批或慢资源时可以少于100篇}
       responses:
-        '200': {description: 'JSON {Ok, NotebookId, CopiedNotes, Msg}；禁止复制本人的普通笔记本，失败时 Msg=notebookCopyPartial，已完成副本保留'}
+        '200': {description: '分批 JSON {Ok, CopyId, NotebookId, CopiedNotes, TotalNotes, Complete, CancelRequested, Cancelled, Msg}。仅 Complete=true 代表完成；失败保留已完成项及断点。无批次小任务响应为 {Ok, NotebookId, CopiedNotes, Msg}，部分失败 Msg=notebookCopyPartial。'}
+  /notebook/cancelCopy:
+    post:
+      operationId: api2CancelNotebookCopy
+      summary: 取消当前用户的分批复制任务
+      description: >-
+        CancelRequested 表示已请求取消，Cancelled 才表示服务端已停止。在当前条目提交后停止，
+        保留已完成副本与断点。应重复请求直到 Cancelled 或 Complete 为 true。
+        若取消早于首批计划创建，会记录取消标记阻止延迟到达的首批请求。
+        任务仅允许所属用户操作，取消不影响共享来源。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [copyId]
+              properties:
+                copyId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+      responses:
+        '200': {description: 'JSON {Ok, CopyId, NotebookId, CopiedNotes, TotalNotes, Complete, CancelRequested, Cancelled, Msg}'}
+  /notebook/resumeCopy:
+    post:
+      operationId: api2ResumeNotebookCopy
+      summary: 恢复当前用户已取消的分批复制任务
+      description: >-
+        停止后清除取消标记，再用原参数和 copyId 调用 copyShared 继续。重复恢复幂等；
+        工作线程尚未停止时返回 notebookCopyBusy，不会重新启动并发工作。
+        尚未创建计划的取消标记返回 RestartRequired=true，此时可生成新 copyId 启动新任务。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [copyId]
+              properties:
+                copyId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+      responses:
+        '200': {description: 'JSON {Ok, CopyId, NotebookId, CopiedNotes, TotalNotes, Complete, CancelRequested, Cancelled, RestartRequired, Msg}'}
   /share/copyTargets:
     post:
       operationId: api2SharedCopyTargets
@@ -4093,10 +4145,115 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /trash/restoreNote:
+    post:
+      operationId: api2RestoreTrashNote
+      summary: 从服务端恢复回收站笔记，不接收客户端正文
+      description: >-
+        接收 noteId 与可选 notebookId；省略目标时使用原笔记本，目标必须是当前用户的正常笔记本。
+        保留服务端正文和附件，仅恢复状态及所属笔记本并生成 USN。客户端随后下载恢复后的原正文，
+        不能把只有标题的回收站缓存通过 updateNote 或 save 作为空正文上传。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noteId]
+              properties:
+                noteId: {type: string}
+                notebookId: {type: string}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}；拒绝跨用户恢复和恢复到仍在回收站的笔记本'}
+  /trash/renameTag:
+    post:
+      operationId: api2RenameTrashTag
+      summary: 在服务端重命名当前用户归档笔记中的标签
+      description: 客户端只缓存回收站标题；全局标签重命名在此更新归档引用，不下载或覆盖正文。替换去重，保留标签原序，为变更笔记生成 USN。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oldTag, newTag]
+              properties:
+                oldTag: {type: string, minLength: 1, maxLength: 200}
+                newTag: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}；重复调用无额外变更'}
+  /trash/empty:
+    post:
+      operationId: api2EmptyTrash
+      summary: 永久清空当前登录用户的整个回收站
+      description: >-
+        必须由客户端显示不可撤销的确认提示，并发送 confirmed=true。一次事务将当前用户所有
+        IsTrash=true 且未永久删除的笔记、笔记本标记为永久删除，包括空笔记本与单独回收的笔记。
+        正常笔记与其他用户数据不受影响。每条删除标记获得独立 USN，其他客户端通过正常同步清除
+        本地副本；保留同步删除记录。重复请求只处理新出现的回收站内容，空回收站返回零计数。
+        Desktop/mobile 执行前先完成本地待上传修改，成功后重新同步回收站状态。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              properties:
+                confirmed: {type: boolean, enum: [true]}
+      responses:
+        '200':
+          description: 'JSON {Ok, DeletedNotes, DeletedNotebooks, Msg}；未明确确认时返回 invalidRequest'
+  /notebook/restore:
+    post:
+      operationId: api2RestoreNotebook
+      summary: 恢复本人回收站笔记本、子笔记本及其中所有笔记
+      description: >-
+        保持笔记本和笔记的原 ID、层级、正文和时间。单独恢复的子笔记本若父级仍在回收站或不存在，
+        则恢复到根目录，避免不可见。恢复包含仍位于这些笔记本中的所有未永久删除笔记。
+        整体事务提交，为变化的笔记、笔记本及标签计数生成 USN，客户端通过正常同步获取。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId]
+              properties:
+                notebookId: {type: string}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}，仅本人可操作'}
+  /notebook/deleteTrash:
+    post:
+      operationId: api2PurgeNotebook
+      summary: 永久删除本人回收站笔记本及其内容
+      description: >-
+        必须先在回收站中。原子地为所选笔记本、仍属于它的子笔记本及其中的笔记发布删除标记，
+        为同步保留 tombstone。操作前客户端必须再次确认。已经恢复并移出的子笔记本不会被删除。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId]
+              properties:
+                notebookId: {type: string}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}，拒绝永久删除正常状态的笔记本'}
   /notebook/deleteNotebook:
     post:
       operationId: api2Deletenotebook_notebook_deleteNotebook
-      summary: Notebook.DeleteNotebook（笔记本，完整 schema 待补充）
+      summary: 将本人笔记本放入回收站并保留 ID 和层级
+      description: >-
+        空笔记本可直接进入回收站。deleteNotes=true 时原子地将所选笔记本、子笔记本及其中的笔记
+        放入回收站，不拆散其 NotebookId/ParentNotebookId 关系。未选择同时处理内容时，非空笔记本
+        会被拒绝。回收站状态为 IsTrash=true、IsDeleted=false；仅永久删除才发布 IsDeleted=true。
+        bootstrap 的 Notebooks 仅含正常笔记本，TrashNotebooks 返回回收站树；trash=true 且没有
+        notebookId 的 notes 请求只返回不属于回收站笔记本的单独回收笔记，指定 notebookId 则列出该本内容。
+        客户端同步对 IsTrash=true 仅保存笔记本、标题及必要定位元数据，不下载正文或媒体；
+        getNoteContents/getSyncNotesWithContent 对回收站条目返回空 Content 且不附媒体清单，正文仍保存在服务端。
+        已上传的本地回收站正文、媒体和历史缓存会清理；未上传的 dirty 修改需先上传，不可直接丢弃。
       tags:
       - notebooks
       x-coverage: skeleton
@@ -4298,6 +4455,10 @@ paths:
                 additionalProperties: true
   /client/notebook/delete:
     post:
+      description: >-
+        携带 notebookId、usn 和可选 deleteNotes。删除采用与 /notebook/deleteNotebook 相同的
+        整本回收语义；USN 校验与变更在同一事务内。同步笔记本响应含 IsTrash，客户端必须保留
+        回收站笔记本记录和笔记所属关系，不能将其当作 IsDeleted 墓碑清除。
       operationId: api2Deletenotebook_client_notebook_delete
       summary: ApiNotebook.DeleteNotebook（旧路径别名，完整 schema 待补充）
       tags:

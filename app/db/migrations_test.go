@@ -28,7 +28,7 @@ func TestMigrationsIndependentOfReleaseVersion(t *testing.T) {
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	expected := []string{"shared-note-placements", "ai-profiles", "ai-tasks", "ai-client-sessions", "ai-event-cleanup", "ai-context-scope", "ai-transfers", "ai-transfer-files", "ai-transfer-access", "ai-note-media-policy", "ai-session-handoffs", "private-notes-and-notebooks", "mcp-services-and-calls", "mcp-service-controls", "ai-profile-request-limits", "mcp-tested-activation", "shared-copy-sources"}
+	expected := []string{"shared-note-placements", "ai-profiles", "ai-tasks", "ai-client-sessions", "ai-event-cleanup", "ai-context-scope", "ai-transfers", "ai-transfer-files", "ai-transfer-access", "ai-note-media-policy", "ai-session-handoffs", "private-notes-and-notebooks", "mcp-services-and-calls", "mcp-service-controls", "ai-profile-request-limits", "mcp-tested-activation", "shared-copy-sources", "shared-notebook-copy-jobs", "shared-notebook-copy-cancel"}
 	if !reflect.DeepEqual(database.recorded, expected) {
 		t.Fatalf("unexpected migrations: %v", database.recorded)
 	}

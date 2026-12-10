@@ -171,10 +171,28 @@ func TestNotebookSharingAndCopyPostgres(t *testing.T) {
 	if len(shareService.ListShareNotes(reader.Hex(), owner.Hex(), 2, 1, "Title", true)) != 0 {
 		t.Fatal("direct-note pagination repeated a note")
 	}
+	if ok, _, _ := shareService.AddShareNotebookToUserId(book.Hex(), 0, owner.Hex(), outsider.Hex()); !ok {
+		t.Fatal("second recipient fixture")
+	}
+	// A recipient cannot revoke an owner's grant, and revoking one recipient
+	// must preserve other recipients and independent per-note shares.
+	controller(reader, map[string]interface{}{"notebookId": book.Hex(), "toUserId": outsider.Hex(), "includeChildren": true}).NotebookUnshare()
+	if !shareService.HasReadNotebookPerm(owner.Hex(), outsider.Hex(), book.Hex()) {
+		t.Fatal("foreign notebook revoke accepted")
+	}
+	controller(owner, map[string]interface{}{"notebookId": book.Hex(), "toUserId": reader.Hex(), "includeChildren": true}).NotebookUnshare()
+	if shareService.HasReadNotebookPerm(owner.Hex(), reader.Hex(), book.Hex()) || shareService.HasReadNotebookPerm(owner.Hex(), reader.Hex(), child.Hex()) {
+		t.Fatal("notebook grant not revoked")
+	}
+	if !shareService.HasReadNotebookPerm(owner.Hex(), outsider.Hex(), book.Hex()) {
+		t.Fatal("other recipient revoked")
+	}
+	if !shareService.HasReadPerm(owner.Hex(), reader.Hex(), note.Hex()) {
+		t.Fatal("independent note grant revoked")
+	}
 	if !shareService.DeleteShareNote(note.Hex(), owner.Hex(), reader.Hex()) {
 		t.Fatal("direct unshare failed")
 	}
-	controller(owner, map[string]interface{}{"notebookId": book.Hex(), "toUserId": reader.Hex(), "includeChildren": true}).NotebookUnshare()
 	if shareService.HasReadPerm(owner.Hex(), reader.Hex(), note.Hex()) {
 		t.Fatal("revoked grant still readable")
 	}

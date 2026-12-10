@@ -3,6 +3,7 @@ package controllers
 import (
 	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
+	"github.com/gemsnote/gemsnote/app/service"
 	"github.com/revel/revel"
 	"gopkg.in/mgo.v2/bson"
 	"strings"
@@ -111,19 +112,28 @@ func (c Api2) NotebookUnshare() revel.Result {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "sharingLoadFailed"})
 		}
 	}
+	for _, item := range books {
+		if shareService.HasReadNotebookPerm(c.GetUserId(), p.ToUserID, item.NotebookId.Hex()) {
+			return c.RenderJSON(info.Re{Ok: false, Msg: "notebookShareStillGranted"})
+		}
+	}
 	return c.RenderJSON(info.Re{Ok: true})
 }
 
+type notebookCopyRequest struct {
+	NotebookID      string `json:"notebookId"`
+	OwnerID         string `json:"ownerId"`
+	ParentID        string `json:"parentNotebookId"`
+	IncludeChildren bool   `json:"includeChildren"`
+	Mode            string `json:"copyMode"`
+	TargetID        string `json:"targetId"`
+	USN             int    `json:"usn"`
+	CopyID          string `json:"copyId,omitempty"`
+	BatchSize       int    `json:"batchSize,omitempty"`
+}
+
 func (c Api2) CopySharedNotebook() revel.Result {
-	var p struct {
-		NotebookID      string `json:"notebookId"`
-		OwnerID         string `json:"ownerId"`
-		ParentID        string `json:"parentNotebookId"`
-		IncludeChildren bool   `json:"includeChildren"`
-		Mode            string `json:"copyMode"`
-		TargetID        string `json:"targetId"`
-		USN             int    `json:"usn"`
-	}
+	var p notebookCopyRequest
 	if c.body(&p) != nil || !bson.IsObjectIdHex(p.NotebookID) || !bson.IsObjectIdHex(p.OwnerID) || p.ParentID != "" && !bson.IsObjectIdHex(p.ParentID) {
 		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
 	}
@@ -133,6 +143,16 @@ func (c Api2) CopySharedNotebook() revel.Result {
 	}
 	if p.Mode != "" && p.Mode != "new" && p.Mode != "update" {
 		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
+	}
+	if p.CopyID != "" || p.BatchSize != 0 {
+		return c.copySharedNotebookBatch(p)
+	}
+	_, inventory, inventoryErr := db.NotebookCopySnapshot(p.OwnerID, p.NotebookID, p.IncludeChildren)
+	if inventoryErr != nil {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "saveFailed"})
+	}
+	if len(inventory) > 100 {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "notebookCopyBatchRequired"})
 	}
 	unlock, err := db.LockSharedCopy(me, p.OwnerID, p.NotebookID, "notebook")
 	if err != nil {
@@ -259,4 +279,21 @@ func (c Api2) CopySharedNotebook() revel.Result {
 		}
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "NotebookId": root, "CopiedNotes": copied})
+}
+
+func (c Api2) RestoreNotebook() revel.Result { return c.notebookTrashAction("restore") }
+func (c Api2) PurgeNotebook() revel.Result   { return c.notebookTrashAction("purge") }
+func (c Api2) notebookTrashAction(action string) revel.Result {
+	var p struct {
+		NotebookID string `json:"notebookId"`
+	}
+	if c.body(&p) != nil || !bson.IsObjectIdHex(p.NotebookID) {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
+	}
+	service.HistoryMutationMutex.Lock()
+	defer service.HistoryMutationMutex.Unlock()
+	if err := db.NotebookTrash(c.GetUserId(), p.NotebookID, action, true); err != nil {
+		return c.RenderJSON(info.Re{Ok: false, Msg: err.Error()})
+	}
+	return c.RenderJSON(info.Re{Ok: true})
 }

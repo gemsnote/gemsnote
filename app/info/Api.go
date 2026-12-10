@@ -97,6 +97,7 @@ type ApiUser struct {
 // Notebook
 // ----------
 type ApiNotebook struct {
+	IsTrash          bool          `json:"IsTrash"`
 	NotebookId       bson.ObjectId `bson:"_id,omitempty"` // 必须要设置bson:"_id" 不然mgo不会认为是主键
 	UserId           bson.ObjectId `bson:"UserId"`
 	ParentNotebookId bson.ObjectId `bson:"ParentNotebookId,omitempty"` // 上级

@@ -65,7 +65,7 @@ func (c Web) Bootstrap() revel.Result {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "sharingLoadFailed"})
 		}
 	}
-	response := map[string]interface{}{"Ok": true, "User": profile, "IsAdmin": configService.IsAdmin(c.GetUserId()), "Notebooks": notebookService.GetNotebooks(userId), "SharedNotebooks": notebooks, "SharedUsers": users, "Tags": tags, "TotalNotes": noteService.CountNote(userId), "TotalStarred": starredCount, "Version": configService.GetVersion()}
+	response := map[string]interface{}{"Ok": true, "User": profile, "IsAdmin": configService.IsAdmin(c.GetUserId()), "Notebooks": notebookService.GetNotebooks(userId), "TrashNotebooks": notebookService.GetTrashNotebooks(userId), "SharedNotebooks": notebooks, "SharedUsers": users, "Tags": tags, "TotalNotes": noteService.CountNote(userId), "TotalStarred": starredCount, "Version": configService.GetVersion()}
 	if sharing != nil {
 		response["Sharing"] = sharing
 	}
@@ -107,7 +107,9 @@ func (c Web) Notes(notebookId, key, tag, sort string, trash bool) revel.Result {
 	size := c.noteListPageSize()
 	asc := c.Params.Values.Get("isAsc") == "true"
 	starred := c.Params.Form.Get("starred") == "true"
-	if starred {
+	if trash {
+		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, true, c.GetPage(), size, sort, asc, false)
+	} else if starred {
 		_, notes = noteService.ListStarNotes(c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else if key != "" {
 		_, notes = noteService.SearchNote(key, c.GetUserId(), c.GetPage(), size, sort, asc, false)

@@ -13,6 +13,7 @@ try{
   const users=[{UserId:'self',Username:'current-admin',Email:'self@example.test',Role:'admin',Flag:'A',Verified:true},{UserId:'other',Username:'other-user',Email:'other@example.test',Role:'user',Flag:'A'}]
   let changes=0,flagChanges=0,createdUser=null,failRole=false,resends=0,failResend=false,failSettings=false,releaseSave,mcpReady=false,mcpReads=0,failCreate=false,createCount=0
   const searches=[]
+  const passwordResets=[];let failReset=false
   await page.route('**/api2/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname
    let data={Ok:true}
@@ -35,6 +36,12 @@ try{
     createdUser=Object.fromEntries(new URLSearchParams(req.postData()))
     expect(createdUser.username).toBe('new-user');expect(createdUser.email).toBe('new@example.test');expect(createdUser.pwd).toBeUndefined()
     data={Ok:true,UserId:'created',TaskId:'invitation',MailError:''}
+   }
+   if(path==='/api2/web/adminResetPwd'){
+    const payload=Object.fromEntries(new URLSearchParams(req.postData()))
+    expect(payload).toEqual({userId:'other',pwd:'New-password-123'})
+    passwordResets.push(payload)
+    data=failReset?{Ok:false,Msg:'saveFailed'}:{Ok:true}
    }
    if(path==='/api2/admin/resendVerification'){
     expect(req.headers()['accept-language']).toBe(language)
@@ -99,6 +106,24 @@ try{
   await expect(self.getByRole('combobox')).toBeDisabled()
   await expect(self.getByRole('combobox')).toHaveValue('admin')
   const other=page.getByRole('row').filter({hasText:'other-user'})
+  await other.getByRole('button',{name:label('重置密码','Reset password'),exact:true}).click()
+  const resetDialog=page.getByRole('dialog',{name:label('重置密码','Reset password')+' · other-user'})
+  await expect(resetDialog).toBeVisible()
+  const resetPassword=resetDialog.getByLabel(label('新密码','New password'),{exact:true})
+  const resetConfirmation=resetDialog.getByLabel(label('确认密码','Confirm password'),{exact:true})
+  const resetSubmit=resetDialog.getByRole('button',{name:label('确认重置','Confirm reset'),exact:true})
+  await resetPassword.fill('short');await resetConfirmation.fill('short');await resetSubmit.click()
+  expect(await resetPassword.evaluate(input=>input.validity.valid)).toBe(false);expect(passwordResets).toHaveLength(0)
+  await resetPassword.fill('New-password-123');await resetConfirmation.fill('Different-password');await resetSubmit.click()
+  await expect(resetDialog.getByRole('alert')).toContainText(label('两次输入的密码不一致','The passwords do not match.'));expect(passwordResets).toHaveLength(0)
+  await resetConfirmation.fill('New-password-123');failReset=true;await resetSubmit.click()
+  await expect(resetDialog.getByRole('alert')).toContainText(label('保存失败，请重试。','Could not save. Please try again.'))
+  await expect(resetDialog).toBeVisible();expect(passwordResets).toHaveLength(1)
+  failReset=false;await resetSubmit.click()
+  await expect(resetDialog.getByRole('status')).toContainText(label('密码已重置，用户现在可以使用新密码登录。','The password has been reset. The user can now sign in with the new password.'))
+  expect(passwordResets).toHaveLength(2)
+  await expect(resetDialog.locator('input[type=password]')).toHaveCount(0)
+  await resetDialog.getByRole('button',{name:label('关闭','Close'),exact:true}).click();await expect(resetDialog).toHaveCount(0)
   const role=other.getByRole('combobox')
   await expect(role).toHaveValue('user')
   await role.selectOption('admin')

@@ -20,7 +20,7 @@ import RichEditor from '../components/RichEditor.vue'
 import NotebookPicker from '../components/NotebookPicker.vue'
 import TagInput from '../components/TagInput.vue'
 import ShareRecipientInput from '../components/ShareRecipientInput.vue'
-import {copyReceived} from '../sharedCopy'
+import {copyReceived,cancelNotebookCopy,type NotebookCopyOperation} from '../sharedCopy'
 import ImportDialog from '../components/ImportDialog.vue'
 import {setAssistantAccount,assistantContext,attachAssistantWorkspace} from '../globalAssistant'
 import UiIcon from '../components/UiIcon.vue'
@@ -42,24 +42,55 @@ const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 // Keep the destination state, but do not stack two independent modal dialogs.
 const choosingSharedCopy=computed(()=>activeDialog.value?.kind==='shared-copy')
 const notebookDialog=ref<null|{id:string;title:string;owner:string;copy:boolean}>(null),notebookSharingBusy=ref(false),notebookSharingError=ref(''),notebookShareIdentity=ref(''),notebookCopyParent=ref(''),notebookIncludeChildren=ref(true),notebookShareUsers=ref<any[]>([])
+const notebookCopyOperation=ref<NotebookCopyOperation>({})
+const notebookCopyCancelling=ref(false)
+const outgoingUnshareBusy=ref(false)
+let notebookSharingRun=0
 async function showNotebookSharing(book:any,owner=''){
  if(!await flush())return
  bookMenu.value='';notebookSharingError.value='';notebookShareIdentity.value='';notebookCopyParent.value='';notebookIncludeChildren.value=true;notebookShareUsers.value=[]
  notebookDialog.value={id:book.NotebookId,title:book.Title,owner,copy:!!owner}
+ notebookCopyOperation.value={}
+ notebookCopyCancelling.value=false;notebookSharingRun++
  if(!owner)try{const r=await request('/notebook/shareMembers',{notebookId:book.NotebookId});notebookShareUsers.value=r.Users||[]}catch(e){notebookSharingError.value=errorMessage(e)}
 }
 async function submitNotebookSharing(){
  const dialog=notebookDialog.value;if(!dialog||notebookSharingBusy.value)return
+ const run=++notebookSharingRun
  notebookSharingBusy.value=true;notebookSharingError.value=''
  try{
-  if(dialog.copy){const result=await copyReceived(request,'notebook',dialog.owner,dialog.id,{notebookId:dialog.id,ownerId:dialog.owner,parentNotebookId:notebookCopyParent.value,includeChildren:notebookIncludeChildren.value});if(!result)return;await bootstrap();await select(result.NotebookId);notebookDialog.value=null}
+  if(dialog.copy){const result=await copyReceived(request,'notebook',dialog.owner,dialog.id,{notebookId:dialog.id,ownerId:dialog.owner,parentNotebookId:notebookCopyParent.value,includeChildren:notebookIncludeChildren.value},{operation:notebookCopyOperation.value});if(run!==notebookSharingRun||!result)return;await bootstrap();if(result.Cancelled)return;await select(result.NotebookId);notebookDialog.value=null}
   else{await request('/notebook/share',{notebookId:dialog.id,identity:notebookShareIdentity.value.trim(),includeChildren:notebookIncludeChildren.value});notebookShareIdentity.value='';const r=await request('/notebook/shareMembers',{notebookId:dialog.id});notebookShareUsers.value=r.Users||[];await bootstrap()}
- }catch(e){notebookSharingError.value=errorMessage(e);await bootstrap()}finally{notebookSharingBusy.value=false}
+ }catch(e){if(run===notebookSharingRun){notebookSharingError.value=errorMessage(e);await bootstrap()}}finally{if(run===notebookSharingRun)notebookSharingBusy.value=false}
+}
+async function cancelNotebookSharing(){
+ if(notebookCopyCancelling.value)return
+ const operation=notebookCopyOperation.value
+ if(operation.cancelled||!operation.id&&!notebookSharingBusy.value){notebookDialog.value=null;return}
+ notebookCopyCancelling.value=true;notebookSharingError.value=''
+ try{
+  const result=await cancelNotebookCopy(request,operation)
+  notebookSharingRun++;notebookSharingBusy.value=false
+  if(!operation.id){notebookDialog.value=null;return}
+  await bootstrap()
+  if(result.Complete){await select(result.NotebookId);notebookDialog.value=null}
+ }catch(e){notebookSharingError.value=errorMessage(e)}finally{notebookCopyCancelling.value=false}
 }
 async function revokeNotebookShare(id:string){
  const dialog=notebookDialog.value;if(!dialog||notebookSharingBusy.value||!await confirmAction(tr('取消对该用户的笔记本共享？','Stop sharing this notebook with this user?')))return
  notebookSharingBusy.value=true
  try{await request('/notebook/unshare',{notebookId:dialog.id,toUserId:id,includeChildren:notebookIncludeChildren.value});const r=await request('/notebook/shareMembers',{notebookId:dialog.id});notebookShareUsers.value=r.Users||[];await bootstrap()}catch(e){notebookSharingError.value=errorMessage(e)}finally{notebookSharingBusy.value=false}
+}
+async function unshareOutgoingNotebook(book:any,recipient:any){
+ bookMenu.value=''
+ if(outgoingUnshareBusy.value||!await flush())return
+ if(!await confirmAction(t('取消将“{notebook}”及其子笔记本共享给 {username}？单篇笔记的独立共享不受影响。',{notebook:book.Title,username:recipient.Username})))return
+ outgoingUnshareBusy.value=true
+ try{
+  await request('/notebook/unshare',{notebookId:book.NotebookId,toUserId:recipient.UserId,includeChildren:true})
+  await bootstrap()
+  if(sharingRecipient.value===recipient.UserId){if(!(boot.value.Sharing?.Recipients||[]).some((u:any)=>u.UserId===recipient.UserId))await select();else await load()}
+ }catch(e){error.value=errorMessage(e);await bootstrap()}finally{outgoingUnshareBusy.value=false}
 }
 const globalSearchInput=ref<HTMLInputElement>()
 function focusGlobalSearch(){globalSearchInput.value?.focus();globalSearchInput.value?.select()}
@@ -220,11 +251,24 @@ function compareBooks(a:any,b:any){return (Number(a.Seq)||0)-(Number(b.Seq)||0)|
 function sortBookTree(items:any[]):any[]{return [...(items||[])].sort(compareBooks).map(n=>({...n,Subs:sortBookTree(n.Subs||[])}))}
 function flatten(items:any[],depth=0):any[]{return (items||[]).flatMap(n=>[{...n,depth},...flatten(n.Subs,depth+1)])}
 const notebookTree=computed(()=>sortBookTree(boot.value.Notebooks||[]))
+const trashBooks=computed(()=>flatten(boot.value.TrashNotebooks||[]))
+const trashChildren=computed(()=>{const all=trashBooks.value,ids=new Set(all.map((b:any)=>b.NotebookId));return all.filter((b:any)=>notebook.value?b.ParentNotebookId===notebook.value:!ids.has(b.ParentNotebookId))})
+const trashActionBusy=ref(false)
+async function emptyTrash(){
+ if(trashActionBusy.value)return
+ trashActionBusy.value=true
+ try{if(!await confirmAction(t('永久删除回收站中的所有笔记本和笔记？此操作不可撤销。')))return;await request('/trash/empty',{confirmed:true});current.value=null;notebook.value='';await bootstrap();await load()}catch(e){error.value=errorMessage(e)}finally{trashActionBusy.value=false}
+}
+async function trashBookAction(book:any,purge=false){
+ if(!book||trashActionBusy.value||!await confirmAction(t(purge?'永久删除此笔记本、子笔记本及其中所有笔记？此操作不可撤销。':'恢复此笔记本、子笔记本及其中所有笔记？')))return
+ trashActionBusy.value=true
+ try{await request(purge?'/notebook/deleteTrash':'/notebook/restore',{notebookId:book.NotebookId});if(notebook.value===book.NotebookId){notebook.value='';current.value=null};await bootstrap();await load()}catch(e){error.value=errorMessage(e)}finally{trashActionBusy.value=false}
+}
 const notebooks=computed(()=>flatten(notebookTree.value))
 const currentNotebookTitle=computed(()=>{
  const id=current.value?.Note?.NotebookId
  if(!id)return t(isSharedNote.value?'共享笔记':'未知笔记本')
- const ownBook=notebooks.value.find(n=>n.NotebookId===id)
+ const ownBook=[...notebooks.value,...trashBooks.value].find(n=>n.NotebookId===id)
  if(ownBook)return ownBook.Title
  for(const books of Object.values(boot.value.SharedNotebooks||{})){
   const sharedBook=flatten(books as any[]).find(n=>n.NotebookId===id)
@@ -238,7 +282,7 @@ const filteredBooks=computed(()=>{const key=notebookSearch.value.trim().toLowerC
 const notesHeading=computed(()=>{
  if(sharingRecipient.value&&notebook.value)return notebooks.value.find(n=>n.NotebookId===notebook.value)?.Title||t('我共享的')
  if(sharingRecipient.value)return (boot.value.Sharing?.Recipients||[]).find((u:any)=>u.UserId===sharingRecipient.value)?.Username||t('我共享的')
- if(trash.value)return t('回收站')
+ if(trash.value)return trashBooks.value.find((b:any)=>b.NotebookId===notebook.value)?.Title||t('回收站')
  if(starred.value)return t('已加星')
  if(tagFilter.value)return`#${tagFilter.value}`
  if(notebook.value){
@@ -296,7 +340,7 @@ async function fetchNotePage(token:number){
  const page=listNextPage
  const params=sharedOwner.value
   ?{userId:sharedOwner.value,notebookId:notebook.value,page,pageSize:listBatchSize,sortField:sort.value,isAsc:sortAsc.value}
-  :{notebookId:search.value.trim()&&searchAllNotebooks.value?'':notebook.value,key:search.value,tag:tagFilter.value,trash:trash.value,starred:starred.value,page,pageSize:listBatchSize,sort:sort.value,isAsc:sortAsc.value}
+  :{notebookId:!trash.value&&search.value.trim()&&searchAllNotebooks.value?'':notebook.value,key:search.value,tag:tagFilter.value,trash:trash.value,starred:starred.value,page,pageSize:listBatchSize,sort:sort.value,isAsc:sortAsc.value}
  const batch=await request<any[]>(path,params,{signal:noteListAbort?.signal})
  if(token!==notesLoadId)return
  if(!Array.isArray(batch))throw new Error(t('笔记接口返回的数据格式不正确'))
@@ -397,7 +441,7 @@ let detachAssistant=()=>{}
 onBeforeUnmount(()=>detachAssistant())
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
-async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('删除此笔记本？子笔记本需先移动或删除。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
+async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('将此笔记本放入回收站？包含内容时请勾选同时删除，原有层级会保留。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 function privateBook(id:string){
  const seen=new Set<string>()
  while(id&&!seen.has(id)){
@@ -413,8 +457,8 @@ function privateNote(note:any){return !!note?.IsPrivate||(!note?.IsShared&&!!not
 async function setBookPrivate(book:any){bookMenu.value='';try{await request('/notebook/private',{notebookId:book.NotebookId,private:!book.IsPrivate,usn:book.Usn});await bootstrap();await load();if(current.value?.Note)await refreshDocument()}catch(e){error.value=errorMessage(e)}}
 async function setNotePrivate(){if(!current.value||!await flush())return;const note=current.value.Note;try{await request('/note/private',{noteId:note.NoteId,private:!note.IsPrivate,usn:note.Usn});await refreshDocument();await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 async function remove(){if(!current.value||!await confirmAction(t(own.value?(trash.value?'永久删除这篇笔记？此操作不可撤销。':'将笔记放入回收站？'):'从共享列表移除这篇笔记？')))return;try{if(own.value&&trash.value)await request('/note/deleteTrash',{noteId:current.value.Note.NoteId});else if(own.value)await request('/note/deleteNote',{noteIds:[current.value.Note.NoteId],isShared:false});else await request('/share/deleteShareNoteBySharedUser',{noteId:current.value.Note.NoteId,fromUserId:current.value.Note.UserId});dirty.value=false;current.value=null;await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
-async function restore(){if(!notebooks.value.some(n=>n.NotebookId===current.value.Note.NotebookId)){destination.value='';panel.value='restore';return}try{await request('/web/restore',{noteId:current.value.Note.NoteId});current.value=null;await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
-async function move(copy=false){if(isSharedNote.value&&!copy||!await flush()||!destination.value)return;const restoring=panel.value==='restore';try{const noteId=current.value.Note.NoteId;if(isSharedNote.value){if(!await copyReceived(request,'note',current.value.Note.UserId,noteId,{noteIds:[noteId],notebookId:destination.value,fromUserId:current.value.Note.UserId}))return}else await request(copy?'/note/copyNote':'/note/moveNote',{noteIds:[noteId],notebookId:destination.value});panel.value='';await bootstrap();await load();if(restoring){current.value=null;return}await open(noteId)}catch(e){error.value=errorMessage(e)}}
+async function restore(){if(!notebooks.value.some(n=>n.NotebookId===current.value.Note.NotebookId)){destination.value='';panel.value='restore';return}try{await request(boot.value.Desktop?'/trash/restoreNote':'/web/restore',{noteId:current.value.Note.NoteId});current.value=null;await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
+async function move(copy=false){if(isSharedNote.value&&!copy||!await flush()||!destination.value)return;const restoring=panel.value==='restore';try{const noteId=current.value.Note.NoteId;if(isSharedNote.value){if(!await copyReceived(request,'note',current.value.Note.UserId,noteId,{noteIds:[noteId],notebookId:destination.value,fromUserId:current.value.Note.UserId}))return}else if(restoring&&boot.value.Desktop)await request('/trash/restoreNote',{noteId,notebookId:destination.value});else await request(copy?'/note/copyNote':'/note/moveNote',{noteIds:[noteId],notebookId:destination.value});panel.value='';await bootstrap();await load();if(restoring){current.value=null;return}await open(noteId)}catch(e){error.value=errorMessage(e)}}
 async function share(){if(shareBusy.value||!shareEmail.value.trim())return;shareBusy.value=true;try{const result=await request('/share/addShareNote',{noteId:current.value.Note.NoteId,emails:[shareEmail.value.trim()],perm:0});const failures=Object.values(result).filter((r:any)=>!r.Ok);if(failures.length)throw new Error(String((failures[0] as any).Msg||'sharingLoadFailed'));shareEmail.value='';await bootstrap();await showShare()}catch(e){error.value=errorMessage(e)}finally{shareBusy.value=false}}
 async function showShare(){panel.value='share';try{const r=await request('/web/shareMembers',{noteId:current.value.Note.NoteId});members.value=r.Users||[]}catch(e){error.value=errorMessage(e)}}
 async function revoke(id:string){try{await request('/share/deleteShareNote',{noteId:current.value.Note.NoteId,toUserId:id});await bootstrap();await showShare()}catch(e){error.value=errorMessage(e)}}
@@ -589,6 +633,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <template v-if="expandedSharingRecipients.has(u.UserId)">
 <div v-for="n in sentBooks(u)" :key="n.NotebookId" class="shared-notebook-row" :style="{paddingLeft:16+n.depth*16+'px'}">
 <button :class="{selected:sharingRecipient===u.UserId&&notebook===n.NotebookId}" :title="n.Title" @click="select(n.NotebookId,'',false,false,u.UserId)"><UiIcon name="folder" class="inline"/>{{n.Title}}</button>
+<DropdownMenuRoot :modal="false"><DropdownMenuTrigger as-child><button class="notebook-more" :aria-label="t('{name} 菜单',{name:n.Title})" :disabled="outgoingUnshareBusy"><UiIcon name="more"/></button></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="notebook-menu"><DropdownMenuItem @select="unshareOutgoingNotebook(n,u)">{{t('取消共享')}}</DropdownMenuItem></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot>
 </div>
 </template></div>
 <p v-if="!boot.Sharing?.Recipients?.length" class="muted">{{t('暂无共享内容')}}</p>
@@ -618,8 +663,9 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <h2 :title="notesHeading">{{notesHeading}}</h2>
 <span class="list-count">{{sorted.length}}</span>
 <div class="note-header-actions">
-<button class="icon-button" @click="create(false)" :disabled="trash" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><UiIcon name="plus"/></button>
-<button class="icon-button" @click="create(true)" :disabled="trash" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><UiIcon name="markdown"/></button>
+<button v-if="trash" :disabled="trashActionBusy" @click="emptyTrash" :title="t('清空回收站')" :aria-label="t('清空回收站')"><UiIcon name="delete"/>{{t('清空回收站')}}</button>
+<button v-if="!trash" class="icon-button" @click="create(false)" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><UiIcon name="plus"/></button>
+<button v-if="!trash" class="icon-button" @click="create(true)" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><UiIcon name="markdown"/></button>
 <button class="icon-button desktop-only" @click="hideNotes" :title="t('隐藏笔记栏')" :aria-label="t('隐藏笔记栏')"><UiIcon name="chevron-left"/></button>
 </div>
 </div>
@@ -631,6 +677,10 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <span>{{t('已选中 {count} 篇笔记',{count:selectedNotes.length})}}</span>
 <button class="icon-button" :aria-label="t('所选笔记操作')" @click="showSelectionMenu($event)"><UiIcon name="more"/></button>
 <button class="icon-button" :aria-label="t('取消选择')" @click="clearNoteSelection"><UiIcon name="close"/></button>
+</div>
+<div v-if="trash" class="trash-notebook-list">
+<div v-if="notebook" class="trash-notebook-row"><button @click="select('','',true)">{{t('回收站')}}</button><button :disabled="trashActionBusy" @click="trashBookAction(trashBooks.find((b:any)=>b.NotebookId===notebook))">{{t('恢复笔记本')}}</button><button :disabled="trashActionBusy" @click="trashBookAction(trashBooks.find((b:any)=>b.NotebookId===notebook),true)">{{t('永久删除')}}</button></div>
+<div v-for="b in trashChildren" :key="b.NotebookId" class="trash-notebook-row"><button class="trash-notebook-open" @click="select(b.NotebookId,'',true)"><UiIcon name="folder"/>{{b.Title}} <small>{{b.NumberNotes||0}}</small></button><button :disabled="trashActionBusy" :aria-label="t('恢复笔记本')+' '+b.Title" @click="trashBookAction(b)"><UiIcon name="restore"/></button><button :disabled="trashActionBusy" :aria-label="t('永久删除')+' '+b.Title" @click="trashBookAction(b,true)"><UiIcon name="delete"/></button></div>
 </div>
 <NoteListViewport :items="sorted" :reset-key="listKey" :loading="listLoading" :has-more="listHasMore&&!listError" @load-more="loadMoreNotes" :aria-label="t('笔记列表')">
 <template #default="{item:n}">
@@ -672,8 +722,8 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <button v-else-if="isSharedNote" class="title-icon-button" :title="t('复制到我的笔记本')" :aria-label="t('复制到我的笔记本')" @click="destination='';panel='move'"><UiIcon name="copy"/></button>
 <button v-if="own&&!trash" class="title-icon-button" :title="t('共享')" :aria-label="t('共享')" @click="showShare"><UiIcon name="share"/></button>
 <button v-if="own&&!trash" class="title-icon-button" :title="t(current.Note.IsPrivate?'取消私有':'设为私有')" :aria-label="t(current.Note.IsPrivate?'取消私有':'设为私有')" @click="setNotePrivate"><UiIcon :name="current.Note.IsPrivate?'lock':'unlock'"/></button>
-<button v-if="own" class="title-icon-button" :title="t('历史')" :aria-label="t('历史')" @click="history"><UiIcon name="history"/></button>
-<button class="title-icon-button" :disabled="exporting" :title="t('导出')" :aria-label="t('导出')" @click="download"><UiIcon name="export"/></button>
+<button v-if="own&&!(boot.Desktop&&current.Note.IsTrash)" class="title-icon-button" :title="t('历史')" :aria-label="t('历史')" @click="history"><UiIcon name="history"/></button>
+<button v-if="!(boot.Desktop&&current.Note.IsTrash)" class="title-icon-button" :disabled="exporting" :title="t('导出')" :aria-label="t('导出')" @click="download"><UiIcon name="export"/></button>
 <button v-if="trash&&own" class="title-icon-button" :title="t('恢复')" :aria-label="t('恢复')" @click="restore"><UiIcon name="restore"/></button>
 <span v-if="own||writable" class="group-sep" aria-hidden="true"></span>
 <button v-if="own||writable" class="title-icon-button" :title="t('删除')" :aria-label="t('删除')" @click="remove"><UiIcon name="delete"/></button>
@@ -691,7 +741,8 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <span v-if="sharedRecipients" :title="sharedRecipients">{{t('已共享给：')}}{{sharedRecipients}}</span>
 <span v-if="sharedBy" :title="sharedBy">{{t('共享自：')}}{{sharedBy}}</span>
 </div>
-<NotePreview v-if="preview||!writable" :key="current.Note.NoteId" :content="content" :markdown="current.Note.IsMarkdown" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @error.capture="imageUnavailable"/>
+<p v-if="boot.Desktop&&current.Note.IsTrash" class="muted">{{t('回收站仅同步标题，正文保存在服务端。恢复后可查看内容。')}}</p>
+<NotePreview v-else-if="preview||!writable" :key="current.Note.NoteId" :content="content" :markdown="current.Note.IsMarkdown" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @error.capture="imageUnavailable"/>
 <RichEditor v-else-if="!current.Note.IsMarkdown" :key="`${current.Note.NoteId}:${language}:${current.BlockExternalMedia||current.Note.BlockExternalMedia}`" v-model="content" :block-external-media="current.BlockExternalMedia||current.Note.BlockExternalMedia" @update:model-value="changed"/>
 <textarea v-else v-model="content" class="content-editor" @input="changed" :aria-label="t(current.Note.IsMarkdown?'Markdown 正文':'HTML 正文')" spellcheck="false">
 </textarea>
@@ -764,13 +815,14 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <template v-if="notebookDialog">
 <DialogTitle>{{notebookDialog.copy?tr('复制共享笔记本','Copy shared notebook'):tr('共享笔记本','Share notebook')}} · {{notebookDialog.title}}</DialogTitle>
 <form @submit.prevent="submitNotebookSharing">
-<NotebookPicker v-if="notebookDialog.copy" v-model="notebookCopyParent" :items="notebookTree" root :disabled="notebookSharingBusy"/>
+<NotebookPicker v-if="notebookDialog.copy" v-model="notebookCopyParent" :items="notebookTree" root :disabled="notebookSharingBusy||!!notebookCopyOperation.id"/>
 <label v-else>{{t('用户名或邮箱')}}<ShareRecipientInput v-model="notebookShareIdentity" :suggestions="shareSuggestions" :disabled="notebookSharingBusy"/></label>
-<label class="notebook-share-children"><input type="checkbox" v-model="notebookIncludeChildren" :disabled="notebookSharingBusy">{{tr('包含当前已有的子笔记本','Include existing subnotebooks')}}</label>
-<p class="muted">{{notebookDialog.copy?tr('复制后属于你的账号，可独立编辑，不影响原共享内容。','The copy belongs to your account and can be edited independently.'):tr('共享为只读，笔记本内新增的笔记也会共享。新增子笔记本需要再次共享。','Sharing is read-only and includes new notes in this notebook. Share again to include newly created subnotebooks.')}}</p>
+<label class="notebook-share-children"><input type="checkbox" v-model="notebookIncludeChildren" :disabled="notebookSharingBusy||!!notebookCopyOperation.id">{{tr('包含当前已有的子笔记本','Include existing subnotebooks')}}</label>
+<div v-if="notebookDialog.copy&&notebookCopyOperation.id" role="status"><p>{{t(notebookCopyCancelling||notebookCopyOperation.cancelRequested&&!notebookCopyOperation.cancelled?'正在取消复制：{current} / {total} 篇':notebookCopyOperation.cancelled?'已取消复制：{current} / {total} 篇':'正在分批复制：{current} / {total} 篇',{current:notebookCopyOperation.copied||0,total:notebookCopyOperation.total??'…'})}}</p><progress :value="notebookCopyOperation.copied||0" :max="notebookCopyOperation.total||1"/></div>
+<p v-if="!notebookDialog.copy||!notebookCopyOperation.id" class="muted">{{notebookDialog.copy?tr('复制后属于你的账号，可独立编辑，不影响原共享内容。','The copy belongs to your account and can be edited independently.'):tr('共享为只读，笔记本内新增的笔记也会共享。新增子笔记本需要再次共享。','Sharing is read-only and includes new notes in this notebook. Share again to include newly created subnotebooks.')}}</p>
 <p v-if="notebookSharingError" class="error" role="alert">{{notebookSharingError}}</p>
 <p v-for="member in notebookShareUsers" :key="member.UserId">{{member.Username}} · {{t('只读')}} <button type="button" :disabled="notebookSharingBusy" @click="revokeNotebookShare(member.UserId)">{{t('取消共享')}}</button></p>
-<div class="choice-dialog-actions"><button type="submit" :disabled="notebookSharingBusy||(!notebookDialog.copy&&!notebookShareIdentity.trim())">{{notebookDialog.copy?t('复制'):t('添加共享')}}</button><button type="button" :disabled="notebookSharingBusy" @click="notebookDialog=null">{{t('取消')}}</button></div>
+<div class="choice-dialog-actions"><button type="submit" :disabled="notebookSharingBusy||notebookCopyCancelling||notebookCopyOperation.cancelRequested&&!notebookCopyOperation.cancelled||(!notebookDialog.copy&&!notebookShareIdentity.trim())">{{notebookDialog.copy?t(notebookCopyOperation.id?'继续复制':'复制'):t('添加共享')}}</button><button type="button" :disabled="notebookCopyCancelling||!notebookDialog.copy&&notebookSharingBusy" @click="notebookDialog.copy?cancelNotebookSharing():notebookDialog=null">{{t(notebookCopyCancelling?'正在取消…':notebookCopyOperation.cancelled?'关闭':notebookDialog.copy&&(notebookSharingBusy||notebookCopyOperation.id)?'取消复制':'取消')}}</button></div>
 </form></template>
 </DialogContent></DialogPortal></DialogRoot>
 <ImportDialog v-if="importing" ref="importDialog" :selected="importTarget" :user-id="boot.User.UserId" :desktop="!!boot.Desktop" @close="importing=false" @changed="imported"/>
@@ -805,3 +857,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 </div>
 </template>
 <style scoped>.shared-notebook-row{display:flex;align-items:center}.shared-notebook-row>button:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.shared-notebook-row .notebook-more{flex:none;width:28px}.notebook-share-children{display:flex;align-items:center;gap:8px}.notebook-share-children input{width:auto;margin:0}.note-load-status{padding:10px 12px;font-size:12px;color:var(--text-muted)}.note-load-status.error{color:var(--danger)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
+
+<style scoped>
+.trash-notebook-list{max-height:40%;overflow:auto;flex-shrink:0}.trash-notebook-row{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--border)}.trash-notebook-row button{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}.trash-notebook-open{flex:1;overflow:hidden;text-overflow:ellipsis}.trash-notebook-open small{margin-left:auto}
+</style>

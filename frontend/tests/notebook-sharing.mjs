@@ -20,7 +20,8 @@ try{
   else if(path==='/api2/share/copyTargets'){await new Promise(resolve=>setTimeout(resolve,150));data={Ok:true,Targets:copied?[{id:created,title:'Shared book',usn:7,parentId:''}]:[]}}
   else if(path==='/api2/notebook/share'){
    expect(route.request().headers()['content-type']).toBe('application/json');const body=route.request().postDataJSON();calls.push({path,body});users.push({UserId:author,Username:body.identity})
-  }else if(path==='/api2/notebook/copyShared'){const body=route.request().postDataJSON();calls.push({path,body});copied=true;data={Ok:true,NotebookId:created,CopiedNotes:1}}
+  }else if(path==='/api2/notebook/unshare'){const body=route.request().postDataJSON();calls.push({path,body});expect(body).toEqual({notebookId:own,toUserId:author,includeChildren:true});users.length=0
+  }else if(path==='/api2/notebook/copyShared'){const body=route.request().postDataJSON();calls.push({path,body});copied=true;data={Ok:true,CopyId:body.copyId,NotebookId:created,CopiedNotes:1,TotalNotes:1,Complete:true}}
   if(path==='/api2/bootstrap'&&users.length)data.Sharing.Recipients=[{UserId:author,Username:'reader',NoteIds:['sent-note'],DirectNoteIds:[],NotebookIds:[own]}]
   await route.fulfill({json:data})
  })
@@ -42,7 +43,7 @@ try{
  await page.locator('.sharing-recipient > button').click()
  await expect(page.locator('.sharing-recipient .shared-notebook-row')).toContainText('My book')
  await expect(page.locator('.note-list h2')).toHaveText('reader')
- await page.locator('.sharing-recipient .shared-notebook-row button').click()
+ await page.locator('.sharing-recipient .shared-notebook-row button').first().click()
  await expect(page.locator('.note-list h2')).toHaveText('My book')
  await page.locator('.sharing-owner > button').filter({hasText:'Author'}).click()
  await expect(page.locator('.sharing-owner > button small')).toHaveText('1')
@@ -52,7 +53,8 @@ try{
  dialog=page.getByRole('dialog')
  await dialog.getByRole('button',{name:'复制',exact:true}).click()
  await expect.poll(()=>copied).toBe(true)
- expect(calls[1]).toEqual({path:'/api2/notebook/copyShared',body:{notebookId:shared,ownerId:author,parentNotebookId:'',includeChildren:true}})
+ expect(calls[1]).toMatchObject({path:'/api2/notebook/copyShared',body:{notebookId:shared,ownerId:author,parentNotebookId:'',includeChildren:true,batchSize:100}})
+ expect(calls[1].body.copyId).toMatch(/^[0-9a-f]{24}$/)
  await expect(dialog).toHaveCount(0)
  async function repeatCopy(){
   await page.locator('.sharing-owner .shared-notebook-row').hover();await page.locator('.sharing-owner .notebook-more').click()
@@ -77,5 +79,19 @@ try{
  await page.locator('.copy-confirm-dialog').getByRole('button',{name:'复制新副本',exact:true}).click()
  await expect.poll(()=>calls.length).toBe(4)
  expect(calls[3].body.copyMode).toBe('new')
+ await expect(page.locator('.dialog-surface')).toHaveCount(0)
+ await page.locator('.sharing-recipient .shared-notebook-row').hover()
+ await page.locator('.sharing-recipient .notebook-more').click()
+ await page.getByRole('menuitem',{name:'取消共享',exact:true}).click()
+ await expect(page.locator('.app-dialog')).toContainText('reader')
+ await page.locator('.app-dialog').getByRole('button',{name:'取消',exact:true}).click()
+ expect(calls.length).toBe(4)
+ await page.locator('.sharing-recipient .shared-notebook-row').hover()
+ await page.locator('.sharing-recipient .notebook-more').click()
+ await page.getByRole('menuitem',{name:'取消共享',exact:true}).click()
+ await page.locator('.app-dialog').getByRole('button',{name:'确定',exact:true}).click()
+ await expect(page.locator('.sharing-recipient')).toHaveCount(0)
+ expect(calls[4].path).toBe('/api2/notebook/unshare')
+ await expect(page.locator('.notebook-select').filter({hasText:'My book'})).toBeVisible()
  console.log('Notebook sharing, username suggestions, read-only copy entry and JSON payloads passed')
 }finally{await browser.close();await server.close()}

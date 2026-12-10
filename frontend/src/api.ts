@@ -27,7 +27,7 @@ export async function request<T = any>(path: string, params?: Params, options?: 
     else body.append(key, String(value))
   }
   const target = api2Path(path)
-  const notebookJSON = ['/api2/notebook/share','/api2/notebook/shareMembers','/api2/notebook/unshare','/api2/notebook/copyShared','/api2/share/copyTargets'].includes(target)
+  const notebookJSON = ['/api2/notebook/share','/api2/notebook/shareMembers','/api2/notebook/unshare','/api2/notebook/copyShared','/api2/notebook/cancelCopy','/api2/notebook/resumeCopy','/api2/trash/empty','/api2/trash/restoreNote','/api2/notebook/restore','/api2/notebook/deleteTrash','/api2/share/copyTargets'].includes(target)
   const core = target === '/api2/auth/login' || target === '/api2/auth/session' || target === '/api2/auth/password/request' || target === '/api2/auth/password/reset' || target === '/api2/notes' || target === '/api2/star' || target === '/api2/document' || target === '/api2/save' || target === '/api2/restore' || target === '/api2/admin/data' || target === '/api2/attachments' || target === '/api2/attachments/delete'
   const jsonBody = notebookJSON || target.startsWith('/api2/ai/') || target.startsWith('/api2/mcp/') || target.startsWith('/api2/admin/mcp/') || target === '/api2/shared/move' || target === '/api2/admin/resendVerification' || target === '/api2/desktop/exportFile' || target === '/api2/admin/flag' || target === '/api2/admin/role' || core || target === '/api2/notebook/moveNotebook' || target === '/api2/notebook/reorder' || target === '/api2/notebook/private' || target === '/api2/note/private'
   const token=options?.authToken??getToken()

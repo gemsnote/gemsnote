@@ -162,6 +162,8 @@ POST    /api2/notebook/share                    Api2.NotebookShare
 POST    /api2/notebook/shareMembers             Api2.NotebookShareMembers
 POST    /api2/notebook/unshare                  Api2.NotebookUnshare
 POST    /api2/notebook/copyShared               Api2.CopySharedNotebook
+POST    /api2/notebook/cancelCopy               Api2.CancelNotebookCopy
+POST    /api2/notebook/resumeCopy               Api2.ResumeNotebookCopy
 POST    /api2/notebook/private                  Api2.NotebookPrivate
 POST    /api2/note/private                      Api2.NotePrivate
 POST    /api2/user/updateUsername               User.UpdateUsername
@@ -187,6 +189,11 @@ GET     /api2/note/getHistories                 ApiNote.GetHistories
 GET     /api2/note/getHistoryContent            ApiNote.GetHistoryContent
 POST    /api2/notebook/addNotebook              Notebook.AddNotebook
 POST    /api2/notebook/updateNotebook            ApiNotebook.UpdateNotebook
+POST    /api2/trash/restoreNote                 Api2.RestoreTrashNote
+POST    /api2/trash/renameTag                   Api2.RenameTrashTag
+POST    /api2/trash/empty                       Api2.EmptyTrash
+POST    /api2/notebook/restore                  Api2.RestoreNotebook
+POST    /api2/notebook/deleteTrash              Api2.PurgeNotebook
 POST    /api2/notebook/deleteNotebook           Notebook.DeleteNotebook
 POST    /api2/note/addNote                      ApiNote.AddNote
 POST    /api2/note/updateNote                   ApiNote.UpdateNote

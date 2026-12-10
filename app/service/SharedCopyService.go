@@ -8,7 +8,7 @@ import (
 	"gopkg.in/mgo.v2/bson"
 )
 
-func (s *ShareService) CopyReceivedNote(user, owner, source, destination, mode, target, root string, expected int) (info.Note, error) {
+func (s *ShareService) CopyReceivedNote(user, owner, source, destination, mode, target, root string, expected int, receipts ...db.NotebookCopyReceipt) (info.Note, error) {
 	fail := func(code string) (info.Note, error) { return info.Note{}, errors.New(code) }
 	if !bson.IsObjectIdHex(user) || !bson.IsObjectIdHex(owner) || !bson.IsObjectIdHex(source) || !bson.IsObjectIdHex(destination) || user == owner {
 		return fail("invalidRequest")
@@ -37,12 +37,51 @@ func (s *ShareService) CopyReceivedNote(user, owner, source, destination, mode, 
 	}
 	if mode != "update" {
 		id := bson.NewObjectId().Hex()
+		if len(receipts) > 0 {
+			id = receipts[0].TargetID
+			if !bson.IsObjectIdHex(id) {
+				return fail("invalidRequest")
+			}
+			if prior := noteService.GetNote(id, user); prior.NoteId != "" {
+				bound := false
+				for _, copy := range copies {
+					if copy.ID == id {
+						bound = true
+					}
+				}
+				if !bound {
+					return fail("conflict")
+				}
+				if body := noteService.GetNoteContent(id, user); body.NoteId != "" {
+					if db.AdvanceNotebookCopyJob(user, receipts[0], true) != nil {
+						return fail("saveFailed")
+					}
+					return prior, nil
+				}
+				if !db.RepairIncompleteSharedCopy(user, id) {
+					return fail("saveFailed")
+				}
+			}
+			if !db.DeleteAll(db.Attachs, bson.M{"NoteId": bson.ObjectIdHex(id), "UploadUserId": bson.ObjectIdHex(user)}) {
+				return fail("saveFailed")
+			}
+		}
 		if err = db.RecordSharedCopy(user, owner, source, "note", id, root); err != nil {
 			return fail("saveFailed")
 		}
-		copied := noteService.CopySharedNote(source, destination, owner, user, id)
+		var copied info.Note
+		if len(receipts) > 0 {
+			copied = noteService.CopySharedNoteVersion(source, destination, owner, user, id, receipts[0].SourceUSN)
+		} else {
+			copied = noteService.CopySharedNote(source, destination, owner, user, id)
+		}
 		if copied.NoteId == "" {
 			return fail("saveFailed")
+		}
+		if len(receipts) > 0 {
+			if db.AdvanceNotebookCopyJob(user, receipts[0], true) != nil {
+				return fail("saveFailed")
+			}
 		}
 		return copied, nil
 	}
@@ -60,6 +99,9 @@ func (s *ShareService) CopyReceivedNote(user, owner, source, destination, mode, 
 		return fail("conflict")
 	}
 	original := noteService.GetNote(source, owner)
+	if len(receipts) > 0 && original.Usn != receipts[0].SourceUSN {
+		return fail("notebookCopySourceChanged")
+	}
 	body := noteService.GetNoteContent(source, owner)
 	if original.NoteId == "" || body.NoteId == "" {
 		return fail("notExists")
@@ -82,7 +124,7 @@ func (s *ShareService) CopyReceivedNote(user, owner, source, destination, mode, 
 	if !ok {
 		return fail("historySaveFailed")
 	}
-	if err = db.UpdateSharedCopy(user, target, stage, expected, original, content, history); err != nil {
+	if err = db.UpdateSharedCopy(user, target, stage, expected, original, content, history, receipts...); err != nil {
 		if err.Error() == "conflict" {
 			return fail("conflict")
 		}

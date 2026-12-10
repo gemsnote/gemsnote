@@ -10,12 +10,13 @@ import PaginationBar from '../components/PaginationBar.vue'
 import {t} from '../i18n'
 import {confirmAction} from '../dialogs'
 import {setAssistantAccount} from '../globalAssistant'
+import {DialogRoot,DialogPortal,DialogOverlay,DialogContent,DialogTitle} from 'reka-ui'
 
 const mcpAdmin=ref<InstanceType<typeof MCPAdmin>>()
 function settingsSignature(settings:any){return JSON.stringify(Object.entries(settings||{}).filter(([,value])=>value!==''&&value!==undefined&&value!==null).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,String(value)]))}
 const settingsSnapshot=ref('')
 const settingsDirty=computed(()=>settingsSnapshot.value!==''&&settingsSignature(data.value.Settings)!==settingsSnapshot.value)
-const hasUnsavedChanges=computed(()=>settingsDirty.value||!!mcpAdmin.value?.hasUnsavedChanges||!!(newUserOpen.value&&(username.value||email.value))||!!(resetId.value&&resetPwd.value))
+const hasUnsavedChanges=computed(()=>settingsDirty.value||!!mcpAdmin.value?.hasUnsavedChanges||!!(newUserOpen.value&&(username.value||email.value))||!!(resetId.value&&(resetPwd.value||resetConfirm.value)))
 let navigationPrompt:Promise<boolean>|undefined
 function confirmNavigation(switching:boolean):Promise<boolean>{
  if(!hasUnsavedChanges.value)return Promise.resolve(true)
@@ -61,6 +62,19 @@ async function tabKeydown(event:KeyboardEvent,index:number){
 const user = ref<any>({})
 const message = ref(''), keywords = ref(''), page = ref(1)
 const username = ref(''), email = ref(''), resetId = ref(''), resetPwd = ref('')
+const resetName=ref(''),resetConfirm=ref(''),resetError=ref(''),resetResult=ref(''),resetBusy=ref(false),resetDisabled=ref(false)
+function openPasswordReset(target:any){resetId.value=target.UserId;resetName.value=target.Username;resetDisabled.value=target.Flag==='D';resetPwd.value='';resetConfirm.value='';resetError.value='';resetResult.value=''}
+function closePasswordReset(){if(resetBusy.value)return;resetId.value='';resetPwd.value='';resetConfirm.value='';resetError.value='';resetResult.value=''}
+async function resetPassword(){
+ if(resetBusy.value)return
+ resetError.value='';resetResult.value=''
+ if(resetPwd.value.length<8){resetError.value=t('密码至少需要8个字符');return}
+ if(resetPwd.value!==resetConfirm.value){resetError.value=t('两次输入的密码不一致');return}
+ resetBusy.value=true
+ try{await request('/web/adminResetPwd',{userId:resetId.value,pwd:resetPwd.value});resetPwd.value='';resetConfirm.value='';resetResult.value=t(resetDisabled.value?'密码已重置，账号仍为禁用状态。':'密码已重置，用户现在可以使用新密码登录。')}
+ catch(error){resetError.value=errorMessage(error)}
+ finally{resetBusy.value=false}
+}
 
 const resendBusy=ref(false)
 const verification=ref<Record<string,{state:string;error:string;taskId:string}>>({})
@@ -142,7 +156,7 @@ async function load() {
   catch (error) { message.value = errorMessage(error) }
 }
 async function action(path: string, params: any) {
-  try { await request(path, params);if(path==='/web/adminResetPwd'){resetPwd.value='';resetId.value=''} message.value = t('操作成功'); await load() }
+  try { await request(path, params); message.value = t('操作成功'); await load() }
   catch (error) { message.value = errorMessage(error) }
 }
 async function setRole(target:any,event:Event){
@@ -189,7 +203,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
           <td><button type="button" class="status-toggle" :class="u.Flag==='D'?'is-disabled':'is-available'" :disabled="roleBusy||u.UserId===user.UserId" :aria-label="t(u.Flag==='D'?'启用用户':'禁用用户')" :title="u.UserId===user.UserId?t('不能禁用自己的账号'):`${t(u.Flag==='D'?'已禁用':'可用')} · ${t(u.Flag==='D'?'启用用户':'禁用用户')}`" @click="setFlag(u)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-if="u.Flag==='D'" d="m6 6 12 12M18 6 6 18"/><path v-else d="m4 12 5 5L20 6"/></svg>
           </button></td>
-          <td><button @click="resetId=u.UserId;resetPwd=''">{{t('重置密码')}}</button></td>
+          <td><button type="button" @click="openPasswordReset(u)">{{t('重置密码')}}</button></td>
         </tr>
       </tbody></table>
       <PaginationBar class="user-pagination" :page="page" :has-next="data.Users.length>=20" :page-size="20" :label="t('用户分页')" @update:page="page=$event;load()"/>
@@ -200,7 +214,6 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
         <template v-else-if="created.state==='failed'"><p class="error">{{t('账号已创建，但验证邮件发送失败。')}} {{t(created.error)}}</p><p>{{t('请检查邮件配置。用户可通过登录页的找回密码重新获取链接，无需重复创建账号。')}}</p></template>
         <button type="button" @click="dismissInvitation">{{t('关闭')}}</button>
       </div>
-      <form v-if="resetId" class="inline" @submit.prevent="action('/web/adminResetPwd',{userId:resetId,pwd:resetPwd})"><label>{{t('新密码')}}<input v-model="resetPwd" type="password" required></label><button>{{t('确认重置')}}</button><button type="button" @click="resetId='';resetPwd=''">{{t('取消')}}</button></form>
     </section>
     <section v-show="activeTab==='site-settings'" id="site-settings" class="card" role="tabpanel" aria-labelledby="admin-tab-site-settings" tabindex="0"><h2>{{t('站点与邮件')}}</h2><form @submit.prevent="saveSettings" @input="settingsResult='';settingsError=''" :aria-busy="settingsSaving"><fieldset class="settings-fields" :disabled="settingsSaving||settingsSnapshot===''">
       <label>{{t('站点 URL')}}<input v-model="data.Settings.siteUrl" type="url"></label>
@@ -226,6 +239,23 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
       <p v-if="mcpError" role="alert" class="error">{{mcpError}}</p>
     </section>
     </section>
+    <DialogRoot :open="!!resetId" @update:open="open=>{if(!open)closePasswordReset()}">
+      <DialogPortal><DialogOverlay class="dialog-overlay"/><DialogContent class="dialog dialog-surface" :aria-describedby="undefined" @escape-key-down="resetBusy&&$event.preventDefault()" @pointer-down-outside="resetBusy&&$event.preventDefault()">
+        <DialogTitle>{{t('重置密码')}} · {{resetName}}</DialogTitle>
+        <form @submit.prevent="resetPassword" :aria-busy="resetBusy">
+          <template v-if="!resetResult">
+            <p class="muted">{{t('新用户需先通过验证邮件设置密码，或由管理员在此重置密码后登录。')}}</p>
+            <label>{{t('新密码')}}<input v-model="resetPwd" type="password" autocomplete="new-password" required minlength="8" :disabled="resetBusy"></label>
+            <small>{{t('密码至少需要8个字符')}}</small>
+            <label>{{t('确认密码')}}<input v-model="resetConfirm" type="password" autocomplete="new-password" required minlength="8" :disabled="resetBusy"></label>
+          </template>
+          <p v-if="resetError" class="error" role="alert">{{resetError}}</p>
+          <p v-if="resetResult" role="status">{{resetResult}}</p>
+          <p v-if="resetDisabled" class="error">{{t('此用户已禁用，重置密码不会启用账号。请先在用户列表中启用。')}}</p>
+          <div class="choice-dialog-actions"><button type="button" :disabled="resetBusy" @click="closePasswordReset">{{t(resetResult?'关闭':'取消')}}</button><button v-if="!resetResult" type="submit" class="primary" :disabled="resetBusy">{{t(resetBusy?'处理中…':'确认重置')}}</button></div>
+        </form>
+      </DialogContent></DialogPortal>
+    </DialogRoot>
     <dialog ref="newUserDialog" class="dialog new-user-dialog" aria-labelledby="new-user-title" @cancel.prevent="closeUserDialog">
       <h2 id="new-user-title">{{t('添加用户')}}</h2>
       <form @submit.prevent="createUser" :aria-busy="creating">

@@ -7,6 +7,35 @@ export const languages: { code: Language; name: string }[] = [
 ]
 
 const translations: Record<string, string> = {
+ '回收站仅同步标题，正文保存在服务端。恢复后可查看内容。':'Trash syncs titles only. Content is stored on the server and becomes available after restoring.',
+ '清空回收站':'Empty Trash',
+ '永久删除回收站中的所有笔记本和笔记？此操作不可撤销。':'Permanently delete all notebooks and notes in Trash? This cannot be undone.',
+
+ '恢复笔记本':'Restore notebook',
+ '永久删除':'Delete permanently',
+ '永久删除此笔记本、子笔记本及其中所有笔记？此操作不可撤销。':'Permanently delete this notebook, its subnotebooks and all their notes? This cannot be undone.',
+ '恢复此笔记本、子笔记本及其中所有笔记？':'Restore this notebook, its subnotebooks and all their notes?',
+ '将此笔记本放入回收站？包含内容时请勾选同时删除，原有层级会保留。':'Move this notebook to Trash? Select the option to include its contents. The hierarchy will be preserved.',
+
+ '取消将“{notebook}”及其子笔记本共享给 {username}？单篇笔记的独立共享不受影响。':'Stop sharing “{notebook}” and its subnotebooks with {username}? Independently shared notes are unaffected.',
+ '取消复制':'Cancel copy',
+ '正在取消复制：{current} / {total} 篇':'Cancelling copy: {current} / {total} notes',
+ '已取消复制：{current} / {total} 篇':'Copy cancelled: {current} / {total} notes',
+ '重试取消':'Retry cancellation',
+ notebookCopyCancelFailed:'Could not confirm cancellation. Retry to confirm the server has stopped.',
+ notebookShareStillGranted:'This user still has another grant, such as a user group. Review those sharing permissions.',
+ '正在分批复制：{current} / {total} 篇':'Copying in batches: {current} / {total} notes',
+ '继续复制':'Continue copying',
+ notebookCopyBusy:'The copy task is still running. Retry shortly to continue.',
+ notebookCopyIncomplete:'The copied notebook failed its completeness check. Restore missing copies and retry.',
+ notebookCopySourceChanged:'The shared source changed during copying. Start an update of the existing copy to use the latest contents.',
+ notebookCopyBatchRequired:'This notebook must be copied in batches. Update the client and retry.',
+ tooManyAttempts:'Too many failed sign-in attempts. Try again later.',
+ '密码至少需要8个字符':'The password must contain at least 8 characters.',
+ '密码已重置，账号仍为禁用状态。':'The password has been reset. The account is still disabled.',
+ '密码已重置，用户现在可以使用新密码登录。':'The password has been reset. The user can now sign in with the new password.',
+ '新用户需先通过验证邮件设置密码，或由管理员在此重置密码后登录。':'New users must set a password through the verification email, or have an administrator reset it here before signing in.',
+ '此用户已禁用，重置密码不会启用账号。请先在用户列表中启用。':'This user is disabled. Resetting the password does not enable the account. Enable it in the user list first.',
  '此共享内容已有副本。请选择复制新副本，或更新旧副本。':'This shared item already has a copy. Create a new copy or update an existing copy.',
  '选择要更新的旧副本':'Choose the existing copy to update',
  '复制新副本':'Create new copy',
@@ -428,6 +457,13 @@ export function setLanguage(next: Language) {
 }
 
 const historyErrorsZh: Record<string,string> = {
+ notebookCopyCancelFailed:'未能确认取消，请重试，服务端确认停止后才会显示已取消。',
+ notebookShareStillGranted:'该用户仍通过其他授权（例如用户分组）访问此笔记本，请检查对应共享权限。',
+ notebookCopyBusy:'复制任务仍在执行，请稍后重试继续。',
+ notebookCopyIncomplete:'复制结果未通过完整性检查，请恢复缺失的副本后重试。',
+ notebookCopySourceChanged:'复制期间共享来源发生变化，请选择更新已有副本以复制最新内容。',
+ notebookCopyBatchRequired:'此笔记本必须分批复制，请更新客户端后重试。',
+ tooManyAttempts:'登录失败次数过多，请稍后再试。',
  mcpInvalidRequest:'MCP 请求无效，请检查服务配置及必填项。',
  mcpInvalidArguments:'MCP 工具参数或 schema 无效，或暂不支持。',
  mcpTestRequired:'请先对当前配置测试连接，通过后再启用。',

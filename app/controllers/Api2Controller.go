@@ -40,7 +40,7 @@ func (c Api2) TokenLogin() revel.Result {
 	clientIP := ClientIP(c.Controller)
 	if allowed, _ := service.LoginAttempts.Allow(p.Email, clientIP); !allowed {
 		c.Response.Status = 429
-		return c.RenderJSON(info.Re{Ok: false, Msg: c.Message("tooManyAttempts")})
+		return c.RenderJSON(info.Re{Ok: false, Msg: "tooManyAttempts"})
 	}
 	user, err := authService.Login(p.Email, p.Pwd)
 	if err != nil {
@@ -48,7 +48,7 @@ func (c Api2) TokenLogin() revel.Result {
 		if errors.Is(err, service.ErrUserDisabled) {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "userDisabled"})
 		}
-		return c.RenderJSON(info.Re{Ok: false, Msg: c.Message("wrongUsernameOrPassword")})
+		return c.RenderJSON(info.Re{Ok: false, Msg: "wrongUsernameOrPassword"})
 	}
 	service.LoginAttempts.Success(p.Email, clientIP)
 	token, tokenErr := service.NewAPIToken()

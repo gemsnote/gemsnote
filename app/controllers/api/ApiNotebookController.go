@@ -51,7 +51,7 @@ func (c ApiNotebook) fixNotebook(notebook *info.Notebook) info.ApiNotebook {
 		CreatedTime:      notebook.CreatedTime,
 		UpdatedTime:      notebook.UpdatedTime,
 		Usn:              notebook.Usn,
-		IsDeleted:        notebook.IsDeleted,
+		IsDeleted:        notebook.IsDeleted, IsTrash: notebook.IsTrash,
 	}
 }
 
@@ -135,12 +135,6 @@ func (c ApiNotebook) UpdateNotebook(notebookId, title, parentNotebookId string, 
 // [OK]
 func (c ApiNotebook) DeleteNotebook(notebookId string, usn int, deleteNotes bool) revel.Result {
 	re := info.NewApiRe()
-	re.Ok, re.Msg = notebookService.DeleteNotebookForce(c.getUserId(), notebookId, usn)
-	if deleteNotes && strings.HasPrefix(c.Request.URL.Path, "/api2/") && !re.Ok {
-		nb := notebookService.GetNotebookById(notebookId)
-		if nb.UserId.Hex() == c.getUserId() && nb.Usn == usn && !nb.IsDeleted {
-			re.Ok, re.Msg = notebookService.DeleteNotebookAndNotes(c.getUserId(), notebookId)
-		}
-	}
+	re.Ok, re.Msg = notebookService.TrashNotebookWithUSN(c.getUserId(), notebookId, deleteNotes, usn)
 	return c.RenderJSON(re)
 }

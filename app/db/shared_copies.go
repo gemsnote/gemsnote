@@ -72,7 +72,7 @@ func SharedCopyFamily(user, target, kind string) (string, error) {
 }
 
 // Serialize duplicate detection and copying for one source across server processes.
-func LockSharedCopy(user, owner, source, kind string) (func(), error) {
+func LockSharedCopy(user, owner, source, kind string, jobs ...string) (func(), error) {
 	p, ok := globalDatabase.(*PostgresDatabase)
 	if !ok {
 		return nil, errors.New("saveFailed")
@@ -88,12 +88,38 @@ func LockSharedCopy(user, owner, source, kind string) (func(), error) {
 		tx.Rollback()
 		return nil, err
 	}
+	for _, id := range jobs {
+		jobKey := "shared-copy:" + user + "::notebook-job:" + id
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, jobKey); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
 	return func() { tx.Rollback() }, nil
+}
+
+// Cancellation must not wait behind the batch whose next item it must stop.
+func TryLockSharedCopy(user, owner, source, kind string) (func(), bool, error) {
+	p, ok := globalDatabase.(*PostgresDatabase)
+	if !ok {
+		return nil, false, errors.New("saveFailed")
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	key := "shared-copy:" + user + ":" + owner + ":" + kind + ":" + source
+	var acquired bool
+	if err = tx.QueryRow(`SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, key).Scan(&acquired); err != nil || !acquired {
+		tx.Rollback()
+		return nil, false, err
+	}
+	return func() { tx.Rollback() }, true, nil
 }
 
 // Replace an owned note atomically; prepared attachments are private staging
 // records with no visible note. Existing attachment files remain in history.
-func UpdateSharedCopy(user, target, stage string, expected int, source info.Note, content string, history info.EachHistory) error {
+func UpdateSharedCopy(user, target, stage string, expected int, source info.Note, content string, history info.EachHistory, receipts ...NotebookCopyReceipt) error {
 	p, ok := globalDatabase.(*PostgresDatabase)
 	if !ok {
 		return errors.New("saveFailed")
@@ -143,6 +169,11 @@ func UpdateSharedCopy(user, target, stage string, expected int, source info.Note
 	}
 	for _, id := range notefiles.ImageIDs("", content) {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO note_images(id,note_id,image_id) SELECT $1,$2,id FROM files WHERE id=$3 AND user_id=$4`, bson.NewObjectId().Hex(), target, id, user); err != nil {
+			return err
+		}
+	}
+	if len(receipts) > 0 {
+		if err = advanceNotebookCopy(ctx, tx, user, receipts[0], true); err != nil {
 			return err
 		}
 	}

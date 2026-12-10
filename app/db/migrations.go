@@ -170,6 +170,20 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "shared-notebook-copy-jobs", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(NotebookCopyJobSchema)
+			return err
+		}
+		return nil
+	}},
+	{id: "shared-notebook-copy-cancel", up: func(database Database) error {
+		if p, ok := database.(*PostgresDatabase); ok {
+			_, err := p.db.Exec(`ALTER TABLE shared_notebook_copy_jobs ADD COLUMN IF NOT EXISTS cancel_requested BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE`)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

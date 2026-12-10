@@ -33,6 +33,7 @@ func TestAPI2BrowserRoutesHaveExplicitMethods(t *testing.T) {
 		"POST /api2/admin/resendVerification",
 		"POST /api2/note/deleteNote",
 		"POST /api2/note/deleteTrash",
+		"POST /api2/trash/empty",
 		"POST /api2/note/moveNote",
 		"POST /api2/note/copyNote",
 		"POST /api2/share/listShareNotes",

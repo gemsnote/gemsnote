@@ -134,7 +134,7 @@ func (this *NotebookService) GetNotebooks(userId string) info.SubNotebooks {
 		bson.M{"IsDeleted": false},
 		bson.M{"IsDeleted": bson.M{"$exists": false}},
 	}
-	db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(userId), "$or": orQ}, &userNotebooks)
+	db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(userId), "$or": orQ, "IsTrash": false}, &userNotebooks)
 
 	if len(userNotebooks) == 0 {
 		return nil
@@ -332,72 +332,35 @@ func (this *NotebookService) ToBlog(userId, notebookId string, isBlog bool) bool
 	return true
 }
 
-// 查看是否有子notebook
-// 先查看该notebookId下是否有notes, 没有则删除
+// Empty notebooks enter Trash; non-empty subtrees require explicit opt-in.
 func (this *NotebookService) DeleteNotebook(userId, notebookId string) (bool, string) {
-	if !bson.IsObjectIdHex(userId) || !bson.IsObjectIdHex(notebookId) {
-		return false, "notExists"
-	}
-	notebook := this.GetNotebookById(notebookId)
-	if notebook.NotebookId == "" || notebook.UserId.Hex() != userId || notebook.IsDeleted {
-		return false, "notExists"
-	}
-	if db.Count(db.Notebooks, bson.M{
-		"ParentNotebookId": bson.ObjectIdHex(notebookId),
-		"UserId":           bson.ObjectIdHex(userId),
-		"IsDeleted":        false,
-	}) == 0 { // 无
-		if db.Count(db.Notes, bson.M{"NotebookId": bson.ObjectIdHex(notebookId),
-			"UserId":    bson.ObjectIdHex(userId),
-			"IsTrash":   false,
-			"IsDeleted": false}) == 0 { // 不包含trash
-			// 不是真删除 1/20, 为了同步笔记本
-			ok := db.UpdateByQMap(db.Notebooks, bson.M{"_id": bson.ObjectIdHex(notebookId), "UserId": bson.ObjectIdHex(userId), "IsDeleted": false}, bson.M{"IsDeleted": true, "Usn": userService.IncrUsn(userId)})
-			return ok, ""
-			//			return db.DeleteByIdAndUserId(db.Notebooks, notebookId, userId), ""
-		}
-		return false, "笔记本下有笔记"
-	} else {
-		return false, "笔记本下有子笔记本"
-	}
+	return this.TrashNotebook(userId, notebookId, false)
 }
 
-// DeleteNotebookAndNotes moves owned notes to Trash before deleting the notebook.
 func (this *NotebookService) DeleteNotebookAndNotes(userId, notebookId string) (bool, string) {
+	return this.TrashNotebook(userId, notebookId, true)
+}
+
+func (this *NotebookService) TrashNotebook(user, id string, notes bool) (bool, string) {
 	HistoryMutationMutex.Lock()
 	defer HistoryMutationMutex.Unlock()
-	if !bson.IsObjectIdHex(userId) || !bson.IsObjectIdHex(notebookId) {
-		return false, "notExists"
+	if err := db.NotebookTrash(user, id, "trash", notes); err != nil {
+		return false, err.Error()
 	}
-	notebook := this.GetNotebookById(notebookId)
-	if notebook.NotebookId == "" || notebook.UserId.Hex() != userId || notebook.IsDeleted {
-		return false, "notExists"
-	}
-	if db.Count(db.Notebooks, bson.M{"ParentNotebookId": bson.ObjectIdHex(notebookId), "UserId": bson.ObjectIdHex(userId), "IsDeleted": false}) != 0 {
-		return false, "笔记本下有子笔记本"
-	}
-	var notes []info.Note
-	db.ListByQ(db.Notes, bson.M{"NotebookId": bson.ObjectIdHex(notebookId), "UserId": bson.ObjectIdHex(userId), "IsTrash": false, "IsDeleted": false}, &notes)
-	for _, note := range notes {
-		if ok, msg, _ := NoteS.UpdateNote(userId, note.NoteId.Hex(), bson.M{"IsTrash": true}, note.Usn); !ok {
-			return false, msg
-		}
-	}
-	return this.DeleteNotebook(userId, notebookId)
+	return true, ""
 }
 
-// API调用, 删除笔记本, 不作笔记控制
-func (this *NotebookService) DeleteNotebookForce(userId, notebookId string, usn int) (bool, string) {
-	notebook := this.GetNotebookById(notebookId)
-	// 不存在
-	if notebook.NotebookId == "" {
-		return false, "notExists"
-	} else if notebook.UserId.Hex() != userId || notebook.IsDeleted {
-		return false, "notExists"
-	} else if notebook.Usn != usn {
-		return false, "conflict"
+// Sync mutations validate the notebook USN in the same transaction as trashing.
+func (this *NotebookService) DeleteNotebookForce(user, id string, usn int) (bool, string) {
+	return this.TrashNotebookWithUSN(user, id, false, usn)
+}
+func (this *NotebookService) TrashNotebookWithUSN(user, id string, notes bool, usn int) (bool, string) {
+	HistoryMutationMutex.Lock()
+	defer HistoryMutationMutex.Unlock()
+	if err := db.NotebookTrash(user, id, "trash", notes, usn); err != nil {
+		return false, err.Error()
 	}
-	return this.DeleteNotebook(userId, notebookId)
+	return true, ""
 }
 
 // 排序
@@ -463,4 +426,13 @@ func (this *NotebookService) ReCountAll() {
 			this.ReCountNotebookNumberNotes(each.NotebookId.Hex())
 		}
 	*/
+}
+
+func (this *NotebookService) GetTrashNotebooks(user string) info.SubNotebooks {
+	books := []info.Notebook{}
+	db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(user), "IsDeleted": false, "IsTrash": true}, &books)
+	for i := range books {
+		books[i].NumberNotes = db.Count(db.Notes, bson.M{"UserId": bson.ObjectIdHex(user), "NotebookId": books[i].NotebookId, "IsTrash": true, "IsDeleted": false})
+	}
+	return ParseAndSortNotebooks(books, false, true)
 }

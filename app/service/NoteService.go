@@ -197,7 +197,7 @@ func (this *NoteService) GetNoteContents(userId string, ids []string) ([]info.Ap
 	}
 	contentIDs := []bson.ObjectId{}
 	for _, n := range notes {
-		if !n.IsDeleted {
+		if !n.IsDeleted && !n.IsTrash {
 			contentIDs = append(contentIDs, bson.ObjectIdHex(n.NoteId))
 		}
 	}
@@ -225,7 +225,7 @@ func (this *NoteService) attachSyncContents(userId string, notes []info.ApiNote)
 
 	noteIds := make([]bson.ObjectId, 0, len(notes))
 	for _, note := range notes {
-		if bson.IsObjectIdHex(note.NoteId) && !note.IsDeleted {
+		if bson.IsObjectIdHex(note.NoteId) && !note.IsDeleted && !note.IsTrash {
 			noteIds = append(noteIds, bson.ObjectIdHex(note.NoteId))
 		}
 	}
@@ -251,15 +251,23 @@ func (this *NoteService) ToApiNotes(notes []info.Note) []info.ApiNote {
 	// 2, 得到所有图片, 附件信息
 	// 查images表, attachs表
 	if len(notes) > 0 {
-		noteIds := make([]bson.ObjectId, len(notes))
-		for i, note := range notes {
-			noteIds[i] = note.NoteId
+		noteIds := make([]bson.ObjectId, 0, len(notes))
+		for _, note := range notes {
+			if !note.IsTrash && !note.IsDeleted {
+				noteIds = append(noteIds, note.NoteId)
+			}
 		}
-		noteFilesMap := this.getFiles(noteIds)
+		noteFilesMap := map[string][]info.NoteFile{}
+		if len(noteIds) > 0 {
+			noteFilesMap = this.getFiles(noteIds)
+		}
 		// 生成info.ApiNote
 		apiNotes := make([]info.ApiNote, len(notes))
 		for i, note := range notes {
 			noteId := note.NoteId.Hex()
+			if note.IsTrash {
+				note.Tags = nil
+			}
 			apiNotes[i] = this.ToApiNote(&note, noteFilesMap[noteId])
 		}
 		return apiNotes
@@ -349,6 +357,17 @@ func (this *NoteService) ListNotes(userId, notebookId string,
 	}
 	if notebookId != "" {
 		query["NotebookId"] = bson.ObjectIdHex(notebookId)
+	}
+	if isTrash && notebookId == "" {
+		var books []info.Notebook
+		db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(userId), "IsTrash": true, "IsDeleted": false}, &books)
+		ids := []bson.ObjectId{}
+		for _, b := range books {
+			ids = append(ids, b.NotebookId)
+		}
+		if len(ids) > 0 {
+			query["NotebookId"] = bson.M{"$nin": ids}
+		}
 	}
 
 	count = db.Count(db.Notes, query)
@@ -1011,6 +1030,14 @@ func (this *NoteService) CopyNote(noteId, notebookId, userId string) info.Note {
 // 复制别人的共享笔记给我
 // 将别人可用的图片转为我的图片, 复制图片
 func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId string, resultID ...string) info.Note {
+	return this.copySharedNoteVersion(noteId, notebookId, fromUserId, myUserId, -1, resultID...)
+}
+
+func (this *NoteService) CopySharedNoteVersion(noteId, notebookId, fromUserId, myUserId, target string, usn int) info.Note {
+	return this.copySharedNoteVersion(noteId, notebookId, fromUserId, myUserId, usn, target)
+}
+
+func (this *NoteService) copySharedNoteVersion(noteId, notebookId, fromUserId, myUserId string, expectedUSN int, resultID ...string) info.Note {
 	if len(resultID) > 0 && (!bson.IsObjectIdHex(resultID[0]) || db.Has(db.Notes, bson.M{"_id": bson.ObjectIdHex(resultID[0])})) {
 		return info.Note{}
 	}
@@ -1018,12 +1045,13 @@ func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId
 	// Log(notebookService.IsMyNotebook(notebookId, myUserId))
 	if notebookService.IsMyNotebook(notebookId, myUserId) && shareService.HasReadPerm(fromUserId, myUserId, noteId) {
 		note := this.GetNote(noteId, fromUserId)
-		if note.NoteId == "" {
+		if note.NoteId == "" || expectedUSN >= 0 && note.Usn != expectedUSN {
 			return info.Note{}
 		}
 		noteContent := this.GetNoteContent(noteId, fromUserId)
+		sourceUSN := note.Usn
 		latest := this.GetNote(noteId, fromUserId)
-		if latest.NoteId == "" {
+		if latest.NoteId == "" || latest.Usn != sourceUSN || noteContent.NoteId == "" {
 			return info.Note{}
 		}
 		note.BlockExternalMedia = note.BlockExternalMedia || latest.BlockExternalMedia
@@ -1053,6 +1081,9 @@ func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId
 			return info.Note{}
 		}
 		noteContent.Content = notefiles.RewriteAttachmentLinks(noteContent.Content, attachmentIDs)
+		if latest := this.GetNote(noteId, fromUserId); latest.Usn != sourceUSN || !shareService.HasReadPerm(fromUserId, myUserId, noteId) {
+			return info.Note{}
+		}
 
 		// 添加之
 		note = this.AddNoteAndContent(note, noteContent, note.UserId)
