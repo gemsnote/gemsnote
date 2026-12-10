@@ -35,6 +35,8 @@ try{
    await route.fulfill({json:data})
   })
   await page.goto(base+'/user/account')
+  await page.getByRole('tab',{name:'AI 配置',exact:true}).click()
+  await expect(page.getByRole('tab',{name:'AI 配置',exact:true})).toHaveAttribute('aria-selected','true')
   const settings=page.locator('body')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await settings.getByRole('button',{name:'添加',exact:true}).click()
