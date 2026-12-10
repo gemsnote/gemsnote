@@ -251,8 +251,15 @@ function compareBooks(a:any,b:any){return (Number(a.Seq)||0)-(Number(b.Seq)||0)|
 function sortBookTree(items:any[]):any[]{return [...(items||[])].sort(compareBooks).map(n=>({...n,Subs:sortBookTree(n.Subs||[])}))}
 function flatten(items:any[],depth=0):any[]{return (items||[]).flatMap(n=>[{...n,depth},...flatten(n.Subs,depth+1)])}
 const notebookTree=computed(()=>sortBookTree(boot.value.Notebooks||[]))
-const trashBooks=computed(()=>flatten(boot.value.TrashNotebooks||[]))
-const trashChildren=computed(()=>{const all=trashBooks.value,ids=new Set(all.map((b:any)=>b.NotebookId));return all.filter((b:any)=>notebook.value?b.ParentNotebookId===notebook.value:!ids.has(b.ParentNotebookId))})
+const trashTree=computed(()=>sortBookTree(boot.value.TrashNotebooks||[]))
+const trashBooks=computed(()=>flatten(trashTree.value))
+const trashExpanded=ref(false),expandedTrashBooks=ref<Set<string>>(new Set())
+const visibleTrashBooks=computed(()=>flattenVisible(trashTree.value,0,expandedTrashBooks.value))
+async function selectTrashRoot(){trashExpanded.value=!trashExpanded.value;await select('','',true)}
+async function selectTrashBook(book:any){
+ if(hasChildren(book)){const next=new Set(expandedTrashBooks.value);if(next.has(book.NotebookId))next.delete(book.NotebookId);else next.add(book.NotebookId);expandedTrashBooks.value=next}
+ await select(book.NotebookId,'',true)
+}
 const trashActionBusy=ref(false)
 async function emptyTrash(){
  if(trashActionBusy.value)return
@@ -262,7 +269,7 @@ async function emptyTrash(){
 async function trashBookAction(book:any,purge=false){
  if(!book||trashActionBusy.value||!await confirmAction(t(purge?'永久删除此笔记本、子笔记本及其中所有笔记？此操作不可撤销。':'恢复此笔记本、子笔记本及其中所有笔记？')))return
  trashActionBusy.value=true
- try{await request(purge?'/notebook/deleteTrash':'/notebook/restore',{notebookId:book.NotebookId});if(notebook.value===book.NotebookId){notebook.value='';current.value=null};await bootstrap();await load()}catch(e){error.value=errorMessage(e)}finally{trashActionBusy.value=false}
+ try{await request(purge?'/notebook/deleteTrash':'/notebook/restore',{notebookId:book.NotebookId});await bootstrap();if(trash.value&&notebook.value&&!trashBooks.value.some(n=>n.NotebookId===notebook.value)){notebook.value='';current.value=null};await load()}catch(e){error.value=errorMessage(e)}finally{trashActionBusy.value=false}
 }
 const notebooks=computed(()=>flatten(notebookTree.value))
 const currentNotebookTitle=computed(()=>{
@@ -276,7 +283,7 @@ const currentNotebookTitle=computed(()=>{
  }
  return t(isSharedNote.value?'共享笔记本':'未知笔记本')
 })
-function flattenVisible(items:any[],depth=0):any[]{return (items||[]).flatMap(n=>[{...n,depth},...(expandedNotebooks.value.has(n.NotebookId)?flattenVisible(n.Subs,depth+1):[])])}
+function flattenVisible(items:any[],depth=0,expanded=expandedNotebooks.value):any[]{return (items||[]).flatMap(n=>[{...n,depth},...(expanded.has(n.NotebookId)?flattenVisible(n.Subs,depth+1,expanded):[])])}
 function flattenMatches(items:any[],key:string,depth=0):any[]{return (items||[]).flatMap(n=>{const children=flattenMatches(n.Subs,key,depth+1);const match=String(n.Title||'').toLowerCase().includes(key);return match||children.length?[{...n,depth},...children]:[]})}
 const filteredBooks=computed(()=>{const key=notebookSearch.value.trim().toLowerCase();return key?flattenMatches(notebookTree.value,key):flattenVisible(notebookTree.value)})
 const notesHeading=computed(()=>{
@@ -644,7 +651,15 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <button v-for="tag in filteredTags" :key="tag.Tag" :class="{selected:tagFilter===tag.Tag}" :title="`${tag.Tag} (${t('{count}篇笔记',{count:tag.Count||0})})`" @click="selectTag(tag.Tag)"><span>#{{tag.Tag}}</span><small>{{tag.Count||0}}</small></button>
 <p v-if="!filteredTags.length" class="muted">{{t(tagSearch.trim()?'没有匹配的标签':'暂无标签')}}</p>
 </div>
-<button @click="select('','',true)">{{t('回收站')}}</button>
+<div class="trash-tree">
+<button class="trash-root" :class="{selected:trash&&!notebook}" :aria-expanded="trashExpanded" @click="selectTrashRoot"><UiIcon v-if="trashTree.length" :name="trashExpanded?'chevron-down':'chevron-right'" class="inline"/><UiIcon name="delete" class="inline"/>{{t('回收站')}}</button>
+<template v-if="trashExpanded">
+<div v-for="n in visibleTrashBooks" :key="n.NotebookId" class="notebook-row trash-notebook-row" :class="{selected:trash&&notebook===n.NotebookId}" :style="{paddingLeft:4+(n.depth+1)*16+'px'}">
+<button class="notebook-select" :aria-expanded="hasChildren(n)?expandedTrashBooks.has(n.NotebookId):undefined" @click="selectTrashBook(n)"><span class="tree-toggle" :aria-hidden="true"><UiIcon v-if="hasChildren(n)" :name="expandedTrashBooks.has(n.NotebookId)?'chevron-down':'chevron-right'"/></span><span class="private-title" :title="n.Title"><UiIcon name="folder"/>{{n.Title}}</span><small>{{n.NumberNotes||0}}</small></button>
+<DropdownMenuRoot :modal="false"><DropdownMenuTrigger as-child><button class="notebook-more" :aria-label="t('{name} 菜单',{name:n.Title})" :disabled="trashActionBusy"><UiIcon name="more"/></button></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="notebook-menu" :aria-label="t('{name} 菜单',{name:n.Title})" align="start" :side-offset="4" :collision-padding="8"><DropdownMenuItem :disabled="trashActionBusy" @select="trashBookAction(n)">{{t('恢复笔记本')}}</DropdownMenuItem><DropdownMenuItem :disabled="trashActionBusy" @select="trashBookAction(n,true)">{{t('永久删除')}}</DropdownMenuItem></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot>
+</div>
+</template>
+</div>
 </div>
 <div class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="t('调节我的空间宽度')" :aria-valuenow="notebooksWidth" aria-valuemin="180" aria-valuemax="520" @keydown.arrow-left.prevent="resizeBy('notebooks',-10)" @keydown.arrow-right.prevent="resizeBy('notebooks',10)" @pointerdown.prevent="resizePanel('notebooks',$event)"></div>
 </aside>
@@ -663,7 +678,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <h2 :title="notesHeading">{{notesHeading}}</h2>
 <span class="list-count">{{sorted.length}}</span>
 <div class="note-header-actions">
-<button v-if="trash" :disabled="trashActionBusy" @click="emptyTrash" :title="t('清空回收站')" :aria-label="t('清空回收站')"><UiIcon name="delete"/>{{t('清空回收站')}}</button>
+<button v-if="trash" class="icon-button" :disabled="trashActionBusy" @click="emptyTrash" :title="t('清空回收站')" :aria-label="t('清空回收站')"><UiIcon name="delete"/></button>
 <button v-if="!trash" class="icon-button" @click="create(false)" :title="t('新建富文本笔记')" :aria-label="t('新建富文本笔记')"><UiIcon name="plus"/></button>
 <button v-if="!trash" class="icon-button" @click="create(true)" :title="t('新建 Markdown 笔记')" :aria-label="t('新建 Markdown 笔记')"><UiIcon name="markdown"/></button>
 <button class="icon-button desktop-only" @click="hideNotes" :title="t('隐藏笔记栏')" :aria-label="t('隐藏笔记栏')"><UiIcon name="chevron-left"/></button>
@@ -677,10 +692,6 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <span>{{t('已选中 {count} 篇笔记',{count:selectedNotes.length})}}</span>
 <button class="icon-button" :aria-label="t('所选笔记操作')" @click="showSelectionMenu($event)"><UiIcon name="more"/></button>
 <button class="icon-button" :aria-label="t('取消选择')" @click="clearNoteSelection"><UiIcon name="close"/></button>
-</div>
-<div v-if="trash" class="trash-notebook-list">
-<div v-if="notebook" class="trash-notebook-row"><button @click="select('','',true)">{{t('回收站')}}</button><button :disabled="trashActionBusy" @click="trashBookAction(trashBooks.find((b:any)=>b.NotebookId===notebook))">{{t('恢复笔记本')}}</button><button :disabled="trashActionBusy" @click="trashBookAction(trashBooks.find((b:any)=>b.NotebookId===notebook),true)">{{t('永久删除')}}</button></div>
-<div v-for="b in trashChildren" :key="b.NotebookId" class="trash-notebook-row"><button class="trash-notebook-open" @click="select(b.NotebookId,'',true)"><UiIcon name="folder"/>{{b.Title}} <small>{{b.NumberNotes||0}}</small></button><button :disabled="trashActionBusy" :aria-label="t('恢复笔记本')+' '+b.Title" @click="trashBookAction(b)"><UiIcon name="restore"/></button><button :disabled="trashActionBusy" :aria-label="t('永久删除')+' '+b.Title" @click="trashBookAction(b,true)"><UiIcon name="delete"/></button></div>
 </div>
 <NoteListViewport :items="sorted" :reset-key="listKey" :loading="listLoading" :has-more="listHasMore&&!listError" @load-more="loadMoreNotes" :aria-label="t('笔记列表')">
 <template #default="{item:n}">
@@ -859,5 +870,8 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <style scoped>.shared-notebook-row{display:flex;align-items:center}.shared-notebook-row>button:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.shared-notebook-row .notebook-more{flex:none;width:28px}.notebook-share-children{display:flex;align-items:center;gap:8px}.notebook-share-children input{width:auto;margin:0}.note-load-status{padding:10px 12px;font-size:12px;color:var(--text-muted)}.note-load-status.error{color:var(--danger)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
 
 <style scoped>
-.trash-notebook-list{max-height:40%;overflow:auto;flex-shrink:0}.trash-notebook-row{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--border)}.trash-notebook-row button{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}.trash-notebook-open{flex:1;overflow:hidden;text-overflow:ellipsis}.trash-notebook-open small{margin-left:auto}
+.trash-notebook-row{display:flex;min-width:0}
+.trash-notebook-row .notebook-select{margin:0;padding:6px 8px;font-size:13px;line-height:1.45}
+.trash-notebook-row .notebook-select:hover{background:var(--surface-hover)}
+.trash-notebook-row .notebook-more{flex:none;width:28px;padding:4px}
 </style>
