@@ -110,13 +110,36 @@ const contextLabel=computed(()=>{
  return context?.id?tr('当前笔记：','Current note: ')+context.title:context?.selectedNotebookId?tr('当前笔记本：','Current notebook: ')+context.selectedNotebookTitle:tr('所有笔记和笔记本','All notes and notebooks');
 });
 let endDrag:(()=>void)|undefined,positioned=false;
-function clampPosition(){const box=floating.value?.getBoundingClientRect();position.value={x:Math.max(8,Math.min(position.value.x,window.innerWidth-(box?.width||320)-8)),y:Math.max(8,Math.min(position.value.y,window.innerHeight-(box?.height||300)-8))}}
+const positionKey=`gemsnote:ai-position:${props.accountId}`;
+try {
+ const saved=JSON.parse(localStorage.getItem(positionKey)||'null');
+ if(saved&&Number.isFinite(saved.x)&&Number.isFinite(saved.y)){position.value={x:saved.x,y:saved.y};positioned=true}
+}catch{}
+function savePosition(){try{localStorage.setItem(positionKey,JSON.stringify(position.value))}catch{}}
+function clampPosition(){const box=floating.value;if(!box)return;position.value={x:Math.max(8,Math.min(position.value.x,window.innerWidth-box.offsetWidth-8)),y:Math.max(8,Math.min(position.value.y,window.innerHeight-box.offsetHeight-8))}}
+let panelAnimation:Animation|undefined;
+function cancelPanelAnimation(){panelAnimation?.cancel();panelAnimation=undefined}
+function animatePanel(element:Element,done:()=>void,opening:boolean){
+ cancelPanelAnimation();
+ const panel=element as HTMLElement;
+ if(!opening){endDrag?.();savePosition()}
+ const button=Array.from(document.querySelectorAll<HTMLElement>('.global-ai-button')).find(item=>item.getClientRects().length>0);
+ if(!button||!panel.animate||window.matchMedia('(prefers-reduced-motion: reduce)').matches){done();return}
+ const target=button.getBoundingClientRect();
+ const collapsed={transform:`translate(${target.left-panel.offsetLeft}px,${target.top-panel.offsetTop}px) scale(${target.width/panel.offsetWidth},${target.height/panel.offsetHeight})`,opacity:0.15,transformOrigin:'top left'};
+ const expandedFrame={transform:'translate(0,0) scale(1,1)',opacity:1,transformOrigin:'top left'};
+ const animation=panel.animate(opening?[collapsed,expandedFrame]:[expandedFrame,collapsed],{duration:opening?260:200,easing:'cubic-bezier(.2,.8,.2,1)'});
+ panelAnimation=animation;
+ animation.onfinish=()=>{if(panelAnimation===animation)panelAnimation=undefined;done()};
+}
+async function enterPanel(element:Element,done:()=>void){await nextTick();clampPosition();await nextTick();if(!props.open||!element.isConnected){done();return}animatePanel(element,done,true)}
+function leavePanel(element:Element,done:()=>void){animatePanel(element,done,false)}
 function startDrag(event:PointerEvent){
  if(event.button!==0||(event.target as HTMLElement).closest('button,a,input,select'))return;
  event.preventDefault();endDrag?.();
  const initial={...position.value},x=event.clientX,y=event.clientY;
  const move=(e:PointerEvent)=>{position.value={x:initial.x+e.clientX-x,y:initial.y+e.clientY-y};clampPosition()};
- const stop=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',stop);window.removeEventListener('pointercancel',stop);endDrag=undefined};
+ const stop=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',stop);window.removeEventListener('pointercancel',stop);endDrag=undefined;savePosition()};
  endDrag=stop;window.addEventListener('pointermove',move);window.addEventListener('pointerup',stop);window.addEventListener('pointercancel',stop);
 }
 onMounted(()=>window.addEventListener('resize',clampPosition));
@@ -692,6 +715,7 @@ async function undo() {
   }
 }
 onBeforeUnmount(() => {
+  savePosition();cancelPanelAnimation();
   endDrag?.();window.removeEventListener('resize',clampPosition);
   disposed = true;
   stop();
@@ -703,6 +727,7 @@ onBeforeUnmount(() => {
 <template>
   <aside class="web-ai">
     <Teleport to="body">
+    <Transition :css="false" appear @enter="enterPanel" @leave="leavePanel" @enter-cancelled="cancelPanelAnimation" @leave-cancelled="cancelPanelAnimation">
     <section v-if="expanded" ref="floating" class="web-ai-panel floating-ai" role="dialog" aria-modal="false" :aria-label="tr('AI 助手', 'AI assistant')" :style="{left:position.x+'px',top:position.y+'px'}">
       <div class="divider" @pointerdown="startDrag">
         <strong>{{tr('AI 助手','AI assistant')}}</strong><span class="current-context" :title="contextLabel">{{contextLabel}}</span>
@@ -931,6 +956,7 @@ onBeforeUnmount(() => {
         </DialogPortal>
       </DialogRoot>
     </section>
+    </Transition>
     </Teleport>
   </aside>
 </template>

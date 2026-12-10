@@ -7,6 +7,11 @@ export const languages: { code: Language; name: string }[] = [
 ]
 
 const translations: Record<string, string> = {
+ notebookCopyPartial:'The notebook copy stopped. Completed copies were kept. Check your notebooks before retrying.',
+ '用户信息':'User information',
+ '外观配置':'Appearance settings',
+ 'AI 配置':'AI settings',
+ '服务端尚未启用 AI 或 MCP 服务。':'AI and MCP services are not enabled on the server.',
  'AI 助手':'AI assistant',
  'MCP 服务':'MCP services',
  '管理页面导航':'Administration sections',
@@ -441,6 +446,7 @@ const historyErrorsZh: Record<string,string> = {
  aiProviderUnavailable:'模型供应商不可用或返回了不支持的响应。',
  aiTimeout:'AI 请求超时，请稍后重试。',
  aiOperationFailed:'AI 操作失败，请重试或联系管理员。',
+ notebookCopyPartial:'笔记本复制中断，已完成的副本已保留。请先检查笔记本，再决定是否重新复制。',
  aiTestRateLimited:'请等待 30 秒后再测试连接。',
  aiHandoffContentRequired:'此摘要包含笔记正文，请保持当前正文授权，或开始空白会话。',
  aiInvalidTask:'AI 请求参数无效。',

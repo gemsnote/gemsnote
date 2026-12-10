@@ -28,6 +28,7 @@ try {
   // 1. No stored preference: follow the system.
   await page.emulateMedia({colorScheme:'dark'})
   await page.goto(base+'/user/account')
+  await page.getByRole('tab',{name:lang==='zh-CN'?'外观配置':'Appearance settings'}).click()
   const html=page.locator('html')
   await expect(page.getByRole('heading',{name:label.title,exact:true})).toBeVisible()
   await expect(html).toHaveAttribute('data-theme','system')

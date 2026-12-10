@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {errorMessage} from '../errors'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {useRoute,useRouter} from 'vue-router'
 import { request, upload, resolveAvatarUrl } from '../api'
 import { signImageSrc } from '../signedImages'
 import Navigation from '../components/Navigation.vue'
@@ -19,6 +20,19 @@ type GroupUser = { UserId: string; Username: string; Email: string }
 type Group = { GroupId: string; UserId: string; Title: string; Users?: GroupUser[] }
 
 const user = ref<any>({})
+const route=useRoute(),router=useRouter()
+const accountTabs=[{id:'profile',label:'用户信息'},{id:'appearance',label:'外观配置'},{id:'ai',label:'AI 配置'}] as const
+const activeTab=computed(()=>accountTabs.find(tab=>route.hash===`#${tab.id}`)?.id||'profile')
+function selectTab(id:string){return router.replace({hash:`#${id}`})}
+async function tabKeydown(event:KeyboardEvent,index:number){
+ let target=index
+ if(event.key==='ArrowRight')target=(index+1)%accountTabs.length
+ else if(event.key==='ArrowLeft')target=(index+accountTabs.length-1)%accountTabs.length
+ else if(event.key==='Home')target=0
+ else if(event.key==='End')target=accountTabs.length-1
+ else return
+ event.preventDefault();await selectTab(accountTabs[target].id);await nextTick();document.getElementById(`account-tab-${accountTabs[target].id}`)?.focus()
+}
 const admin = ref(false)
 const aiConfigured = ref(false)
 const mcpConfigured = ref(false)
@@ -164,6 +178,10 @@ async function deleteUser(group: Group, member: GroupUser) {
     <Navigation :admin="admin" :user="user" back-only />
     <main class="settings">
       <h1>{{t('账号管理')}}</h1><FeedbackMessage :feedback="feedback.page" />
+      <div class="account-tabs" role="tablist" :aria-label="t('账号管理')">
+        <button v-for="(tab,index) in accountTabs" :id="`account-tab-${tab.id}`" :key="tab.id" type="button" role="tab" :aria-selected="activeTab===tab.id" :aria-controls="`account-panel-${tab.id}`" :tabindex="activeTab===tab.id?0:-1" @click="selectTab(tab.id)" @keydown="tabKeydown($event,index)">{{t(tab.label)}}</button>
+      </div>
+      <div v-show="activeTab==='profile'" id="account-panel-profile" role="tabpanel" aria-labelledby="account-tab-profile">
       <label v-if="serverAddress" class="server-address">{{t('服务器地址')}}<input :value="serverAddress" :title="serverAddress" readonly></label>
       <section class="card profile-card">
         <h2>{{t('个人资料')}}</h2>
@@ -185,16 +203,6 @@ async function deleteUser(group: Group, member: GroupUser) {
         <FeedbackMessage :feedback="feedback.username" />
         <EmailVerification v-if="user.UserId" :user-id="user.UserId" :current-email="user.Email" :verified="!!user.Verified" :pending-email="user.PendingEmail" @pending="user.PendingEmail=$event"/>
         <FeedbackMessage :feedback="feedback.email" />
-      </section>
-      <section class="card appearance-card">
-        <h2>{{t('外观')}}</h2>
-        <p class="muted">{{t('主题会立即生效，并且只保存在这台设备上。')}}</p>
-        <div class="theme-options" role="radiogroup" :aria-label="t('主题')">
-          <label v-for="option in themeOptions" :key="option.value" class="theme-option" :class="{selected:themeMode===option.value}">
-            <input type="radio" name="gemsnote-theme" :value="option.value" :checked="themeMode===option.value" @change="setThemeMode(option.value)">
-            <span><b>{{option.label}}</b><small>{{option.hint}}</small></span>
-          </label>
-        </div>
       </section>
       <section class="card password-card">
         <h2>{{t('修改密码')}}</h2>
@@ -245,15 +253,34 @@ async function deleteUser(group: Group, member: GroupUser) {
           </DialogPortal>
         </DialogRoot>
       </section>
+      </div>
+      <div v-show="activeTab==='appearance'" id="account-panel-appearance" role="tabpanel" aria-labelledby="account-tab-appearance">
+        <section class="card appearance-card">
+          <h2>{{t('外观')}}</h2>
+          <p class="muted">{{t('主题会立即生效，并且只保存在这台设备上。')}}</p>
+          <div class="theme-options" role="radiogroup" :aria-label="t('主题')">
+            <label v-for="option in themeOptions" :key="option.value" class="theme-option" :class="{selected:themeMode===option.value}">
+              <input type="radio" name="gemsnote-theme" :value="option.value" :checked="themeMode===option.value" @change="setThemeMode(option.value)">
+              <span><b>{{option.label}}</b><small>{{option.hint}}</small></span>
+            </label>
+          </div>
+        </section>
+      </div>
+      <div v-show="activeTab==='ai'" id="account-panel-ai" role="tabpanel" aria-labelledby="account-tab-ai">
       <AIProfiles v-if="aiConfigured" />
       <MCPServices v-if="mcpConfigured" />
       <section v-else-if="mcpProbeSupported" class="card"><h2>MCP</h2><button @click="openDesktopMCP">{{t('MCP 服务')}}</button><FeedbackMessage :feedback="feedback.mcp" /></section>
       <section v-if="!aiConfigured&&aiProbeSupported"><button @click="openDesktopAI">{{t('AI 模型配置')}}</button><FeedbackMessage :feedback="feedback.ai"/></section>
+      <p v-if="!aiConfigured&&!aiProbeSupported&&!mcpConfigured&&!mcpProbeSupported" class="muted">{{t('服务端尚未启用 AI 或 MCP 服务。')}}</p>
+      </div>
     </main>
   </div>
 </template>
 
 <style scoped>
+.account-tabs {display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:16px;padding-bottom:6px}
+.account-tabs button {border:0;background:transparent;color:var(--text-muted);padding:9px 14px;border-radius:var(--radius-sm);cursor:pointer}
+.account-tabs button[aria-selected="true"] {background:var(--accent-soft-2);color:var(--accent-ink);font-weight:600}
 .profile-avatar { display: grid; place-items: center; width: 72px; height: 72px; padding: 0; border-radius: 50%; overflow: hidden; background: var(--surface-3); color: var(--accent-ink); font-size: 28px }
 .profile-avatar img { width: 100%; height: 100%; object-fit: cover }
 .username-row { display: flex; align-items: stretch; gap: .5rem }

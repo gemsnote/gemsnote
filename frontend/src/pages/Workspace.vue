@@ -37,6 +37,26 @@ const notebook=ref(''),notebookSearch=ref(''),search=ref(''),tagFilter=ref(''),t
 const title=ref(''),content=ref(''),tags=ref(''),dirty=ref(false),saving=ref(false),error=ref(''),preview=ref(false),panel=ref(''),destination=ref(''),shareEmail=ref(''),histories=ref<any[]>([]),members=ref<any[]>([]),attachments=ref<any[]>([]),sort=ref<'UpdatedTime'|'CreatedTime'|'Title'>('UpdatedTime'),sortAsc=ref(false),sidebar=ref(false)
 const notebooksVisible=ref(true),notesVisible=ref(true),notebooksWidth=ref(230),notesWidth=ref(290),bookMenu=ref('')
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
+const notebookDialog=ref<null|{id:string;title:string;owner:string;copy:boolean}>(null),notebookSharingBusy=ref(false),notebookSharingError=ref(''),notebookShareIdentity=ref(''),notebookCopyParent=ref(''),notebookIncludeChildren=ref(true),notebookShareUsers=ref<any[]>([])
+async function showNotebookSharing(book:any,owner=''){
+ if(!await flush())return
+ bookMenu.value='';notebookSharingError.value='';notebookShareIdentity.value='';notebookCopyParent.value='';notebookIncludeChildren.value=true;notebookShareUsers.value=[]
+ notebookDialog.value={id:book.NotebookId,title:book.Title,owner,copy:!!owner}
+ if(!owner)try{const r=await request('/notebook/shareMembers',{notebookId:book.NotebookId});notebookShareUsers.value=r.Users||[]}catch(e){notebookSharingError.value=errorMessage(e)}
+}
+async function submitNotebookSharing(){
+ const dialog=notebookDialog.value;if(!dialog||notebookSharingBusy.value)return
+ notebookSharingBusy.value=true;notebookSharingError.value=''
+ try{
+  if(dialog.copy){const result=await request('/notebook/copyShared',{notebookId:dialog.id,ownerId:dialog.owner,parentNotebookId:notebookCopyParent.value,includeChildren:notebookIncludeChildren.value});await bootstrap();await select(result.NotebookId);notebookDialog.value=null}
+  else{await request('/notebook/share',{notebookId:dialog.id,identity:notebookShareIdentity.value.trim(),includeChildren:notebookIncludeChildren.value});notebookShareIdentity.value='';const r=await request('/notebook/shareMembers',{notebookId:dialog.id});notebookShareUsers.value=r.Users||[];await bootstrap()}
+ }catch(e){notebookSharingError.value=errorMessage(e);await bootstrap()}finally{notebookSharingBusy.value=false}
+}
+async function revokeNotebookShare(id:string){
+ const dialog=notebookDialog.value;if(!dialog||notebookSharingBusy.value||!await confirmAction(tr('取消对该用户的笔记本共享？','Stop sharing this notebook with this user?')))return
+ notebookSharingBusy.value=true
+ try{await request('/notebook/unshare',{notebookId:dialog.id,toUserId:id,includeChildren:notebookIncludeChildren.value});const r=await request('/notebook/shareMembers',{notebookId:dialog.id});notebookShareUsers.value=r.Users||[];await bootstrap()}catch(e){notebookSharingError.value=errorMessage(e)}finally{notebookSharingBusy.value=false}
+}
 const globalSearchInput=ref<HTMLInputElement>()
 function focusGlobalSearch(){globalSearchInput.value?.focus();globalSearchInput.value?.select()}
 function globalSearchTyping(){searchAllNotebooks.value=true;starred.value=false;scheduleSearch()}
@@ -528,6 +548,7 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <DropdownMenuItem :aria-label="t('新增子笔记本')" @select="addBook(n.NotebookId)">{{t('新增')}}</DropdownMenuItem>
 <DropdownMenuItem @select="bookAction(n.NotebookId)">{{t('重命名')}}</DropdownMenuItem>
 <DropdownMenuItem @select="showBookMove(n.NotebookId)">{{t('移动')}}</DropdownMenuItem>
+<DropdownMenuItem @select="showNotebookSharing(n)">{{t('共享')}}</DropdownMenuItem>
 <DropdownMenuItem @select="setBookPrivate(n)">{{t(n.IsPrivate?'取消私有':'设为私有')}}</DropdownMenuItem>
 <DropdownMenuItem @select="bookAction(n.NotebookId,true)">{{t('删除')}}</DropdownMenuItem>
 <DropdownMenuSeparator/>
@@ -540,7 +561,10 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <h3 class="side-group">{{t('共享给我')}}</h3>
 <p v-if="boot.SharedCache==='unsupported'" class="muted">{{t('服务端不支持共享离线缓存')}}</p>
 <div v-for="(books,owner) in boot.SharedNotebooks" :key="String(owner)">
-<button v-for="n in flatten(books)" :key="n.NotebookId" @click="select(n.IsDefault?'':n.NotebookId,String(owner))" :title="n.Title||t('共享笔记')"><UiIcon name="share" class="inline"/>{{n.Title||t('共享笔记')}}</button>
+<div v-for="n in flatten(books)" :key="n.NotebookId" class="shared-notebook-row">
+<button @click="select(n.IsDefault?'':n.NotebookId,String(owner))" :title="n.Title||t('共享笔记')"><UiIcon name="share" class="inline"/>{{n.Title||t('共享笔记')}}</button>
+<DropdownMenuRoot v-if="!n.IsDefault"><DropdownMenuTrigger as-child><button class="notebook-more" :aria-label="t('{name} 菜单',{name:n.Title})"><UiIcon name="more"/></button></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="notebook-menu"><DropdownMenuItem @select="showNotebookSharing(n,String(owner))">{{tr('复制到我的账号','Copy to my account')}}</DropdownMenuItem></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot>
+</div>
 </div>
 <p v-if="!Object.keys(boot.SharedNotebooks||{}).length" class="muted">{{t('暂无共享内容')}}</p>
 <h3 class="side-group">{{t('我共享的')}}</h3>
@@ -713,6 +737,20 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 <button class="primary" @click="create(true)">{{t('新建笔记')}}</button>
 </div>
 </main>
+<DialogRoot :open="!!notebookDialog" @update:open="value=>{if(!value&&!notebookSharingBusy)notebookDialog=null}">
+<DialogPortal><DialogOverlay class="dialog-overlay"/><DialogContent class="dialog dialog-surface" :aria-label="tr('笔记本共享与复制','Notebook sharing and copying')" @escape-key-down="notebookSharingBusy&&$event.preventDefault()" @pointer-down-outside="notebookSharingBusy&&$event.preventDefault()">
+<template v-if="notebookDialog">
+<DialogTitle>{{notebookDialog.copy?tr('复制共享笔记本','Copy shared notebook'):tr('共享笔记本','Share notebook')}} · {{notebookDialog.title}}</DialogTitle>
+<form @submit.prevent="submitNotebookSharing">
+<NotebookPicker v-if="notebookDialog.copy" v-model="notebookCopyParent" :items="notebookTree" root :disabled="notebookSharingBusy"/>
+<label v-else>{{t('用户名或邮箱')}}<ShareRecipientInput v-model="notebookShareIdentity" :suggestions="shareSuggestions" :disabled="notebookSharingBusy"/></label>
+<label class="notebook-share-children"><input type="checkbox" v-model="notebookIncludeChildren" :disabled="notebookSharingBusy">{{tr('包含当前已有的子笔记本','Include existing subnotebooks')}}</label>
+<p class="muted">{{notebookDialog.copy?tr('复制后属于你的账号，可独立编辑，不影响原共享内容。','The copy belongs to your account and can be edited independently.'):tr('共享为只读，笔记本内新增的笔记也会共享。新增子笔记本需要再次共享。','Sharing is read-only and includes new notes in this notebook. Share again to include newly created subnotebooks.')}}</p>
+<p v-if="notebookSharingError" class="error" role="alert">{{notebookSharingError}}</p>
+<p v-for="member in notebookShareUsers" :key="member.UserId">{{member.Username}} · {{t('只读')}} <button type="button" :disabled="notebookSharingBusy" @click="revokeNotebookShare(member.UserId)">{{t('取消共享')}}</button></p>
+<div class="choice-dialog-actions"><button type="submit" :disabled="notebookSharingBusy||(!notebookDialog.copy&&!notebookShareIdentity.trim())">{{notebookDialog.copy?t('复制'):t('添加共享')}}</button><button type="button" :disabled="notebookSharingBusy" @click="notebookDialog=null">{{t('取消')}}</button></div>
+</form></template>
+</DialogContent></DialogPortal></DialogRoot>
 <ImportDialog v-if="importing" ref="importDialog" :selected="importTarget" :user-id="boot.User.UserId" :desktop="!!boot.Desktop" @close="importing=false" @changed="imported"/>
 <DropdownMenuRoot :modal="false" :open="!!selectionMenu&&selectedNotes.length>0" @update:open="value=>{if(!value)selectionMenu=null}">
 <DropdownMenuTrigger as-child><span class="selection-anchor" :style="selectionMenu?{left:selectionMenu.x+'px',top:selectionMenu.y+'px'}:{display:'none'}"/></DropdownMenuTrigger>
@@ -743,4 +781,4 @@ watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:''
 </div>
 </div>
 </template>
-<style scoped>.note-load-status{padding:10px 12px;font-size:12px;color:var(--text-muted)}.note-load-status.error{color:var(--danger)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>
+<style scoped>.shared-notebook-row{display:flex;align-items:center}.shared-notebook-row>button:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.shared-notebook-row .notebook-more{flex:none;width:28px}.notebook-share-children{display:flex;align-items:center;gap:8px}.notebook-share-children input{width:auto;margin:0}.note-load-status{padding:10px 12px;font-size:12px;color:var(--text-muted)}.note-load-status.error{color:var(--danger)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.note-row{position:relative}.star-button{position:absolute;z-index:1;right:10px;top:9px;padding:2px;border:0;background:transparent;color:var(--warning);opacity:.45;cursor:pointer}.star-button .ui-icon{width:15px;height:15px}.note-row:hover .star-button,.star-button:focus-visible,.star-button[aria-label*="取消"]{opacity:1}.star-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}.attachments{padding:0;list-style:none}.attachments li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-soft)}.attachments li a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.attachments li small{margin-left:auto}.attachments li button{padding:4px 8px;font-size:12px}</style>

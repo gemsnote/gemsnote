@@ -3426,6 +3426,71 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /notebook/share:
+    post:
+      operationId: api2NotebookShare
+      summary: 只读共享本人笔记本；identity 支持用户名或邮箱
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId, identity]
+              properties:
+                notebookId: {type: string}
+                identity: {type: string}
+                includeChildren: {type: boolean, default: false, description: 同时授权当前已有的子笔记本}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}；只有拥有者可授权，接收方始终只读'}
+  /notebook/shareMembers:
+    post:
+      operationId: api2NotebookShareMembers
+      summary: 获取本人笔记本的直接共享用户
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId]
+              properties:
+                notebookId: {type: string}
+      responses:
+        '200': {description: 'JSON {Ok, Users:[{UserId, Username}]}'}
+  /notebook/unshare:
+    post:
+      operationId: api2NotebookUnshare
+      summary: 拥有者取消对指定用户的笔记本授权
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId, toUserId]
+              properties:
+                notebookId: {type: string}
+                toUserId: {type: string}
+                includeChildren: {type: boolean, default: false}
+      responses:
+        '200': {description: 'JSON {Ok, Msg}；取消整本授权不删除单篇笔记的独立授权'}
+  /notebook/copyShared:
+    post:
+      operationId: api2CopySharedNotebook
+      summary: 将收到的共享笔记本复制为本人独立可编辑的笔记本
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notebookId, ownerId]
+              properties:
+                notebookId: {type: string}
+                ownerId: {type: string}
+                parentNotebookId: {type: string, description: 空值表示本账号根目录}
+                includeChildren: {type: boolean, default: false, description: 仅复制仍可读取的已有子笔记本}
+      responses:
+        '200': {description: 'JSON {Ok, NotebookId, CopiedNotes, Msg}；禁止复制本人的普通笔记本，失败时 Msg=notebookCopyPartial，已完成副本保留'}
   /notebook/private:
     post:
       operationId: api2Notebookprivate
