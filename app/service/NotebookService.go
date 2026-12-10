@@ -342,12 +342,7 @@ func (this *NotebookService) DeleteNotebookAndNotes(userId, notebookId string) (
 }
 
 func (this *NotebookService) TrashNotebook(user, id string, notes bool) (bool, string) {
-	HistoryMutationMutex.Lock()
-	defer HistoryMutationMutex.Unlock()
-	if err := db.NotebookTrash(user, id, "trash", notes); err != nil {
-		return false, err.Error()
-	}
-	return true, ""
+	return this.trashNotebook(user, id, notes)
 }
 
 // Sync mutations validate the notebook USN in the same transaction as trashing.
@@ -355,9 +350,17 @@ func (this *NotebookService) DeleteNotebookForce(user, id string, usn int) (bool
 	return this.TrashNotebookWithUSN(user, id, false, usn)
 }
 func (this *NotebookService) TrashNotebookWithUSN(user, id string, notes bool, usn int) (bool, string) {
+	return this.trashNotebook(user, id, notes, usn)
+}
+
+func (this *NotebookService) trashNotebook(user, id string, notes bool, expected ...int) (bool, string) {
+	started := time.Now()
 	HistoryMutationMutex.Lock()
+	locked := time.Now()
 	defer HistoryMutationMutex.Unlock()
-	if err := db.NotebookTrash(user, id, "trash", notes, usn); err != nil {
+	err := db.NotebookTrash(user, id, "trash", notes, expected...)
+	Logf("Notebook trash: lock_wait=%s mutation=%s ok=%t", locked.Sub(started), time.Since(locked), err == nil)
+	if err != nil {
 		return false, err.Error()
 	}
 	return true, ""
@@ -431,8 +434,13 @@ func (this *NotebookService) ReCountAll() {
 func (this *NotebookService) GetTrashNotebooks(user string) info.SubNotebooks {
 	books := []info.Notebook{}
 	db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(user), "IsDeleted": false, "IsTrash": true}, &books)
+	counts, err := db.TrashNotebookCounts(user)
+	if err != nil {
+		LogW("Cannot count trash notebooks", "error", err)
+		return nil
+	}
 	for i := range books {
-		books[i].NumberNotes = db.Count(db.Notes, bson.M{"UserId": bson.ObjectIdHex(user), "NotebookId": books[i].NotebookId, "IsTrash": true, "IsDeleted": false})
+		books[i].NumberNotes = counts[books[i].NotebookId]
 	}
 	return ParseAndSortNotebooks(books, false, true)
 }

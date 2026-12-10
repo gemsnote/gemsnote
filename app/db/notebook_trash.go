@@ -109,37 +109,32 @@ func NotebookTrash(user, id, action string, withNotes bool, expected ...int) err
 			return err
 		}
 	}
-	_, err = tx.Exec(`UPDATE notebooks b SET number_notes=(SELECT count(*) FROM notes n WHERE n.notebook_id=b.id AND n.user_id=$1 AND NOT n.is_trash AND NOT n.is_deleted) WHERE b.user_id=$1 AND b.id=ANY($2)`, user, pq.Array(ids))
+	// Aggregate each set once instead of re-scanning notes for every notebook
+	// or tag. Counts and USNs still commit atomically with the trash transition.
+	_, err = tx.Exec(`WITH counts AS MATERIALIZED (
+		SELECT notebook_id,count(*) total FROM notes
+		WHERE user_id=$1 AND notebook_id=ANY($2) AND NOT is_trash AND NOT is_deleted GROUP BY notebook_id
+	) UPDATE notebooks b SET number_notes=COALESCE((SELECT total FROM counts WHERE notebook_id=b.id),0)
+	WHERE b.user_id=$1 AND b.id=ANY($2)`, user, pq.Array(ids))
 	if err != nil {
 		return err
 	}
-	// Recompute existing tag counters and publish changes to synchronizing clients.
-	rows, err = tx.Query(`SELECT id FROM note_tags t WHERE user_id=$1 AND count<>(SELECT count(*) FROM notes n WHERE n.user_id=$1 AND NOT n.is_deleted AND NOT n.is_trash AND t.tag=ANY(n.tags))`, user)
+	_, err = tx.Exec(`WITH counts AS MATERIALIZED (
+		SELECT tag,count(*) total FROM (
+			SELECT DISTINCT id,unnest(tags) tag FROM notes
+			WHERE user_id=$1 AND NOT is_deleted AND NOT is_trash
+		) labels GROUP BY tag
+	), changed AS MATERIALIZED (
+		SELECT t.id,COALESCE(c.total,0) total,row_number() OVER(ORDER BY t.id) seq
+		FROM note_tags t LEFT JOIN counts c ON c.tag=t.tag
+		WHERE t.user_id=$1 AND t.count<>COALESCE(c.total,0)
+	), reserved AS (
+		UPDATE users SET usn=usn+(SELECT count(*) FROM changed) WHERE id=$1 RETURNING usn
+	) UPDATE note_tags t SET count=changed.total,
+		usn=reserved.usn-(SELECT count(*) FROM changed)+changed.seq
+	FROM changed,reserved WHERE t.id=changed.id`, user)
 	if err != nil {
 		return err
-	}
-	tagIDs := []string{}
-	for rows.Next() {
-		var s string
-		if err = rows.Scan(&s); err != nil {
-			rows.Close()
-			return err
-		}
-		tagIDs = append(tagIDs, s)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	if len(tagIDs) > 0 {
-		if err = tx.QueryRow(`UPDATE users SET usn=usn+$2 WHERE id=$1 RETURNING usn`, user, len(tagIDs)).Scan(&next); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`WITH changed AS (SELECT id,row_number() OVER(ORDER BY id) seq FROM note_tags WHERE user_id=$1 AND id=ANY($2)) UPDATE note_tags t SET count=(SELECT count(*) FROM notes n WHERE n.user_id=$1 AND NOT n.is_deleted AND NOT n.is_trash AND t.tag=ANY(n.tags)),usn=$3+changed.seq FROM changed WHERE t.id=changed.id`, user, pq.Array(tagIDs), next-len(tagIDs))
-		if err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -215,4 +210,29 @@ func RenameTrashTag(user, oldTag, newTag string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// TrashNotebookCounts avoids a separate count query for every archived notebook.
+func TrashNotebookCounts(user string) (map[bson.ObjectId]int, error) {
+	p, ok := globalDatabase.(*PostgresDatabase)
+	if !ok || !bson.IsObjectIdHex(user) {
+		return nil, errors.New("invalidRequest")
+	}
+	rows, err := p.db.Query(`SELECT notebook_id,count(*) FROM notes WHERE user_id=$1 AND is_trash AND NOT is_deleted GROUP BY notebook_id`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[bson.ObjectId]int{}
+	for rows.Next() {
+		var id string
+		var count int
+		if err = rows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		if bson.IsObjectIdHex(id) {
+			counts[bson.ObjectIdHex(id)] = count
+		}
+	}
+	return counts, rows.Err()
 }

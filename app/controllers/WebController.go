@@ -35,7 +35,15 @@ func (c Web) Bootstrap() revel.Result {
 	if userId == "" || (c.GetApi2Token() == "" && !sessionService.ValidateUserSession(c.Session.ID(), userId)) {
 		return c.RenderJSON(map[string]interface{}{"Ok": true, "User": nil, "NeedCaptcha": sessionService.LoginTimesIsOver(c.Session.ID())})
 	}
+	started := time.Now()
+	var sharedTime, tagsTime, navigationTime time.Duration
+	defer func() {
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			lea.Logf("Slow workspace bootstrap: total=%s shared=%s tags=%s navigation=%s", elapsed, sharedTime, tagsTime, navigationTime)
+		}
+	}()
 	notebooks, users := shareService.GetShareNotebooks(userId)
+	sharedTime = time.Since(started)
 	// A user may share individual notes without sharing a notebook. Expose a
 	// synthetic default entry so the Vue navigation can reach those notes too.
 	if notebooks == nil {
@@ -47,7 +55,9 @@ func (c Web) Bootstrap() revel.Result {
 			notebooks[key] = []info.ShareNotebooks{{IsDefault: true, Notebook: info.Notebook{Title: owner.Username}}}
 		}
 	}
+	phase := time.Now()
 	tags := tagService.GetUsedTags(userId)
+	tagsTime = time.Since(phase)
 	starredCount, _ := noteService.ListStarNotes(userId, 1, 1, "UpdatedTime", false)
 	currentUser := c.GetUserInfo()
 	var profile interface{} = currentUser
@@ -60,7 +70,9 @@ func (c Web) Bootstrap() revel.Result {
 	var sharing *service.SharingNavigation
 	if isAPI2Request(c.Controller) {
 		var err error
+		phase = time.Now()
 		sharing, err = shareService.Navigation(userId)
+		navigationTime = time.Since(phase)
 		if err != nil {
 			return c.RenderJSON(info.Re{Ok: false, Msg: "sharingLoadFailed"})
 		}
