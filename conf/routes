@@ -153,7 +153,8 @@ POST    /api2/note/deleteTrash                  Note.DeleteTrash
 POST    /api2/shared/move                         Api2.MoveSharedNote
 POST    /api2/note/moveNote                     Note.MoveNote
 POST    /api2/note/copyNote                     Note.CopyNote
-POST    /api2/note/copySharedNote               Note.CopySharedNote
+POST    /api2/note/copySharedNote               Api2.CopySharedNotes
+POST    /api2/share/copyTargets                 Api2.SharedCopyTargets
 POST    /api2/notebook/updateNotebookTitle      Notebook.UpdateNotebookTitle
 POST    /api2/notebook/reorder                  Api2.ReorderNotebooks
 POST    /api2/notebook/moveNotebook             Api2.MoveNotebook

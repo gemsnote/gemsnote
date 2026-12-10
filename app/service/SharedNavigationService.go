@@ -11,9 +11,11 @@ import (
 )
 
 type SharingRecipient struct {
-	UserId   string
-	Username string
-	NoteIds  []string
+	UserId        string
+	Username      string
+	NoteIds       []string
+	DirectNoteIds []string
+	NotebookIds   []string
 }
 type PlacedSharedNote struct {
 	info.Note
@@ -39,24 +41,33 @@ func (s *ShareService) Navigation(userID string) (*SharingNavigation, error) {
 	// can identify the author without caching private user profiles.
 	_, owners := s.GetShareNotebooks(userID)
 	for _, owner := range owners {
-		result.Owners = append(result.Owners, SharingRecipient{UserId: owner.UserId.Hex(), Username: owner.Username, NoteIds: []string{}})
-	}
-	placements, err := db.SharedPlacements(userID)
-	if err != nil {
-		return nil, err
-	}
-	for _, note := range s.placedNotes(userID, placements) {
-		target := placements[note.NoteId.Hex()]
-		if !bson.IsObjectIdHex(target) {
-			continue
+		query := s.getOrQ(userID)
+		query["UserId"] = owner.UserId
+		var noteGrants []info.ShareNote
+		var bookGrants []info.ShareNotebook
+		db.ListByQ(db.ShareNotes, query, &noteGrants)
+		db.ListByQ(db.ShareNotebooks, query, &bookGrants)
+		noteIDs, bookIDs := []bson.ObjectId{}, []bson.ObjectId{}
+		for _, grant := range noteGrants {
+			if grant.NoteId.Valid() {
+				noteIDs = append(noteIDs, grant.NoteId)
+			}
 		}
-		book := notebookService.GetNotebook(target, userID)
-		if book.NotebookId == "" || book.IsDeleted || book.IsTrash {
-			continue
+		for _, grant := range bookGrants {
+			if grant.NotebookId.Valid() && s.HasReadNotebookPerm(owner.UserId.Hex(), userID, grant.NotebookId.Hex()) {
+				bookIDs = append(bookIDs, grant.NotebookId)
+			}
 		}
-		result.Placements[note.NoteId.Hex()] = target
-		note.NotebookId = book.NotebookId
-		result.PlacedShares = append(result.PlacedShares, PlacedSharedNote{Note: note, IsShared: true})
+		var notes []info.Note
+		if len(noteIDs) > 0 || len(bookIDs) > 0 {
+			db.ListByQ(db.Notes, bson.M{"UserId": owner.UserId, "IsDeleted": false, "IsTrash": false, "$or": []bson.M{{"_id": bson.M{"$in": noteIDs}}, {"NotebookId": bson.M{"$in": bookIDs}}}}, &notes)
+		}
+		ids := make([]string, 0, len(notes))
+		for _, note := range notes {
+			ids = append(ids, note.NoteId.Hex())
+		}
+		sort.Strings(ids)
+		result.Owners = append(result.Owners, SharingRecipient{UserId: owner.UserId.Hex(), Username: owner.Username, NoteIds: ids})
 	}
 
 	var direct []info.ShareNote
@@ -114,7 +125,34 @@ func (s *ShareService) Navigation(userID string) (*SharingNavigation, error) {
 	db.ListByQ(db.Notes, bson.M{"UserId": bson.ObjectIdHex(userID), "IsDeleted": false, "IsTrash": false,
 		"$or": []bson.M{{"_id": bson.M{"$in": noteIDs}}, {"NotebookId": bson.M{"$in": bookIDs}}}}, &activeNotes)
 	byUser := map[bson.ObjectId]map[string]bool{}
+	byUserDirect, byUserBooks := map[bson.ObjectId]map[string]bool{}, map[bson.ObjectId]map[string]bool{}
+	var activeBooks []info.Notebook
+	if len(bookIDs) > 0 {
+		db.ListByQ(db.Notebooks, bson.M{"UserId": bson.ObjectIdHex(userID), "_id": bson.M{"$in": bookIDs}, "IsDeleted": false, "IsTrash": false}, &activeBooks)
+	}
+	for _, book := range activeBooks {
+		for _, id := range bookRecipients[book.NotebookId] {
+			if !id.Valid() || id.Hex() == userID {
+				continue
+			}
+			if byUser[id] == nil {
+				byUser[id] = map[string]bool{}
+			}
+			if byUserBooks[id] == nil {
+				byUserBooks[id] = map[string]bool{}
+			}
+			byUserBooks[id][book.NotebookId.Hex()] = true
+		}
+	}
 	for _, note := range activeNotes {
+		for _, id := range noteRecipients[note.NoteId] {
+			if id.Valid() && id.Hex() != userID {
+				if byUserDirect[id] == nil {
+					byUserDirect[id] = map[string]bool{}
+				}
+				byUserDirect[id][note.NoteId.Hex()] = true
+			}
+		}
 		ids := append(append([]bson.ObjectId{}, noteRecipients[note.NoteId]...), bookRecipients[note.NotebookId]...)
 		for _, id := range ids {
 			if !id.Valid() || id.Hex() == userID {
@@ -134,11 +172,19 @@ func (s *ShareService) Navigation(userID string) (*SharingNavigation, error) {
 		var users []info.User
 		db.ListByQWithFields(db.Users, bson.M{"_id": bson.M{"$in": userIDs}, "Flag": bson.M{"$ne": info.FlagDisabled}}, []string{"_id", "Username"}, &users)
 		for _, user := range users {
-			recipient := SharingRecipient{UserId: user.UserId.Hex(), Username: user.Username, NoteIds: []string{}}
+			recipient := SharingRecipient{UserId: user.UserId.Hex(), Username: user.Username, NoteIds: []string{}, DirectNoteIds: []string{}, NotebookIds: []string{}}
 			for id := range byUser[user.UserId] {
 				recipient.NoteIds = append(recipient.NoteIds, id)
 			}
 			sort.Strings(recipient.NoteIds)
+			for id := range byUserDirect[user.UserId] {
+				recipient.DirectNoteIds = append(recipient.DirectNoteIds, id)
+			}
+			for id := range byUserBooks[user.UserId] {
+				recipient.NotebookIds = append(recipient.NotebookIds, id)
+			}
+			sort.Strings(recipient.DirectNoteIds)
+			sort.Strings(recipient.NotebookIds)
 			result.Recipients = append(result.Recipients, recipient)
 		}
 	}
@@ -180,18 +226,7 @@ func (s *ShareService) placedNotes(userID string, placements map[string]string) 
 }
 
 func (s *ShareService) PlaceReceivedNote(userID, noteID, notebookID string) error {
-	if !bson.IsObjectIdHex(noteID) || !bson.IsObjectIdHex(notebookID) {
-		return fmt.Errorf("invalidId")
-	}
-	note := noteService.GetNoteById(noteID)
-	if note.NoteId == "" || note.UserId.Hex() == userID || note.IsDeleted || note.IsTrash || !s.HasReadPerm(note.UserId.Hex(), userID, noteID) {
-		return fmt.Errorf("noAuth")
-	}
-	book := notebookService.GetNotebook(notebookID, userID)
-	if book.NotebookId == "" || book.IsDeleted || book.IsTrash {
-		return fmt.Errorf("invalidNotebook")
-	}
-	return db.SetSharedPlacement(userID, note.NoteId.Hex(), book.NotebookId.Hex())
+	return fmt.Errorf("sharedCopyOnly")
 }
 
 // Suggestions are scoped to this owner's existing sharing relationships. They

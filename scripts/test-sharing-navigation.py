@@ -52,14 +52,16 @@ out=api('/api2/bootstrap',token=at)['Sharing']['Recipients']
 assert any(u['UserId']==uid and u['Username']=='reader' and note in u['NoteIds'] for u in out),out
 received=api('/api2/document',{'noteId':note},rt)
 assert not received['Writable'] and received['Note']['IsShared']
-assert api('/api2/shared/move',{'noteId':note,'notebookId':target},rt)['Ok']
+# Stored historical placements must no longer mix received shares into owned books.
+sql(f"INSERT INTO shared_note_placements(user_id,note_id,notebook_id) VALUES('{uid}','{note}','{target}') ON CONFLICT(user_id,note_id) DO UPDATE SET notebook_id=EXCLUDED.notebook_id")
+assert call('/api2/shared/move',{'noteId':note,'notebookId':target},rt)[0]==403
 placed=api('/api2/bootstrap',token=rt)['Sharing']
-assert placed['Placements'][note]==target and placed['PlacedShares'][0]['NotebookId']==target
-assert api('/api2/document',{'noteId':note},rt)['Note']['NotebookId']==target
+assert placed['Placements']=={} and placed['PlacedShares']==[]
+assert api('/api2/document',{'noteId':note},rt)['Note']['NotebookId']==book
 unchanged=api('/api2/document',{'noteId':note},at)
 assert unchanged==original,(unchanged,original)
-assert not api('/api2/shared/move',{'noteId':note,'notebookId':book},rt)['Ok']
-assert not api('/api2/shared/move',{'noteId':note,'notebookId':target},at)['Ok']
+assert call('/api2/shared/move',{'noteId':note,'notebookId':book},rt)[0]==403
+assert call('/api2/shared/move',{'noteId':note,'notebookId':target},at)[0]==403
 assert call('/api2/shared/move',{'noteId':note,'notebookId':target})[0]==401
 assert not api('/api2/save',{'noteId':note,'notebookId':target,'ownerId':owner,'usn':original['Note']['Usn'],'title':'overwrite','content':'bad','isMarkdown':True},rt).get('Writable',False)
 copy=api('/api2/note/copySharedNote',{'noteIds[0]':note,'notebookId':target,'fromUserId':owner},rt,True)
@@ -71,17 +73,17 @@ changed=api('/api2/save',{'noteId':copyid,'notebookId':target,'usn':copied['Note
 assert changed['Content']=='# editable copy'
 assert api('/api2/document',{'noteId':note},at)==original
 snapshot=api('/api2/shared/snapshots',{},rt)
-assert snapshot['Sharing']['Placements'][note]==target
+assert snapshot['Sharing']['Placements']=={}
 assert api('/api2/share/deleteShareNote',{'noteId':note,'toUserId':uid},at,True)
 assert not api('/api2/bootstrap',token=rt)['Sharing']['PlacedShares']
 assert any(u['UserId']==uid for u in api('/api2/bootstrap',token=at)['Sharing']['Suggestions'])
 assert not api('/api2/bootstrap',token=at)['Sharing']['Recipients']
 assert call('/api2/document',{'noteId':note},rt)[0]==403
-assert not api('/api2/shared/move',{'noteId':note,'notebookId':target},rt)['Ok']
+assert call('/api2/shared/move',{'noteId':note,'notebookId':target},rt)[0]==403
 assert api('/api2/document',{'noteId':copyid},rt)['Content']=='# editable copy'
 # Inherited notebook and group shares must contribute effective recipients too.
 group=secrets.token_hex(12)
 sql(f"INSERT INTO groups(id,user_id,title) VALUES('{group}','{owner}','Readers'); INSERT INTO group_users(id,group_id,user_id) VALUES('{secrets.token_hex(12)}','{group}','{uid}'); INSERT INTO share_notebooks(id,user_id,to_group_id,notebook_id) VALUES('{secrets.token_hex(12)}','{owner}','{group}','{book}')")
 assert any(note in u['NoteIds'] for u in api('/api2/bootstrap',token=at)['Sharing']['Recipients'])
 assert api('/api2/document',{'noteId':note},rt)['Writable'] is False
-print('PASS username/email sharing, scoped historical suggestions, shared navigation, recipient placement, owner isolation, independent copy, revocation, group/notebook grants')
+print('PASS username/email sharing, shared navigation, legacy placements ignored, owner isolation, independent copy, revocation, group/notebook grants')

@@ -199,7 +199,7 @@ func (this *AttachService) GetAttach(attachId, userId string) (attach info.Attac
 
 // 复制笔记时需要复制附件
 // noteService调用, 权限已判断
-func (this *AttachService) CopyAttachs(noteId, toNoteId, toUserId string) bool {
+func (this *AttachService) CopyAttachs(noteId, toNoteId, toUserId string, copied ...func(string, string)) bool {
 	attachs := []info.Attach{}
 	db.ListByQ(db.Attachs, bson.M{"NoteId": bson.ObjectIdHex(noteId)}, &attachs)
 
@@ -207,6 +207,7 @@ func (this *AttachService) CopyAttachs(noteId, toNoteId, toUserId string) bool {
 	toNoteIdO := bson.ObjectIdHex(toNoteId)
 	toUserIdO := bson.ObjectIdHex(toUserId)
 	for _, attach := range attachs {
+		originalID := attach.AttachId.Hex()
 		attach.AttachId = bson.NewObjectId()
 		attach.NoteId = toNoteIdO
 		attach.UploadUserId = toUserIdO
@@ -227,7 +228,12 @@ func (this *AttachService) CopyAttachs(noteId, toNoteId, toUserId string) bool {
 		attach.Name = newFilename
 		attach.Path = filePath
 
-		this.AddAttach(attach, false)
+		if ok, _ := this.AddAttach(attach, false); !ok {
+			return false
+		}
+		for _, notify := range copied {
+			notify(originalID, attach.AttachId.Hex())
+		}
 	}
 
 	return true

@@ -1772,6 +1772,11 @@ paths:
     get:
       operationId: api2Bootstrap_bootstrap
       summary: Api2.Bootstrap（服务与启动信息，完整 schema 待补充）
+      description: |
+        Sharing.Owners 按共享者提供用户名和去重后的 NoteIds；SharedNotebooks 按共享者 ID 提供收到的笔记本树。
+        Sharing.Recipients 按接收人提供 UserId、Username、NoteIds（全部有效共享笔记）、DirectNoteIds（单独共享笔记）、NotebookIds（共享笔记本，含空笔记本）。
+        点击接收人仅列出 DirectNoteIds，NotebookIds 在接收人下面显示为子笔记本。组共享按有效成员展开。
+        收到的共享统一放在共享分类，Placements 和 PlacedShares 始终为空，不再混入普通笔记本。
       tags:
       - system
       x-coverage: skeleton
@@ -3226,32 +3231,21 @@ paths:
   /shared/move:
     post:
       operationId: api2Movesharednote
-      summary: Api2.MoveSharedNote（共享，完整 schema 待补充）
+      summary: 已停用；收到的共享仅允许复制
+      deprecated: true
+      description: 统一返回 HTTP 403 和 sharedCopyOnly，历史个人归属记录不再应用。
       tags:
       - sharing
-      x-coverage: skeleton
-      requestBody:
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              additionalProperties: true
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-          multipart/form-data:
-            schema:
-              type: object
-              additionalProperties: true
       responses:
-        '200':
-          description: JSON 响应
+        '403':
+          description: 收到的共享不能移动，请使用笔记复制接口。
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                properties:
+                  Ok: {type: boolean, enum: [false]}
+                  Msg: {type: string, enum: [sharedCopyOnly]}
   /note/moveNote:
     post:
       operationId: api2Movenote
@@ -3313,10 +3307,13 @@ paths:
   /note/copySharedNote:
     post:
       operationId: api2Copysharednote
-      summary: Note.CopySharedNote（笔记，完整 schema 待补充）
+      summary: 复制收到的共享笔记，或更新其已有的独立副本
+      description: >-
+        先通过 /share/copyTargets 查询副本并由用户确认。未指定 copyMode 且已有副本时返回
+        sharedCopyExists，不执行复制。更新保留目标 ID、所属笔记本、创建时间及星标；
+        覆盖标题、正文、标签、格式及附件，并保存旧正文历史。仅允许更新当前用户由同一来源复制的副本。
       tags:
       - notes
-      x-coverage: skeleton
       requestBody:
         content:
           application/x-www-form-urlencoded:
@@ -3326,7 +3323,14 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              required: [noteIds, notebookId, fromUserId]
+              properties:
+                noteIds: {type: array, items: {type: string}}
+                notebookId: {type: string, description: 当前用户的目标笔记本}
+                fromUserId: {type: string}
+                copyMode: {type: string, enum: [new, update]}
+                targetId: {type: string, description: update 时必填，且 noteIds 只能包含一篇笔记}
+                usn: {type: integer, description: update 时目标副本的 USN，变更则返回 conflict}
           multipart/form-data:
             schema:
               type: object
@@ -3477,6 +3481,11 @@ paths:
     post:
       operationId: api2CopySharedNotebook
       summary: 将收到的共享笔记本复制为本人独立可编辑的笔记本
+      description: >-
+        先通过 /share/copyTargets 检查重复并询问用户。未指定 copyMode 且已有副本时返回
+        sharedCopyExists。update 复用原笔记本及笔记 ID，更新对应来源内容，添加来源新增项，
+        保留本地新增项和已移动副本的位置；不删除本地内容。副本来源仅记录于此功能上线后的复制操作，
+        无法按名称可靠识别更早创建的副本。
       requestBody:
         required: true
         content:
@@ -3489,8 +3498,45 @@ paths:
                 ownerId: {type: string}
                 parentNotebookId: {type: string, description: 空值表示本账号根目录}
                 includeChildren: {type: boolean, default: false, description: 仅复制仍可读取的已有子笔记本}
+                copyMode: {type: string, enum: [new, update]}
+                targetId: {type: string, description: update 时由 copyTargets 返回的目标笔记本 ID}
+                usn: {type: integer, description: update 时目标笔记本的 USN}
       responses:
         '200': {description: 'JSON {Ok, NotebookId, CopiedNotes, Msg}；禁止复制本人的普通笔记本，失败时 Msg=notebookCopyPartial，已完成副本保留'}
+  /share/copyTargets:
+    post:
+      operationId: api2SharedCopyTargets
+      summary: 查询当前用户曾复制的同一共享来源的有效副本
+      description: 需要仍有来源读取权限。仅返回当前用户拥有且未删除、未放入回收站的副本；没有副本时 Targets 为空数组。数据库自动执行 shared-copy-sources 迁移以维护来源关系。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ownerId, sourceId, kind]
+              properties:
+                ownerId: {type: string}
+                sourceId: {type: string}
+                kind: {type: string, enum: [note, notebook]}
+      responses:
+        '200':
+          description: 'JSON {Ok, Targets, Msg}'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Ok: {type: boolean}
+                  Targets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        title: {type: string}
+                        usn: {type: integer}
+                        parentId: {type: string}
   /notebook/private:
     post:
       operationId: api2Notebookprivate

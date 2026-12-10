@@ -814,7 +814,7 @@ export class AIHarness {
     }
     if (["move_note", "delete_note", "share_note"].includes(name)) {
       const before = await this.document(args.noteId, signal);
-      if(before.Writable===false&&name!=='move_note')throw new Error('permissionDenied');
+      if(before.Writable===false)throw new Error(name==='move_note'?'sharedCopyOnly':'permissionDenied');
       let destination='';
       if(name==='move_note'){
         const books=await this.notebooks.snapshot(signal),target=books.get(args.notebookId);
@@ -834,8 +834,8 @@ export class AIHarness {
       const result =
         name === "move_note"
           ? await this.request(
-              before.Writable===false?'/shared/move':"/note/moveNote",
-              before.Writable===false?{noteId:args.noteId,notebookId:args.notebookId}:{ noteIds: [args.noteId], notebookId: args.notebookId },
+              "/note/moveNote",
+              { noteIds: [args.noteId], notebookId: args.notebookId },
               { signal },
             )
           : name === "delete_note"

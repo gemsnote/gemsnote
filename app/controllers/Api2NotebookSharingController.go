@@ -120,6 +120,9 @@ func (c Api2) CopySharedNotebook() revel.Result {
 		OwnerID         string `json:"ownerId"`
 		ParentID        string `json:"parentNotebookId"`
 		IncludeChildren bool   `json:"includeChildren"`
+		Mode            string `json:"copyMode"`
+		TargetID        string `json:"targetId"`
+		USN             int    `json:"usn"`
 	}
 	if c.body(&p) != nil || !bson.IsObjectIdHex(p.NotebookID) || !bson.IsObjectIdHex(p.OwnerID) || p.ParentID != "" && !bson.IsObjectIdHex(p.ParentID) {
 		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
@@ -127,6 +130,37 @@ func (c Api2) CopySharedNotebook() revel.Result {
 	me := c.GetUserId()
 	if me == p.OwnerID || !shareService.HasReadNotebookPerm(p.OwnerID, me, p.NotebookID) {
 		return c.RenderJSON(info.Re{Ok: false, Msg: "noAuth"})
+	}
+	if p.Mode != "" && p.Mode != "new" && p.Mode != "update" {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
+	}
+	unlock, err := db.LockSharedCopy(me, p.OwnerID, p.NotebookID, "notebook")
+	if err != nil {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "saveFailed"})
+	}
+	defer unlock()
+	prior, err := db.SharedCopyTargets(me, p.OwnerID, p.NotebookID, "notebook", "")
+	if err != nil {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "saveFailed"})
+	}
+	if p.Mode == "" && len(prior) > 0 {
+		return c.RenderJSON(info.Re{Ok: false, Msg: "sharedCopyExists"})
+	}
+	family := ""
+	if p.Mode == "update" {
+		found := false
+		for _, item := range prior {
+			if item.ID == p.TargetID && item.USN == p.USN {
+				found = true
+			}
+		}
+		if !found {
+			return c.RenderJSON(info.Re{Ok: false, Msg: "conflict"})
+		}
+		family, err = db.SharedCopyFamily(me, p.TargetID, "notebook")
+		if err != nil {
+			return c.RenderJSON(info.Re{Ok: false, Msg: "saveFailed"})
+		}
 	}
 	if p.ParentID != "" {
 		b := notebookService.GetNotebook(p.ParentID, me)
@@ -159,13 +193,46 @@ func (c Api2) CopySharedNotebook() revel.Result {
 				parent = mapped
 			}
 		}
-		created := info.Notebook{NotebookId: bson.NewObjectId(), UserId: bson.ObjectIdHex(me), Title: book.Title, IsPrivate: book.IsPrivate}
-		if parent != "" {
-			created.ParentNotebookId = bson.ObjectIdHex(parent)
+		created := info.Notebook{}
+		if p.Mode == "update" {
+			id := ""
+			if book.NotebookId.Hex() == p.NotebookID {
+				id = p.TargetID
+			} else {
+				prior, err := db.SharedCopyTargets(me, p.OwnerID, book.NotebookId.Hex(), "notebook", family)
+				if err != nil {
+					return fail()
+				}
+				if len(prior) > 0 {
+					id = prior[0].ID
+				}
+			}
+			if id != "" {
+				created = notebookService.GetNotebook(id, me)
+				if created.NotebookId == "" || created.IsDeleted || created.IsTrash {
+					return fail()
+				}
+				if !db.UpdateByQMap(db.Notebooks, bson.M{"_id": created.NotebookId, "UserId": created.UserId, "Usn": created.Usn}, bson.M{"Title": book.Title, "Usn": userService.IncrUsn(me)}) {
+					return fail()
+				}
+			}
 		}
-		ok, created := notebookService.AddNotebook(created)
-		if !ok {
-			return fail()
+		if created.NotebookId == "" {
+			created = info.Notebook{NotebookId: bson.NewObjectId(), UserId: bson.ObjectIdHex(me), Title: book.Title, IsPrivate: book.IsPrivate}
+			if parent != "" {
+				created.ParentNotebookId = bson.ObjectIdHex(parent)
+			}
+			if family == "" {
+				family = created.NotebookId.Hex()
+			}
+			if db.RecordSharedCopy(me, p.OwnerID, book.NotebookId.Hex(), "notebook", created.NotebookId.Hex(), family) != nil {
+				return fail()
+			}
+			ok, added := notebookService.AddNotebook(created)
+			if !ok {
+				return fail()
+			}
+			created = added
 		}
 		targets[book.NotebookId.Hex()] = created.NotebookId.Hex()
 		if root == "" {
@@ -174,8 +241,18 @@ func (c Api2) CopySharedNotebook() revel.Result {
 		var notes []info.Note
 		db.ListByQ(db.Notes, bson.M{"UserId": bson.ObjectIdHex(p.OwnerID), "NotebookId": book.NotebookId, "IsDeleted": false, "IsTrash": false}, &notes)
 		for _, note := range notes {
-			copy := noteService.CopySharedNote(note.NoteId.Hex(), created.NotebookId.Hex(), p.OwnerID, me)
-			if copy.NoteId == "" {
+			mode, target, usn := "new", "", 0
+			if p.Mode == "update" {
+				prior, err := db.SharedCopyTargets(me, p.OwnerID, note.NoteId.Hex(), "note", family)
+				if err != nil {
+					return fail()
+				}
+				if len(prior) > 0 {
+					mode, target, usn = "update", prior[0].ID, prior[0].USN
+				}
+			}
+			copy, err := shareService.CopyReceivedNote(me, p.OwnerID, note.NoteId.Hex(), created.NotebookId.Hex(), mode, target, family, usn)
+			if err != nil || copy.NoteId == "" {
 				return fail()
 			}
 			copied++

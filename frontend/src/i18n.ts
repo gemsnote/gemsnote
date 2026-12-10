@@ -7,6 +7,14 @@ export const languages: { code: Language; name: string }[] = [
 ]
 
 const translations: Record<string, string> = {
+ '此共享内容已有副本。请选择复制新副本，或更新旧副本。':'This shared item already has a copy. Create a new copy or update an existing copy.',
+ '选择要更新的旧副本':'Choose the existing copy to update',
+ '复制新副本':'Create new copy',
+ '更新旧副本':'Update existing copy',
+ '更新会覆盖旧副本的标题、正文、标签、格式和附件。笔记本中本地新增的内容会保留。':'Updating overwrites the copy’s title, content, tags, format and attachments. Locally added items in notebooks are kept.',
+ sharedCopyExists:'A copy already exists. Choose whether to create a new copy or update the existing copy.',
+ '共享用户':'Shared by user',
+ sharedCopyOnly:'Received shared notes can only be copied to your own notebooks.',
  notebookCopyPartial:'The notebook copy stopped. Completed copies were kept. Check your notebooks before retrying.',
  '用户信息':'User information',
  '外观配置':'Appearance settings',
@@ -447,6 +455,8 @@ const historyErrorsZh: Record<string,string> = {
  aiTimeout:'AI 请求超时，请稍后重试。',
  aiOperationFailed:'AI 操作失败，请重试或联系管理员。',
  notebookCopyPartial:'笔记本复制中断，已完成的副本已保留。请先检查笔记本，再决定是否重新复制。',
+ sharedCopyOnly:'收到的共享笔记只能复制到自己的笔记本，不能移动。',
+ sharedCopyExists:'已存在副本，请选择复制新副本或更新旧副本。',
  aiTestRateLimited:'请等待 30 秒后再测试连接。',
  aiHandoffContentRequired:'此摘要包含笔记正文，请保持当前正文授权，或开始空白会话。',
  aiInvalidTask:'AI 请求参数无效。',

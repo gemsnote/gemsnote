@@ -6,6 +6,7 @@ import (
 	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
 	. "github.com/gemsnote/gemsnote/app/lea"
+	"github.com/gemsnote/gemsnote/internal/notefiles"
 	"gopkg.in/mgo.v2/bson"
 	"reflect"
 	"regexp"
@@ -1009,7 +1010,10 @@ func (this *NoteService) CopyNote(noteId, notebookId, userId string) info.Note {
 
 // 复制别人的共享笔记给我
 // 将别人可用的图片转为我的图片, 复制图片
-func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId string) info.Note {
+func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId string, resultID ...string) info.Note {
+	if len(resultID) > 0 && (!bson.IsObjectIdHex(resultID[0]) || db.Has(db.Notes, bson.M{"_id": bson.ObjectIdHex(resultID[0])})) {
+		return info.Note{}
+	}
 	// 判断是否共享了给我
 	// Log(notebookService.IsMyNotebook(notebookId, myUserId))
 	if notebookService.IsMyNotebook(notebookId, myUserId) && shareService.HasReadPerm(fromUserId, myUserId, noteId) {
@@ -1026,6 +1030,9 @@ func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId
 
 		// 重新生成noteId
 		note.NoteId = bson.NewObjectId()
+		if len(resultID) > 0 {
+			note.NoteId = bson.ObjectIdHex(resultID[0])
+		}
 		note.NotebookId = bson.ObjectIdHex(notebookId)
 		note.UserId = bson.ObjectIdHex(myUserId)
 		note.IsTop = false
@@ -1041,7 +1048,11 @@ func (this *NoteService) CopySharedNote(noteId, notebookId, fromUserId, myUserId
 		noteContent.Content = noteImageService.CopyNoteImages(noteId, fromUserId, note.NoteId.Hex(), noteContent.Content, myUserId)
 
 		// 复制附件
-		attachService.CopyAttachs(noteId, note.NoteId.Hex(), myUserId)
+		attachmentIDs := map[string]string{}
+		if !attachService.CopyAttachs(noteId, note.NoteId.Hex(), myUserId, func(before, after string) { attachmentIDs[before] = after }) {
+			return info.Note{}
+		}
+		noteContent.Content = notefiles.RewriteAttachmentLinks(noteContent.Content, attachmentIDs)
 
 		// 添加之
 		note = this.AddNoteAndContent(note, noteContent, note.UserId)

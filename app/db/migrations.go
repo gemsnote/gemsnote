@@ -163,6 +163,13 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "shared-copy-sources", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(SharedCopySchema)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

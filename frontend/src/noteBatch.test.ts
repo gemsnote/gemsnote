@@ -8,10 +8,15 @@ describe('batch note actions',()=>{
   expect(calls).toEqual([['/note/moveNote',{noteIds:['a','b'],notebookId:'target'}]])
   expect([...done]).toEqual(['a','b'])
  })
- it('moves received notes through personal placement, never editing the source',async()=>{
+ it('rejects moving received notes before writing any owned notes',async()=>{
   const calls:any[]=[]
-  await runNoteBatch('move',[...notes,{NoteId:'received',UserId:'author',IsShared:true}],'me',async(path,params)=>{calls.push([path,params]);return true},new Set(),{destination:'target'})
-  expect(calls[1]).toEqual(['/shared/move',{noteId:'received',notebookId:'target'}])
+  await expect(runNoteBatch('move',[...notes,{NoteId:'received',UserId:'author',IsShared:true}],'me',async(path,params)=>{calls.push([path,params]);return true},new Set(),{destination:'target'})).rejects.toThrow('sharedCopyOnly')
+  expect(calls).toEqual([])
+ })
+ it('copies received notes into owned notebooks',async()=>{
+  const calls:any[]=[]
+  await runNoteBatch('copy',[{NoteId:'received',UserId:'author',IsShared:true}],'me',async(path,params)=>{calls.push([path,params]);return true},new Set(),{destination:'target'})
+  expect(calls).toEqual([['/share/copyTargets',{ownerId:'author',sourceId:'received',kind:'note'}],['/note/copySharedNote',{noteIds:['received'],notebookId:'target',fromUserId:'author'}]])
  })
  it.each(['share','delete'] as const)('rejects foreign/shared %s before any writes',async action=>{
   let calls=0

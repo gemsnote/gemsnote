@@ -11,8 +11,8 @@ const props=defineProps<{action:BatchAction;notes:BatchNote[];userId:string;note
 const emit=defineEmits<{close:[];changed:[ids:string[],action:BatchAction]}>()
 const destination=ref(''),recipient=ref(''),busy=ref(false),done=ref(0),error=ref(''),attempted=ref(false),dialog=ref<HTMLElement>()
 const completed=new Set<string>(),controller=new AbortController()
-const heading=computed(()=>t(props.action==='move'?'批量移动笔记':props.action==='share'?'批量共享笔记':'批量删除笔记'))
-const canStart=computed(()=>!busy.value&&(props.action==='move'?!!destination.value:props.action==='share'?!!recipient.value.trim():true))
+const heading=computed(()=>t(props.action==='copy'?'复制到我的笔记本':props.action==='move'?'批量移动笔记':props.action==='share'?'批量共享笔记':'批量删除笔记'))
+const canStart=computed(()=>!busy.value&&((props.action==='move'||props.action==='copy')?!!destination.value:props.action==='share'?!!recipient.value.trim():true))
 async function api(path:string,params:any){
  const timeout=new AbortController(),abort=()=>timeout.abort(),timer=setTimeout(abort,30000)
  controller.signal.addEventListener('abort',abort,{once:true})
@@ -52,7 +52,7 @@ onBeforeUnmount(()=>{controller.abort();if(previousFocus?.isConnected)previousFo
 <h2>{{heading}}</h2>
 <p>{{t('已选中 {count} 篇笔记',{count:notes.length})}}</p>
 <ul class="batch-titles"><li v-for="note in notes" :key="note.NoteId" :title="note.Title">{{note.Title||t('未命名')}}</li></ul>
-<NotebookPicker v-if="action==='move'" v-model="destination" :items="notebooks" :disabled="busy||attempted"/>
+<NotebookPicker v-if="action==='move'||action==='copy'" v-model="destination" :items="notebooks" :disabled="busy||attempted"/>
 <form v-else-if="action==='share'" @submit.prevent="start">
 <label>{{t('用户名或邮箱')}}<ShareRecipientInput v-model="recipient" :suggestions="suggestions" :disabled="busy||attempted"/></label>
 <p class="muted">{{t('所选笔记将以只读方式共享。')}}</p>
@@ -62,7 +62,7 @@ onBeforeUnmount(()=>{controller.abort();if(previousFocus?.isConnected)previousFo
 <p v-if="busy||done" role="status">{{done}} / {{notes.length}}</p>
 <p v-if="error" class="error" role="alert">{{error}}</p>
 <div class="choice-dialog-actions">
-<button :disabled="!canStart" class="primary" @click="start">{{t(error?'重试':action==='move'?'移动':action==='share'?'共享':'删除')}}</button>
+<button :disabled="!canStart" class="primary" @click="start">{{t(error?'重试':action==='copy'?'复制':action==='move'?'移动':action==='share'?'共享':'删除')}}</button>
 <button :disabled="busy" @click="emit('close')">{{t('取消')}}</button>
 </div>
 </div></section>

@@ -28,6 +28,7 @@ try {
     }
     case '/api2/attachments':data={List:[]};break
     case '/api2/web/shareMembers':data={Users:[]};break
+    case '/api2/share/copyTargets':await new Promise(resolve=>setTimeout(resolve,150));data={Ok:true,Targets:copied?[{id:'existing-copy',title:'Earlier note copy',usn:9,parentId:'mine'}]:[]};break
     case '/api2/share/addShareNote':{
      const params=new URLSearchParams(body);const identity=params.get('emails[0]');shares.push(identity);data={[identity]:{Ok:true}};break
     }
@@ -86,7 +87,7 @@ try {
   await expect(page.locator('.note-item')).toHaveCount(2)
   await expect(page.locator('.note-list')).toContainText('Older shared note')
   catalogue=[own]
-  await page.getByRole('button',{name:'Author shares',exact:true}).click()
+  await page.locator('.sharing-owner > button').filter({hasText:'Original author'}).click()
   await expect(page.locator('.note-item')).toHaveCount(1)
   await expect(page.locator('.note-format')).toHaveText('MD')
   await page.locator('.note-item').click()
@@ -94,26 +95,29 @@ try {
   await expect(page.locator('.note-info-line')).toContainText((lang==='zh-CN'?'共享自：':'Shared by: ')+'Original author')
   await expect(page.getByRole('button',{name:lang==='zh-CN'?'编辑':'Edit',exact:true})).toHaveCount(0)
   // Locate via the toolbar to keep translated button text assertions explicit.
-  const action=page.locator('.toolbar-actions').getByRole('button',{name:lang==='zh-CN'?'移动/复制':/Move.*copy/i})
+  const action=page.locator('.toolbar-actions').getByRole('button',{name:lang==='zh-CN'?'复制到我的笔记本':/Copy to my notebook/i})
   await expect(action).toHaveCount(1)
   await action.click()
   const dialog=page.getByRole('dialog')
   await dialog.getByRole('button',{name:'My notebook',exact:true}).click()
-  await dialog.getByRole('button',{name:lang==='zh-CN'?'移动':'Move',exact:true}).click()
-  await expect(dialog).toHaveCount(0)
-  expect(requests[0]).toEqual({path:'/api2/shared/move',body:{noteId:'shared',notebookId:'mine'}})
-  await expect(page.locator('.note-info-line')).toContainText('My notebook')
+  await expect(dialog.getByRole('button',{name:lang==='zh-CN'?'移动':'Move',exact:true})).toHaveCount(0)
   await expect(page.locator('.note-info-line')).toContainText('Original author')
-  await expect(page.locator('.notebook-select small')).toHaveText('2')
-  await page.locator('.notebook-select').click()
-  await expect(page.locator('.note-item')).toHaveCount(2)
-  await action.click()
-  await dialog.getByRole('button',{name:'My notebook',exact:true}).click()
   await dialog.getByRole('button',{name:lang==='zh-CN'?'复制到我的笔记本':/Copy to my notebook/i}).click()
   await expect(dialog).toHaveCount(0)
-  expect(requests[1].body['noteIds[0]']).toBe('shared')
-  expect(requests[1].body.fromUserId).toBe('author')
+  expect(requests[0].path).toBe('/api2/note/copySharedNote')
+  expect(requests[0].body['noteIds[0]']).toBe('shared')
+  expect(requests[0].body.fromUserId).toBe('author')
+  await action.click();await dialog.getByRole('button',{name:'My notebook',exact:true}).click()
+  await dialog.getByRole('button',{name:lang==='zh-CN'?'复制到我的笔记本':/Copy to my notebook/i}).click()
+  const confirmation=page.locator('.copy-confirm-dialog')
+  await expect(confirmation).toBeVisible()
+  await page.waitForTimeout(400)
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect.poll(()=>confirmation.evaluate(el=>el.contains(document.activeElement))).toBe(true)
+  await confirmation.getByRole('button',{name:lang==='zh-CN'?'更新旧副本':'Update existing copy',exact:true}).click()
+  await expect.poll(()=>requests.length).toBe(2)
+  expect(requests[1].body.copyMode).toBe('update');expect(requests[1].body.targetId).toBe('existing-copy');expect(requests[1].body.usn).toBe('9')
   await page.close()
  }
- console.log('PASS Web/desktop shared navigation, readonly actions, placement/counts, copy, RT/MD, Chinese/English')
+ console.log('PASS Web/desktop grouped shared navigation, copy-only actions, RT/MD, Chinese/English')
 }finally{await browser.close();await new Promise(resolve=>server.httpServer.close(resolve))}

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
 	"github.com/gemsnote/gemsnote/app/lea"
 	"github.com/gemsnote/gemsnote/app/service"
@@ -142,16 +141,6 @@ func (c Web) Document(noteId string) revel.Result {
 	}
 	aiPrivate := noteService.AIPrivate(note)
 	if isAPI2Request(c.Controller) && note.UserId.Hex() != c.GetUserId() {
-		placements, err := db.SharedPlacements(c.GetUserId())
-		if err != nil {
-			return c.RenderJSON(info.Re{Ok: false, Msg: "sharingLoadFailed"})
-		}
-		if target := placements[noteId]; bson.IsObjectIdHex(target) {
-			book := notebookService.GetNotebook(target, c.GetUserId())
-			if book.NotebookId != "" && !book.IsDeleted && !book.IsTrash {
-				note.NotebookId = book.NotebookId
-			}
-		}
 		return c.RenderJSON(map[string]interface{}{"Note": service.PlacedSharedNote{Note: note, IsShared: true}, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": false, "BlockExternalMedia": note.BlockExternalMedia, "AIPrivate": aiPrivate})
 	}
 	document := map[string]interface{}{"Note": note, "Content": noteService.GetNoteContent(noteId, note.UserId.Hex()).Content, "Writable": !note.IsTrash && note.UserId.Hex() == c.GetUserId()}

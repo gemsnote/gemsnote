@@ -265,28 +265,27 @@ func (this *ShareService) ListShareNotesByNotebookId(notebookId, myUserId, share
 func (this *ShareService) ListShareNotes(myUserId, sharedUserId string,
 	pageNumber, pageSize int, sortField string, isAsc bool) []info.ShareNoteWithPerm {
 	if !bson.IsObjectIdHex(myUserId) || !bson.IsObjectIdHex(sharedUserId) {
-		return nil
+		return []info.ShareNoteWithPerm{}
 	}
 
-	skipNum, _ := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
+	skipNum, order := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
 	shareNotes := []info.ShareNote{}
 
 	q := this.getOrQ(myUserId)
 	q["UserId"] = bson.ObjectIdHex(sharedUserId)
 
-	db.ListByQOptions(db.ShareNotes, q, &shareNotes, db.QueryOptions{
-		Sort: []string{"-ToUserId"}, Skip: skipNum, Limit: pageSize,
-	})
+	db.ListByQ(db.ShareNotes, q, &shareNotes)
 
 	if len(shareNotes) == 0 {
-		return nil
+		return []info.ShareNoteWithPerm{}
 	}
 
 	noteIds := make([]bson.ObjectId, len(shareNotes))
 	for i, each := range shareNotes {
 		noteIds[i] = each.NoteId
 	}
-	notes := noteService.ListNotesByNoteIds(noteIds)
+	notes := []info.Note{}
+	db.ListByQOptions(db.Notes, bson.M{"_id": bson.M{"$in": noteIds}, "UserId": bson.ObjectIdHex(sharedUserId), "IsDeleted": false, "IsTrash": false}, &notes, db.QueryOptions{Sort: []string{order, "_id"}, Skip: skipNum, Limit: pageSize})
 	notesMap := map[bson.ObjectId]info.Note{}
 	for _, each := range notes {
 		if shareListNoteAllowed(each, sharedUserId) {
@@ -297,13 +296,10 @@ func (this *ShareService) ListShareNotes(myUserId, sharedUserId string,
 	// 将shareNotes与notes结合起来
 	notesWithPerm := []info.ShareNoteWithPerm{}
 	hasAdded := map[bson.ObjectId]bool{} // 防止重复, 只要前面权限高的
-	for _, each := range shareNotes {
-		if _, exists := notesMap[each.NoteId]; !exists {
-			continue
-		}
+	for _, each := range notes {
 		if !hasAdded[each.NoteId] {
 			// 待优化
-			notesWithPerm = append(notesWithPerm, info.ShareNoteWithPerm{notesMap[each.NoteId], each.Perm})
+			notesWithPerm = append(notesWithPerm, info.ShareNoteWithPerm{notesMap[each.NoteId], 0})
 			hasAdded[each.NoteId] = true
 		}
 	}

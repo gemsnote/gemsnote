@@ -1,6 +1,7 @@
 package db
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -27,13 +28,14 @@ func TestMigrationsIndependentOfReleaseVersion(t *testing.T) {
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 16 || database.recorded[0] != "shared-note-placements" || database.recorded[1] != "ai-profiles" || database.recorded[2] != "ai-tasks" || database.recorded[3] != "ai-client-sessions" || database.recorded[4] != "ai-event-cleanup" || database.recorded[5] != "ai-context-scope" || database.recorded[6] != "ai-transfers" || database.recorded[7] != "ai-transfer-files" || database.recorded[8] != "ai-transfer-access" || database.recorded[9] != "ai-note-media-policy" || database.recorded[10] != "ai-session-handoffs" || database.recorded[11] != "private-notes-and-notebooks" || database.recorded[12] != "mcp-services-and-calls" || database.recorded[13] != "mcp-service-controls" || database.recorded[14] != "ai-profile-request-limits" || database.recorded[15] != "mcp-tested-activation" {
+	expected := []string{"shared-note-placements", "ai-profiles", "ai-tasks", "ai-client-sessions", "ai-event-cleanup", "ai-context-scope", "ai-transfers", "ai-transfer-files", "ai-transfer-access", "ai-note-media-policy", "ai-session-handoffs", "private-notes-and-notebooks", "mcp-services-and-calls", "mcp-service-controls", "ai-profile-request-limits", "mcp-tested-activation", "shared-copy-sources"}
+	if !reflect.DeepEqual(database.recorded, expected) {
 		t.Fatalf("unexpected migrations: %v", database.recorded)
 	}
 	if err := migrate(database); err != nil {
 		t.Fatal(err)
 	}
-	if len(database.recorded) != 16 {
+	if len(database.recorded) != len(expected) {
 		t.Fatal("migration ran twice")
 	}
 }
