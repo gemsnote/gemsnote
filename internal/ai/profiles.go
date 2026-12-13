@@ -13,13 +13,15 @@ import (
 const Schema = `CREATE TABLE IF NOT EXISTS ai_profiles (
  id CHAR(24) PRIMARY KEY, user_id CHAR(24) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  label TEXT NOT NULL, api_style TEXT NOT NULL, model TEXT NOT NULL, base_url TEXT NOT NULL,
- reasoning TEXT NOT NULL DEFAULT '', context_limit INTEGER NOT NULL DEFAULT 32768,
+ use_proxy BOOLEAN NOT NULL DEFAULT FALSE, reasoning TEXT NOT NULL DEFAULT '', context_limit INTEGER NOT NULL DEFAULT 32768,
  is_default BOOLEAN NOT NULL DEFAULT false, version BIGINT NOT NULL DEFAULT 1,
  encrypted_key TEXT NOT NULL, request_limits JSONB NOT NULL DEFAULT '{}', context_version BIGINT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
  CREATE INDEX IF NOT EXISTS idx_ai_profiles_user ON ai_profiles(user_id);
  CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_profiles_default ON ai_profiles(user_id) WHERE is_default;`
 
 const ProfileLimitsSchema = `ALTER TABLE ai_profiles ADD COLUMN IF NOT EXISTS request_limits JSONB NOT NULL DEFAULT '{}'; ALTER TABLE ai_profiles ADD COLUMN IF NOT EXISTS context_version BIGINT NOT NULL DEFAULT 0`
+
+const ProfileProxySchema = `ALTER TABLE ai_profiles ADD COLUMN IF NOT EXISTS use_proxy BOOLEAN NOT NULL DEFAULT FALSE`
 
 var (
 	ErrProfile  = errors.New("aiInvalidProfile")
@@ -34,6 +36,7 @@ type Profile struct {
 	APIStyle       string        `json:"apiStyle"`
 	Model          string        `json:"model"`
 	BaseURL        string        `json:"baseUrl"`
+	UseProxy       *bool         `json:"useProxy"`
 	Reasoning      string        `json:"reasoning"`
 	ContextLimit   int           `json:"contextLimit"`
 	Default        bool          `json:"default"`
@@ -42,6 +45,8 @@ type Profile struct {
 	Limits         ProfileLimits `json:"limits"`
 	contextVersion int64
 }
+
+func (p Profile) usesProxy() bool { return p.UseProxy != nil && *p.UseProxy }
 
 type Profiles struct {
 	DB     *sql.DB
@@ -73,7 +78,7 @@ func (s Profiles) List(ctx context.Context, owner string) ([]Profile, error) {
 	if !bson.IsObjectIdHex(owner) {
 		return nil, ErrProfile
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,label,api_style,model,base_url,reasoning,context_limit,is_default,version,encrypted_key<>'',request_limits FROM ai_profiles WHERE user_id=$1 ORDER BY created_at,id`, owner)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,label,api_style,model,base_url,use_proxy,reasoning,context_limit,is_default,version,encrypted_key<>'',request_limits FROM ai_profiles WHERE user_id=$1 ORDER BY created_at,id`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +87,7 @@ func (s Profiles) List(ctx context.Context, owner string) ([]Profile, error) {
 	for rows.Next() {
 		var p Profile
 		var raw []byte
-		if err = rows.Scan(&p.ID, &p.Label, &p.APIStyle, &p.Model, &p.BaseURL, &p.Reasoning, &p.ContextLimit, &p.Default, &p.Version, &p.HasKey, &raw); err != nil {
+		if err = rows.Scan(&p.ID, &p.Label, &p.APIStyle, &p.Model, &p.BaseURL, &p.UseProxy, &p.Reasoning, &p.ContextLimit, &p.Default, &p.Version, &p.HasKey, &raw); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(raw, &p.Limits); err != nil {
@@ -109,10 +114,16 @@ func (s Profiles) Save(ctx context.Context, owner string, p Profile, secret *str
 	if _, _, err := s.Policy.Validate(p.BaseURL); err != nil {
 		return Profile{}, err
 	}
+	if p.usesProxy() && s.Policy.ModelProxy == nil {
+		return Profile{}, ErrProxyNotConfigured
+	}
 	creating := p.ID == ""
 	if creating {
 		p.ID = bson.NewObjectId().Hex()
 		p.Version = 0
+		if p.UseProxy == nil {
+			p.UseProxy = new(bool)
+		}
 	} else if !bson.IsObjectIdHex(p.ID) || p.Version < 1 {
 		return Profile{}, ErrProfile
 	}
@@ -128,12 +139,16 @@ func (s Profiles) Save(ctx context.Context, owner string, p Profile, secret *str
 	p.contextVersion = p.Version + 1
 	if !creating {
 		var previous Profile
-		err = tx.QueryRowContext(ctx, `SELECT encrypted_key,model,api_style,base_url,reasoning,CASE WHEN context_version=0 THEN version ELSE context_version END FROM ai_profiles WHERE user_id=$1 AND id=$2 AND version=$3 FOR UPDATE`, owner, p.ID, p.Version).Scan(&ciphertext, &previous.Model, &previous.APIStyle, &previous.BaseURL, &previous.Reasoning, &previous.contextVersion)
+		err = tx.QueryRowContext(ctx, `SELECT encrypted_key,model,api_style,base_url,use_proxy,reasoning,CASE WHEN context_version=0 THEN version ELSE context_version END FROM ai_profiles WHERE user_id=$1 AND id=$2 AND version=$3 FOR UPDATE`, owner, p.ID, p.Version).Scan(&ciphertext, &previous.Model, &previous.APIStyle, &previous.BaseURL, &previous.UseProxy, &previous.Reasoning, &previous.contextVersion)
 		if err == sql.ErrNoRows {
 			return Profile{}, ErrConflict
 		}
 		if err != nil {
 			return Profile{}, err
+		}
+		// Older clients omit the proxy choice when editing a profile.
+		if p.UseProxy == nil {
+			p.UseProxy = previous.UseProxy
 		}
 		if secret == nil && p.Model == previous.Model && p.APIStyle == previous.APIStyle && p.BaseURL == previous.BaseURL && p.Reasoning == canonicalReasoning(previous.APIStyle, previous.Reasoning) {
 			p.contextVersion = previous.contextVersion
@@ -155,10 +170,10 @@ func (s Profiles) Save(ctx context.Context, owner string, p Profile, secret *str
 	}
 	if creating {
 		raw, _ := json.Marshal(p.Limits)
-		_, err = tx.ExecContext(ctx, `INSERT INTO ai_profiles(id,user_id,label,api_style,model,base_url,reasoning,context_limit,is_default,encrypted_key,request_limits,context_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, p.ID, owner, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext, string(raw), p.contextVersion)
+		_, err = tx.ExecContext(ctx, `INSERT INTO ai_profiles(id,user_id,label,api_style,model,base_url,reasoning,context_limit,is_default,encrypted_key,request_limits,context_version,use_proxy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, p.ID, owner, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext, string(raw), p.contextVersion, p.usesProxy())
 	} else {
 		raw, _ := json.Marshal(p.Limits)
-		_, err = tx.ExecContext(ctx, `UPDATE ai_profiles SET label=$3,api_style=$4,model=$5,base_url=$6,reasoning=$7,context_limit=$8,is_default=$9,encrypted_key=$10,request_limits=$11,context_version=$12,version=version+1,updated_at=now() WHERE user_id=$1 AND id=$2`, owner, p.ID, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext, string(raw), p.contextVersion)
+		_, err = tx.ExecContext(ctx, `UPDATE ai_profiles SET label=$3,api_style=$4,model=$5,base_url=$6,reasoning=$7,context_limit=$8,is_default=$9,encrypted_key=$10,request_limits=$11,context_version=$12,use_proxy=$13,version=version+1,updated_at=now() WHERE user_id=$1 AND id=$2`, owner, p.ID, p.Label, p.APIStyle, p.Model, p.BaseURL, p.Reasoning, p.ContextLimit, p.Default, ciphertext, string(raw), p.contextVersion, p.usesProxy())
 	}
 	if err != nil {
 		return Profile{}, err

@@ -41,6 +41,12 @@ func (c Api2) aiError(err error) revel.Result {
 	case errors.Is(err, ai.ErrProfile):
 		msg = "aiInvalidProfile"
 		c.Response.Status = 400
+	case errors.Is(err, ai.ErrProxyNotConfigured):
+		msg = ai.ErrProxyNotConfigured.Error()
+		c.Response.Status = 400
+	case errors.Is(err, ai.ErrProxyUnavailable):
+		msg = ai.ErrProxyUnavailable.Error()
+		c.Response.Status = 502
 	case errors.Is(err, ai.ErrEndpoint):
 		msg = "aiEndpointNotAllowed"
 		c.Response.Status = 400

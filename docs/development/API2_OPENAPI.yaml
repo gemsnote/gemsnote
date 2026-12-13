@@ -223,6 +223,9 @@ paths:
                         type: boolean
                       Available:
                         type: boolean
+                      ProxyConfigured:
+                        type: boolean
+                        description: A deployment-managed proxy is configured for AI model requests.
                       APIStyles:
                         type: array
                         items:
@@ -4910,6 +4913,9 @@ components:
           type: string
           format: uri
           maxLength: 2048
+        useProxy:
+          type: boolean
+          description: Use the deployment-managed AI model proxy. Omission defaults to direct on create and preserves the saved choice on update.
         reasoning:
           type: string
           enum:

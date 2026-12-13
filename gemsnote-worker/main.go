@@ -13,7 +13,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -129,7 +128,7 @@ func runAI(ctx context.Context, concurrency int) error {
 		return errors.New("AI Redis configuration invalid")
 	}
 	defer redisClient.Close()
-	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS")), AllowFakeIP: runtimeconfig.Value("GEMSNOTE_AI_ALLOW_FAKE_IP") == "true"}
+	policy := runtimeconfig.AIOutboundPolicy()
 	if err = ai.RunWorker(ctx, database, redisClient, ai.Profiles{DB: database, Keys: keys, Policy: policy}, concurrency); err != nil {
 		if ctx.Err() != nil {
 			return nil

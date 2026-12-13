@@ -1,6 +1,7 @@
 package runtimeconfig
 
 import (
+	"github.com/gemsnote/gemsnote/internal/ai"
 	"github.com/revel/revel"
 	"net/url"
 	"os"
@@ -57,4 +58,14 @@ func PostgresURL() string {
 	q.Set("sslmode", "disable")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func AIOutboundPolicy() ai.OutboundPolicy {
+	modelProxy, _ := ai.ParseModelProxy(Value("GEMSNOTE_AI_PROXY_URL"))
+	return ai.OutboundPolicy{
+		Origins:        strings.Fields(Value("GEMSNOTE_AI_ORIGINS")),
+		PrivateOrigins: strings.Fields(Value("GEMSNOTE_AI_PRIVATE_ORIGINS")),
+		AllowFakeIP:    Value("GEMSNOTE_AI_ALLOW_FAKE_IP") == "true",
+		ModelProxy:     modelProxy,
+	}
 }

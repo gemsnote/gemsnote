@@ -89,7 +89,7 @@ func parseNoteProposal(arguments string, before NoteSnapshot, allowRich bool) (P
 }
 
 func providerErrorCode(err error) string {
-	for _, candidate := range []error{ErrProfile, ErrConflict, ErrCredentials, ErrEndpoint, ErrProvider, ErrProviderCredentials, ErrProviderLimit, ErrProviderResponse, ErrEventsUnavailable, ErrTaskLimit} {
+	for _, candidate := range []error{ErrProfile, ErrConflict, ErrCredentials, ErrEndpoint, ErrProxyNotConfigured, ErrProxyUnavailable, ErrProvider, ErrProviderCredentials, ErrProviderLimit, ErrProviderResponse, ErrEventsUnavailable, ErrTaskLimit} {
 		if errors.Is(err, candidate) {
 			return candidate.Error()
 		}

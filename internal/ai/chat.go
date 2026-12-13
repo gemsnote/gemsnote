@@ -58,7 +58,7 @@ func (s Profiles) credential(ctx context.Context, owner, id string, version int6
 	var p Profile
 	var encrypted string
 	var raw []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.model,p.base_url,p.api_style,p.reasoning,p.context_limit,p.version,p.encrypted_key,p.request_limits,CASE WHEN p.context_version=0 THEN p.version ELSE p.context_version END FROM ai_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1 AND p.id=$2 AND p.version=$3 AND u.flag='A'`, owner, id, version).Scan(&p.ID, &p.Model, &p.BaseURL, &p.APIStyle, &p.Reasoning, &p.ContextLimit, &p.Version, &encrypted, &raw, &p.contextVersion)
+	err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.model,p.base_url,p.use_proxy,p.api_style,p.reasoning,p.context_limit,p.version,p.encrypted_key,p.request_limits,CASE WHEN p.context_version=0 THEN p.version ELSE p.context_version END FROM ai_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1 AND p.id=$2 AND p.version=$3 AND u.flag='A'`, owner, id, version).Scan(&p.ID, &p.Model, &p.BaseURL, &p.UseProxy, &p.APIStyle, &p.Reasoning, &p.ContextLimit, &p.Version, &encrypted, &raw, &p.contextVersion)
 	if err == sql.ErrNoRows {
 		return Profile{}, "", ErrConflict
 	}

@@ -130,7 +130,7 @@ func AIProfiles() (ai.Profiles, error) {
 	if err != nil {
 		return ai.Profiles{}, ErrAIUnavailable
 	}
-	policy := ai.OutboundPolicy{Origins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_ORIGINS")), PrivateOrigins: strings.Fields(runtimeconfig.Value("GEMSNOTE_AI_PRIVATE_ORIGINS")), AllowFakeIP: runtimeconfig.Value("GEMSNOTE_AI_ALLOW_FAKE_IP") == "true"}
+	policy := runtimeconfig.AIOutboundPolicy()
 	profiles, ok := db.AIProfiles(keys, policy)
 	if !ok {
 		return ai.Profiles{}, ErrAIUnavailable
@@ -139,9 +139,9 @@ func AIProfiles() (ai.Profiles, error) {
 }
 
 func AICapabilities() map[string]interface{} {
-	_, err := AIProfiles()
+	profiles, err := AIProfiles()
 	// Task execution is advertised separately once the worker heartbeat exists.
-	return map[string]interface{}{"Configured": err == nil, "Available": err == nil && AIAgentReady(), "APIStyles": ai.APIStyles(), "Protocols": ai.Protocols(), "ReasoningLevels": ai.ReasoningLevels(), "Tools": []string{"get_current_note", "propose_note_updates", "list_notebooks", "search_notes", "read_note", "propose_note_transfer"}, "Scopes": []string{"owned-current-note", "selected-owned-notebooks", "selected-shared-notes"}}
+	return map[string]interface{}{"Configured": err == nil, "ProxyConfigured": profiles.Policy.ModelProxy != nil, "Available": err == nil && AIAgentReady(), "APIStyles": ai.APIStyles(), "Protocols": ai.Protocols(), "ReasoningLevels": ai.ReasoningLevels(), "Tools": []string{"get_current_note", "propose_note_updates", "list_notebooks", "search_notes", "read_note", "propose_note_transfer"}, "Scopes": []string{"owned-current-note", "selected-owned-notebooks", "selected-shared-notes"}}
 }
 
 func AIAgentReady() bool {

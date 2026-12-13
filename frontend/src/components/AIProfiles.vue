@@ -11,7 +11,7 @@ import UiIcon from './UiIcon.vue'
 type ModelCapability={id:string;reasoningLevels:string[];source:string}
 type Protocol={id:string;label:string;defaultBaseUrl:string;reasoningLevels:string[];models?:ModelCapability[]}
 type ProfileLimits={dailyRequests:number;concurrentRequests:number;maxRounds:number;timeoutSeconds:number;maxOutputTokens:number}
-type Profile={id:string;label:string;apiStyle:string;model:string;baseUrl:string;reasoning:string;contextLimit:number;default:boolean;version:number;hasKey:boolean;limits:ProfileLimits}
+type Profile={id:string;label:string;apiStyle:string;model:string;baseUrl:string;useProxy:boolean;reasoning:string;contextLimit:number;default:boolean;version:number;hasKey:boolean;limits:ProfileLimits}
 const unlimited=():ProfileLimits=>({dailyRequests:0,concurrentRequests:0,maxRounds:0,timeoutSeconds:0,maxOutputTokens:0})
 const quotaFields=computed(()=>[
  {key:'dailyRequests' as const,label:tr('每日模型请求上限','Daily model requests')},
@@ -23,9 +23,9 @@ const quotaFields=computed(()=>[
 const client=captureAIClient(),request=client.request
 onBeforeUnmount(()=>{client.close();apiKey.value=''})
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
-const protocols=ref<Protocol[]>([])
+const protocols=ref<Protocol[]>([]), proxyConfigured=ref(false)
 const profiles=ref<Profile[]>([]), busy=ref(false), message=ref(''), failed=ref(false), apiKey=ref('')
-const fresh=():Profile=>({id:'',label:'',apiStyle:protocols.value[0]?.id||'',model:'',baseUrl:protocols.value[0]?.defaultBaseUrl||'',reasoning:protocols.value[0]?.reasoningLevels[0]||'default',contextLimit:32768,default:false,version:0,hasKey:false,limits:unlimited()})
+const fresh=():Profile=>({id:'',label:'',apiStyle:protocols.value[0]?.id||'',model:'',baseUrl:protocols.value[0]?.defaultBaseUrl||'',useProxy:false,reasoning:protocols.value[0]?.reasoningLevels[0]||'default',contextLimit:32768,default:false,version:0,hasKey:false,limits:unlimited()})
 const draft=ref(fresh())
 const dialog=ref(false),providerId=ref('openai')
 const dialogElement=ref<HTMLDialogElement>()
@@ -36,12 +36,12 @@ function changeProvider(){draft.value.apiStyle=provider.value.style;draft.value.
 function close(){dialog.value=false;apiKey.value=''}
 function add(){reset();providerId.value='openai';changeProvider();dialog.value=true;message.value=''}
 async function load(){profiles.value=(await request('/ai/profiles')).Profiles}
-onMounted(()=>perform(async()=>{const caps=await request('/ai/capabilities');protocols.value=caps.AI.Protocols;await load();reset()}))
+onMounted(()=>perform(async()=>{const caps=await request('/ai/capabilities');protocols.value=caps.AI.Protocols;proxyConfigured.value=caps.AI.ProxyConfigured===true;await load();reset()}))
 const selectedProtocol=computed(()=>protocols.value.find(p=>p.id===draft.value.apiStyle))
 const levels=computed(()=>selectedProtocol.value?.models?.find(m=>m.id===draft.value.model)?.reasoningLevels||selectedProtocol.value?.reasoningLevels||[])
 watch([()=>draft.value.apiStyle,()=>draft.value.model],()=>{if(!levels.value.includes(draft.value.reasoning))draft.value.reasoning=levels.value[0]||''})
 const levelLabel=(level:string)=>(({default:tr('模型默认','Model default'),off:tr('关闭','Off'),none:tr('关闭','Off'),low:tr('低','Low'),medium:tr('中','Medium'),high:tr('高','High'),xhigh:tr('极高','Extra high'),max:tr('最高','Maximum')} as Record<string,string>)[level]||level)
-function edit(p:Profile){draft.value={...p,limits:{...unlimited(),...p.limits}};providerId.value=profileProvider(p).id;apiKey.value='';message.value='';dialog.value=true}
+function edit(p:Profile){draft.value={...p,useProxy:p.useProxy===true,limits:{...unlimited(),...p.limits}};providerId.value=profileProvider(p).id;apiKey.value='';message.value='';dialog.value=true}
 function reset(){draft.value=fresh();apiKey.value=''}
 async function perform(action:()=>Promise<void>){if(busy.value)return;busy.value=true;message.value='';failed.value=false;try{await action()}catch(e){message.value=errorMessage(e);failed.value=true}finally{busy.value=false}}
 async function save(){await perform(async()=>{
@@ -66,6 +66,8 @@ async function remove(p:Profile){if(!await confirmAction(tr('删除此模型配�
     <label>{{tr('模型 ID','Model ID')}}<input v-model="draft.model" :list="providerId==='custom'?undefined:'ai-profile-model-candidates'" required maxlength="200" autocomplete="off"><datalist id="ai-profile-model-candidates"><option v-for="m in candidates" :key="m" :value="m" /></datalist></label>
     <p class="muted">{{tr('候选模型来自已核对的文档，不代表当前密钥可用。未列出的模型只提供协议默认模式；模型默认可能仍会推理。','Candidates come from checked documentation, not your key’s access. Unlisted models use protocol defaults; model defaults may still reason.')}}</p>
     <label>{{tr('API 地址（含版本路径）','API base URL (including version path)')}}<input v-model="draft.baseUrl" type="url" required></label>
+    <label class="default"><input v-model="draft.useProxy" type="checkbox" :disabled="!proxyConfigured&&!draft.useProxy">{{tr('使用服务端代理','Use server proxy')}}</label>
+    <p v-if="!proxyConfigured" class="muted">{{tr('服务端尚未配置 AI 代理。','The server has no AI proxy configured.')}}</p>
     <label>{{draft.hasKey?tr('替换密钥（留空保留）','Replacement key (leave blank to keep)'):tr('API 密钥','API key')}}<input v-model="apiKey" type="password" :required="!draft.hasKey" autocomplete="new-password" maxlength="16384"></label>
     <label>{{tr('上下文上限','Context limit')}}<input v-model.number="draft.contextLimit" type="number" min="1024" max="2000000" required></label>
     <p class="muted">{{tr('接近上下文容量时自动压缩模型历史，界面聊天记录仍保留。','Model history is compressed automatically near the context window; visible chat messages are retained.')}}</p>

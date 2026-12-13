@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -44,7 +45,7 @@ func supportedAPIStyle(style string) bool {
 // Both adapters share DNS pinning, origin policy, redirect refusal, deadlines
 // and redacted HTTP failures. Only provider credentials enter this transport.
 func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, path string, body []byte) (*http.Response, func(), error) {
-	client, err := policy.Client(p.BaseURL)
+	client, err := policy.client(p.BaseURL, p.usesProxy())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,6 +75,9 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 		cleanup()
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
+		}
+		if errors.Is(err, ErrProxyUnavailable) {
+			return nil, nil, ErrProxyUnavailable
 		}
 		return nil, nil, ErrProvider
 	}

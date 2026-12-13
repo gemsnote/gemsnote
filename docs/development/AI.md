@@ -59,12 +59,15 @@ Web 代理复用 AI 加密配置、模型地址白名单、PostgreSQL 和 Redis�
 | GEMSNOTE_AI_ACTIVE_KEY | `ai.active_key` | 当前写入使用的主密钥版本 |
 | GEMSNOTE_AI_ORIGINS | `ai.origins` | 自定义 OpenAI Completion 地址的 HTTPS origin 白名单；内置供应商无需填写 |
 | GEMSNOTE_AI_PRIVATE_ORIGINS | `ai.private_origins` | 部署者明确允许的内网/回环模型 origin，需含非默认端口 |
+| GEMSNOTE_AI_PROXY_URL | `ai.proxy.url` | 可选模型代理，支持 `socks5://host:port` 与 `http://host:port` |
 | GEMSNOTE_AI_ATTACHMENT_ORIGINS | `ai.attachment_origins` | 可选，以空白分隔的历史站点 origin；AI 复制时识别本站绝对附件链接，不是模型出站白名单 |
 | GEMSNOTE_MAIL_REDIS_URL | `mail.redis_url` | 可选账号请求额度计数及历史任务事件复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
 
 不要把真实密钥写进仓库、命令日志或文档。主密钥与数据库分开备份。轮换时先在 KEYS 中保留旧版本并加入新版本，然后把 ACTIVE_KEY 切换到新版本；已有配置读取仍依赖旧版本。当前还未提供批量重加密工具，不得直接删除仍有配置引用的旧版本。主密钥丢失后原有模型凭据无法恢复，需要用户替换模型 API 密钥。
 
-profile 的 baseUrl 包含 API 版本路径，例如 https://api.openai.com/v1。内置供应商地址由服务端固定允许；自定义 OpenAI Completion 地址需在 `ai.origins` 中列出 origin。OpenCode Go 使用 `https://opencode.ai/inference/go/v1`，请求带稳定的 `x-opencode-session` 与 Gemsnote User-Agent；Cline Pass 使用 `https://api.cline.bot/api/v1`，请求带 `X-Response-Format: openai`。回环地址在 Docker 中指服务端容器。连接固定已验证 DNS 地址，拒绝重定向，不使用环境代理。可信 TUN 代理若使用 `198.18.0.0/15` 合成地址，可由部署管理员启用 `ai.allow_fake_ip=true`；该例外仅限白名单 HTTPS 域名，TLS 域名校验仍然有效。测试和调用不携带 Gemsnote cookie/token。主密钥配置不完整时，AI 显示未配置，不影响笔记功能。
+profile 的 baseUrl 包含 API 版本路径，例如 https://api.openai.com/v1。内置供应商地址由服务端固定允许；自定义 OpenAI Completion 地址需在 `ai.origins` 中列出 origin。OpenCode Go 使用 `https://opencode.ai/inference/go/v1`，请求带稳定的 `x-opencode-session` 与 Gemsnote User-Agent；Cline Pass 使用 `https://api.cline.bot/api/v1`，请求带 `X-Response-Format: openai`。回环地址在 Docker 中指服务端容器。连接固定已验证 DNS 地址并拒绝重定向。模型配置可选择使用部署者指定的代理。可信 TUN 代理若使用 `198.18.0.0/15` 合成地址，可由部署管理员启用 `ai.allow_fake_ip=true`；该例外仅限白名单 HTTPS 域名，TLS 域名校验仍然有效。测试和调用不携带 Gemsnote cookie/token。主密钥配置不完整时，AI 显示未配置，不影响笔记功能。
+
+在「账号 → AI 配置」新增或编辑模型时，勾选「使用服务端代理」。旧配置和新建配置默认直连。代理只用于该配置的模型请求，包括连接测试、对话和后台任务。模型域名仍由服务端解析并校验全部地址，HTTP 代理必须支持向 IP 发起 CONNECT。代理故障时请求返回错误，服务端不会改走直连。
 
 AI 复制改写受管理的相对附件链接，以及匹配站点配置、当前请求主机或 GEMSNOTE_AI_ATTACHMENT_ORIGINS 的绝对链接；匹配后使用新附件 ID 和相对地址，避免继续依赖旧域名和原文件。协议、主机和端口须匹配，外站 URL 和普通 ID 文本保持不变。历史域名只参与文本识别，不发起网络请求，也不赋予模型出站权限。Compose 的 AI 叠加文件已提供此可选变量。
 

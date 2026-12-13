@@ -29,6 +29,7 @@ type OutboundPolicy struct {
 	Origins        []string
 	PrivateOrigins []string
 	AllowHTTP      bool
+	ModelProxy     *ModelProxy
 	// AllowFakeIP permits the proxy's benchmark-range DNS answers for public
 	// HTTPS origins. Keep disabled unless a trusted local TUN proxy is in use.
 	AllowFakeIP bool
@@ -97,16 +98,31 @@ func publicAddress(ip netip.Addr) bool {
 }
 
 func (p OutboundPolicy) permittedAddress(ip netip.Addr, private bool, scheme string) bool {
-	if !ip.IsValid() || ip.Zone() != "" || ip.Unmap().IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap().String() == "100.100.100.200" || ip.String() == "fd00:ec2::254" {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return false
+	}
+	ip = ip.Unmap()
+	if ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.String() == "100.100.100.200" || ip.String() == "fd00:ec2::254" {
 		return false
 	}
 	if private || publicAddress(ip) {
 		return true
 	}
-	return p.AllowFakeIP && scheme == "https" && netip.MustParsePrefix("198.18.0.0/15").Contains(ip.Unmap())
+	return p.AllowFakeIP && scheme == "https" && netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
 }
 
 func (p OutboundPolicy) Client(endpoint string) (*http.Client, error) {
+	return p.client(endpoint, false)
+}
+
+func (p OutboundPolicy) client(endpoint string, useProxy bool) (*http.Client, error) {
+	if useProxy && p.ModelProxy == nil {
+		return nil, ErrProxyNotConfigured
+	}
+	dial := (&net.Dialer{Timeout: modelDialTimeout}).DialContext
+	if useProxy {
+		dial = p.ModelProxy.dialContext
+	}
 	u, allowPrivate, err := p.Validate(endpoint)
 	if err != nil {
 		return nil, err
@@ -147,10 +163,9 @@ func (p OutboundPolicy) Client(endpoint string) (*http.Client, error) {
 				return nil, ErrEndpoint
 			}
 		}
-		dialer := &net.Dialer{Timeout: 10 * time.Second}
 		var last error
 		for _, ip := range ips {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			conn, err := dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 			if err == nil {
 				return conn, nil
 			}

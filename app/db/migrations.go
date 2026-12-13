@@ -217,6 +217,13 @@ CREATE INDEX IF NOT EXISTS idx_tokens_token ON tokens(token);`)
 		}
 		return nil
 	}},
+	{id: "ai-profile-proxy", up: func(database Database) error {
+		if p, ok := database.(*PostgresDatabase); ok {
+			_, err := p.db.Exec(ai.ProfileProxySchema)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

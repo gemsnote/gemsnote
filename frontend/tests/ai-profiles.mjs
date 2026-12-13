@@ -22,7 +22,7 @@ try{
    let data={Ok:true}
    if(path==='/api2/bootstrap')data={User:{UserId:'507f1f77bcf86cd799439011',Username:'fixture'},Desktop:desktop,AI:{Configured:true,Available:false},Notebooks:[],Tags:[],SharedNotebooks:{}}
    else if(path==='/api2/groups')data=[]
-   else if(path==='/api2/ai/capabilities')data={Ok:true,AI:{Configured:true,Available:false,Protocols:protocols}}
+   else if(path==='/api2/ai/capabilities')data={Ok:true,AI:{Configured:true,Available:false,ProxyConfigured:true,Protocols:protocols}}
    else if(path==='/api2/ai/profiles'&&req.method()==='GET')data={Ok:true,Profiles:profile?[profile]:[]}
    else if(req.method()==='DELETE'){deletes++;profile=null}
    else if(path==='/api2/ai/profiles'||path==='/api2/ai/profiles/507f1f77bcf86cd799439012'){
@@ -72,20 +72,25 @@ try{
   await expect(settings.getByRole('combobox',{name:'思考模式',exact:true})).toHaveValue('off')
   await settings.getByLabel('配置名',{exact:true}).fill('Native profile')
   await settings.getByLabel('模型 ID',{exact:true}).fill('user-configured-model')
+  const proxy=settings.getByRole('checkbox',{name:'使用服务端代理',exact:true})
+  await expect(proxy).not.toBeChecked()
+  await proxy.check()
   await settings.getByLabel('API 密钥',{exact:true}).fill('fixture-key')
   await settings.getByRole('button',{name:'保存',exact:true}).click()
   await expect(settings.getByRole('status')).toHaveText('模型配置已保存')
-  expect(writes[0]).toMatchObject({apiStyle:'anthropic-messages',baseUrl:'https://api.anthropic.com/v1',reasoning:'off',model:'user-configured-model',apiKey:'fixture-key'})
+  expect(writes[0]).toMatchObject({apiStyle:'anthropic-messages',baseUrl:'https://api.anthropic.com/v1',reasoning:'off',model:'user-configured-model',apiKey:'fixture-key',useProxy:true})
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await settings.getByRole('button',{name:/Native profile.*Claude/}).click()
   await expect(settings.getByLabel('替换密钥（留空保留）',{exact:true})).toHaveValue('')
   await expect(settings.getByRole('combobox',{name:'供应商',exact:true})).toHaveValue('claude')
+  await expect(proxy).toBeChecked()
+  await proxy.uncheck()
   await settings.getByLabel('模型 ID',{exact:true}).fill('another-user-model')
   await settings.getByRole('button',{name:'保存',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(2)
   expect(writes[0].limits).toEqual({dailyRequests:2500,concurrentRequests:20,maxRounds:200,timeoutSeconds:900,maxOutputTokens:8192})
   expect(writes[1].limits).toEqual(writes[0].limits)
-  expect(writes[1]).toMatchObject({apiStyle:'anthropic-messages',model:'another-user-model',version:1})
+  expect(writes[1]).toMatchObject({apiStyle:'anthropic-messages',model:'another-user-model',version:1,useProxy:false})
   expect(writes[1]).not.toHaveProperty('apiKey')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await settings.getByRole('button',{name:'添加',exact:true}).click()
@@ -118,5 +123,5 @@ try{
   expect(errors).toEqual([])
   await page.close()
  }
- console.log('Web/Desktop profile UI: server protocols/defaults, provider selection, key clearing/preservation and no automatic paid tests passed')
+ console.log('Web/Desktop profile UI: server protocols/defaults, provider selection, proxy selection, key clearing/preservation and no automatic paid tests passed')
 }finally{await browser.close();await new Promise(resolve=>server.httpServer.close(resolve))}
