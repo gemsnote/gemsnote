@@ -13,7 +13,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message))
   const protocols=[
    {id:'anthropic-messages',label:'Anthropic Messages',defaultBaseUrl:'https://api.anthropic.com/v1',reasoningLevels:['off'],models:[{id:'claude-sonnet-5',reasoningLevels:['off','default','low','medium','high','xhigh','max'],source:'https://platform.claude.com/docs/en/build-with-claude/effort'},{id:'claude-opus-5-5',reasoningLevels:['default','low','medium','high','xhigh','max'],source:'https://platform.claude.com/docs/en/build-with-claude/effort'}]},
-   {id:'openai-chat',label:'OpenAI Chat Completions',defaultBaseUrl:'https://api.openai.com/v1',reasoningLevels:['default'],models:[{id:'gpt-5.4',reasoningLevels:['default','none','low','medium','high','xhigh'],source:'https://developers.openai.com/api/docs/models/gpt-5.4'}]},
+   {id:'openai-chat',label:'OpenAI Chat Completions',defaultBaseUrl:'https://api.openai.com/v1',reasoningLevels:['default'],models:[{id:'gpt-5.4',reasoningLevels:['default','none','low','medium','high','xhigh'],source:'https://developers.openai.com/api/docs/models/gpt-5.4'},{id:'gpt-6-luna',reasoningLevels:['default','none','low','medium','high','xhigh','max'],source:'https://developers.openai.com/api/docs/models/gpt-6-luna'}]},
   ]
   let profile=null,paidTests=0,deletes=0
   await page.route('**/api2/**',async route=>{
@@ -95,15 +95,22 @@ try{
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await settings.getByRole('button',{name:'添加',exact:true}).click()
   await settings.getByLabel('配置名',{exact:true}).fill('Reasoning profile')
-  await settings.getByLabel('模型 ID',{exact:true}).fill('gpt-5.4')
-  await settings.getByRole('combobox',{name:'思考模式',exact:true}).selectOption('high')
+  await settings.getByLabel('模型 ID',{exact:true}).fill('gpt-6-luna')
+  const lunaMode=settings.getByRole('combobox',{name:'思考模式',exact:true})
+  await expect(lunaMode).toHaveCount(1)
+  await expect(settings.getByRole('combobox',{name:'reasoning_effort',exact:true})).toHaveCount(0)
+  await lunaMode.selectOption('max')
+  await expect(lunaMode).toHaveValue('max')
+  await lunaMode.selectOption({label:'关闭'})
+  await expect(lunaMode).toHaveValue('none')
   await settings.getByLabel('API 密钥',{exact:true}).fill('reasoning-fixture-key')
   await settings.getByRole('button',{name:'保存',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(3)
-  expect(writes[2]).toMatchObject({apiStyle:'openai-chat',model:'gpt-5.4',reasoning:'high'})
+  expect(writes[2]).toMatchObject({apiStyle:'openai-chat',model:'gpt-6-luna',reasoning:'none'})
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const row=settings.getByRole('button',{name:/Reasoning profile.*OpenAI/})
   await row.click()
+  await expect(settings.getByRole('combobox',{name:'思考模式',exact:true})).toHaveValue('none')
   await settings.getByLabel('配置名',{exact:true}).fill('Discard this edit')
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   await expect(row).toBeVisible()

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { AIHarness, type HarnessUI, type NoteDocument } from "./aiHarness";
+import { AIHarness, type HarnessMessage, type HarnessUI, type NoteDocument } from "./aiHarness";
 const id = "507f1f77bcf86cd799439011",
   other = "507f1f77bcf86cd799439012";
 const doc = (): NoteDocument => ({
@@ -101,6 +101,44 @@ describe("client agent harness", () => {
     expect(agent.messages[0].content).toContain('"title":"Second"');expect(agent.messages.filter(m=>m.role==='user').map(m=>m.content)).toEqual(['First','Second']);
     expect(f.request).toHaveBeenCalledWith('/web/document',{noteId:other},expect.anything());
   });
+  it("continues a restored conversation with a different model and keeps neutral tool history", async () => {
+    const f = fixture();
+    const tool = f.call("read_note", { noteId: id });
+    const requests: { profileId: string; conversationId: string; messages: HarnessMessage[] }[] = [];
+    f.ui.proxy = async (payload) => {
+      const request = JSON.parse(JSON.stringify(payload)) as (typeof requests)[number];
+      requests.push(request);
+      return {
+        Result: {
+          message: requests.length === 1
+            ? { role: "assistant", content: "", tool_calls: [tool], state: "first-model-tool-state" }
+            : { role: "assistant", content: "Answer " + requests.length, state: request.profileId === id ? "first-model-state" : "second-model-state" },
+        },
+      };
+    };
+    const signal = new AbortController().signal;
+    const agent = new AIHarness(f.request, id, f.ui, () => "full");
+    await agent.run("First request", { id, version: 1 }, signal, { id });
+    expect(requests[1].messages).toContainEqual(expect.objectContaining({ state: "first-model-tool-state" }));
+
+    const snapshot = JSON.parse(JSON.stringify(agent.snapshot()));
+    delete snapshot.continuationProfile;
+    const restored = new AIHarness(f.request, id, f.ui, () => "full", snapshot, id);
+    await restored.run("Follow-up", { id: other, version: 1 }, signal, { id });
+    const switched = requests[2];
+    expect(switched.profileId).toBe(other);
+    expect(switched.conversationId).toBe(agent.conversationId);
+    expect(switched.messages.slice(1).map(({ role }) => role)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
+    expect(switched.messages).toContainEqual(expect.objectContaining({ role: "tool", tool_call_id: tool.id, content: expect.stringContaining("original") }));
+    expect(switched.messages.some(({ state }) => state !== undefined)).toBe(false);
+
+    const resumed = new AIHarness(f.request, id, f.ui, () => "full", JSON.parse(JSON.stringify(restored.snapshot())), other);
+    await resumed.run("Same model", { id: other, version: 1 }, signal, { id });
+    expect(requests[3].messages).toContainEqual(expect.objectContaining({ state: "second-model-state" }));
+    await resumed.run("Updated model", { id: other, version: 2 }, signal, { id });
+    expect(requests[4].messages.some(({ state }) => state !== undefined)).toBe(false);
+    expect(requests.every((request) => request.conversationId === agent.conversationId)).toBe(true);
+  });
   it('checks a note made private before exposing its workspace title',async()=>{
     const f=fixture();f.stored.AIPrivate=true;f.ui.authorize=vi.fn(async()=>false);
     await expect(new AIHarness(f.request,id,f.ui,()=> 'full').run('Read',{id,version:1},new AbortController().signal,{id,private:false})).rejects.toThrow('permissionDenied');
@@ -116,7 +154,7 @@ describe("client agent harness", () => {
     expect(f.ui.authorize).toHaveBeenCalledWith(`private:${id}`, true);
     expect((f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.filter(c => c[0] === `private:${id}`).length).toBeGreaterThanOrEqual(2);
     const first = (f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.length;
-    await agent.run("again", { id, version: 1 }, new AbortController().signal, {
+    await agent.run("again", { id: other, version: 1 }, new AbortController().signal, {
       id, private: true,
     });
     expect((f.ui.authorize as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(first);

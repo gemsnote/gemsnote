@@ -16,7 +16,8 @@ try{
    const messages=Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',text:`History ${i}\n`+'Previously discussed text.\n'.repeat(5)}))
    sessionStorage.setItem(`gemsnote:ai-harness:${host}:${owner}:global`,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
   },{owner,id,profile,host,english})
-  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0
+  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest
+  const nextProfile='507f1f77bcf86cd799439015'
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
   await page.route('**/api2/**',async route=>{
    const path=new URL(route.request().url()).pathname
@@ -25,11 +26,12 @@ try{
    else if(path==='/api2/notes')data=[doc.Note]
    else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
    else if(path==='/api2/attachments')data=[]
-   else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true}]}
+   else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true},{id:nextProfile,label:'Second model',model:'other',version:2}]}
    else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Old conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})}]}
    else if(path==='/api2/ai/client-sessions'){await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
    else if(path==='/api2/ai/proxy'){
     proxyCalls++
+    lastProxyRequest=route.request().postDataJSON()
     if(holdProxy){holdProxy=false;await new Promise(resolve=>releaseProxy=resolve)}
     if(fail){await route.fulfill({status:502,json:{Ok:false,Msg:'aiProviderUnavailable'}});return}
     await route.fulfill({contentType:'text/event-stream',body:'event: result\ndata: '+JSON.stringify({message:{role:'assistant',content:'New answer\n'+'More answer text.\n'.repeat(70)}})+'\n\n'});return
@@ -48,6 +50,15 @@ try{
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
   await panel.getByRole('button',{name:english?'Close':'收起',exact:true}).click();await entry.click()
   await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
+  const model=panel.getByRole('combobox',{name:english?'Model':'模型'})
+  await model.selectOption(nextProfile)
+  await expect(model).toHaveValue(nextProfile)
+  await expect(panel.locator('article')).toHaveCount(40)
+  expect(proxyCalls).toBe(0)
+  const saved=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),`gemsnote:ai-harness:${host}:${owner}:global`)
+  expect(saved.activeSessionId).toBe(profile)
+  expect(saved.sessions).toHaveLength(1)
+  expect(saved.sessions[0].profile).toBe(nextProfile)
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
   holdRead=true;holdProxy=true
   await input.fill('New request');await input.press('Enter')
@@ -56,6 +67,9 @@ try{
   await expect.poll(()=>!!releaseRead).toBe(true)
   expect(proxyCalls).toBe(0) // Feedback must precede metadata checks and LLM response.
   releaseRead();await expect.poll(()=>!!releaseProxy).toBe(true)
+  expect(lastProxyRequest).toMatchObject({profileId:nextProfile,profileVersion:2,conversationId:profile})
+  expect(lastProxyRequest.messages).toContainEqual(expect.objectContaining({role:'user',content:expect.stringContaining('History 0')}))
+  expect(lastProxyRequest.messages.at(-1)).toEqual({role:'user',content:'New request'})
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
   releaseProxy();await expect(panel.getByRole('status')).toHaveCount(0)
   await expect.poll(()=>history.evaluate(el=>el.scrollTop)).toBe(0)

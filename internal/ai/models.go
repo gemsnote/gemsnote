@@ -17,6 +17,7 @@ func documentedModels(style string) []ModelCapability {
 		return []ModelCapability{
 			{ID: "gpt-5.4", ReasoningLevels: append([]string{}, levels...), Source: source},
 			{ID: "gpt-5.4-2026-03-05", ReasoningLevels: append([]string{}, levels...), Source: source},
+			{ID: "gpt-6-luna", ReasoningLevels: []string{"default", "none", "low", "medium", "high", "xhigh", "max"}, Source: "https://developers.openai.com/api/docs/models/gpt-6-luna"},
 		}
 	case "anthropic-messages":
 		return []ModelCapability{

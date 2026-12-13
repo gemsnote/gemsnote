@@ -62,9 +62,8 @@ async function remove(p:Profile){if(!await confirmAction(tr('删除此模型配�
     <legend>{{draft.id?tr('编辑模型','Edit model'):tr('新增模型','Add model')}}</legend>
     <label>{{tr('配置名','Configuration name')}}<input v-model="draft.label" required maxlength="100"></label>
     <label>{{tr('供应商','Provider')}}<select v-model="providerId" @change="changeProvider"><option v-for="p in aiProviders" :key="p.id" :value="p.id">{{p.name}}</option></select></label>
-    <label>{{tr('思考模式','Reasoning mode')}}<select v-model="draft.reasoning"><option v-for="level in levels" :key="level" :value="level">{{levelLabel(level)}}</option></select></label>
     <label>{{tr('模型 ID','Model ID')}}<input v-model="draft.model" :list="providerId==='custom'?undefined:'ai-profile-model-candidates'" required maxlength="200" autocomplete="off"><datalist id="ai-profile-model-candidates"><option v-for="m in candidates" :key="m" :value="m" /></datalist></label>
-    <p class="muted">{{tr('候选模型来自已核对的文档，不代表当前密钥可用。未列出的模型只提供协议默认模式；模型默认可能仍会推理。','Candidates come from checked documentation, not your key’s access. Unlisted models use protocol defaults; model defaults may still reason.')}}</p>
+    <label>{{tr('思考模式','Reasoning mode')}}<select v-model="draft.reasoning"><option v-for="level in levels" :key="level" :value="level">{{levelLabel(level)}}</option></select></label>
     <label>{{tr('API 地址（含版本路径）','API base URL (including version path)')}}<input v-model="draft.baseUrl" type="url" required></label>
     <label class="default"><input v-model="draft.useProxy" type="checkbox" :disabled="!proxyConfigured&&!draft.useProxy">{{tr('使用服务端代理','Use server proxy')}}</label>
     <p v-if="!proxyConfigured" class="muted">{{tr('服务端尚未配置 AI 代理。','The server has no AI proxy configured.')}}</p>

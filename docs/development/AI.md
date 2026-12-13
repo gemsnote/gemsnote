@@ -40,7 +40,7 @@ MCP 扩展在三端增加 `mcp_find_tools` 与 `mcp_call_tool`，通过服务端
 
 上下文接近模型配置窗口时，服务端使用同一配置自动生成摘要。摘要只包含可见历史，不包含供应商私有思考块或密钥；长历史按模型容量分块汇总。系统指令、当前请求和最近完整工具调用组尽可能原样保留；超大的已完成工具组整体压缩，禁止拆开工具调用／结果配对。摘要标为不可信参考，不构成授权，也不代替编辑前重新读取笔记。响应携带 compacted 和 history，客户端替换模型上下文，界面完整聊天记录继续保留。私有来源集合、未确认写入与 MCP 回执独立保存，压缩不能清除它们。已压缩的旧消息不能直接回放编辑，应发送新消息；当前保留的消息仍可编辑或重发。压缩失败保留原始历史，不静默截断并声称任务完成。
 
-切换模型需要确认并开始新对话，以免复用其他模型的私有协议状态。普通出站连接与响应超时也会约束每次请求。
+Web 与桌面共用的助手界面支持在同一会话直接切换模型。下一条消息使用新模型，并沿用已有文本和已完成的工具记录。供应商的私有协议状态仅沿用到同一模型配置及版本。普通出站连接与响应超时也会约束每次请求。
 
 会话消息缓存在当前浏览器会话存储中，按服务端地址和用户 ID 隔离，每个账号一个全局会话。授权默认每次询问，手动授权保留在当前打开的会话。收起助手、退出登录、账号切换及重新同步清理缓存均停止执行；切换普通页面不会中断。恢复后保持空闲，未完成工具调用补充中断结果，用户发送消息后继续。私有协议块通过认证加密状态往返，绑定账户、配置、凭据、会话和消息，二十四小时有效。
 
@@ -233,7 +233,7 @@ Session 列表的 activeRunId 标识已有活动任务；待确认会话优先�
 
 系统提示与 user/assistant 分离，原生 `tool_use`/`tool_result` 转换为内部中性消息；工具 schema、只读授权与批准流程不因供应商改变。文本增量可立即展示，但只有完整 `message_stop`、有效停止原因和完整 JSON 参数才形成工具结果；截断、远端媒体及其他未实现的内容块被拒绝；关闭思考时出现思考块也拒绝。启用自适应思考后，原生私有块仅在当前任务中接续，不跨供应商传递。流式错误不泄露供应商响应正文。缓存命中及创建 token 一并计入输入用量。
 
-OpenAI 默认模式为 `default`，不发送 `reasoning_effort`；模型可能仍按自身默认行为推理。空值及开发阶段的 `off` 输入规范化为 default，不将其宣称为已关闭模型推理。已核对的 [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4) 及精确快照 `gpt-5.4-2026-03-05` 提供 default、none、low、medium、high、xhigh：none 显式关闭，其余显式等级按原值写入原生 `reasoning_effort`。`max`、未核对的其他模型/别名/快照与等级组合在保存和每次调用前拒绝，不自动降级或忽略。
+OpenAI 默认模式为 `default`，不发送 `reasoning_effort`；模型可能仍按自身默认行为推理。空值及开发阶段的 `off` 输入规范化为 default，不将其宣称为已关闭模型推理。已核对的 [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4) 及精确快照 `gpt-5.4-2026-03-05` 提供 default、none、low、medium、high、xhigh：none 显式关闭，其余显式等级按原值写入原生 `reasoning_effort`。未核对的模型与等级组合在保存和每次调用前拒绝。模型配置中的「思考模式」控制 OpenAI 请求的 `reasoning_effort`。 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) 额外支持 `max`；在 Chat Completions 使用函数工具时，须将「思考模式」设为「关闭」，使请求发送 `reasoning_effort: "none"`。
 
 Anthropic 的 `claude-sonnet-5` 提供 off、default、low、medium、high、xhigh、max；`claude-opus-5-5` 提供除 off 以外的这些模式，因为该模型不接受关闭思考。off 发送 `thinking.type=disabled`，其余模式发送 `thinking={type:adaptive,display:omitted}`；default 不覆盖模型等级，其余写入原生 `output_config.effort`。模型与等级依据 [思考配置](https://platform.claude.com/docs/en/build-with-claude/thinking)和 [effort](https://platform.claude.com/docs/en/build-with-claude/effort)官方说明，不使用按档位猜测的 token budget。未收录的 OpenAI 兼容模型只允许 default，未收录的 Messages 模型只允许 off 并须实际支持关闭思考与原生工具；可以填写自定义模型 ID，但不能凭同名前缀继承其他模型的等级。
 
@@ -281,7 +281,7 @@ Proposal 新增可选 richTextEdits 与 richTextChanges。后者由服务端推�
 
 确认不启动任务；用户发送下一条消息时，服务端将确认的普通文本作为不可信参考数据加入新会话。原会话、授权和来源版本变化返回 aiContextChanged，原会话仍有活动/待确认任务返回 aiTaskConflict。摘要涉及当前全文而新任务关闭全文时返回 aiHandoffContentRequired。来源权限撤销后拒绝读取和继续；引用版本变化后拒绝任务。清除新会话删除其摘要与引用，原会话保持独立。
 
-三端采用同样流程：换模型后可直接从空白开始，或打开摘要确认窗口；窗口只展示纯文本、允许取消及失败后保留输入。没有自动语义摘要生成，也不会在切换模型、打开窗口或确认时调用付费模型。精确 schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)。
+此摘要流程适用于显式创建新后台任务会话。摘要确认窗口只展示纯文本，取消或确认均不发起模型请求。精确 schema 见 [API2 OpenAPI](API2_OPENAPI.yaml)。
 
 ## 本地运行配置文件
 

@@ -24,6 +24,10 @@ func TestModelReasoningValidation(t *testing.T) {
 		{"openai-chat", "gpt-5.4-2026-03-05", "xhigh", "xhigh", true},
 		{"openai-chat", "gpt-5.4-custom", "high", "high", false},
 		{"openai-chat", "gpt-5.4", "max", "max", false},
+		{"openai-chat", "gpt-6-luna", "", "default", true},
+		{"openai-chat", "gpt-6-luna", "none", "none", true},
+		{"openai-chat", "gpt-6-luna", "max", "max", true},
+		{"openai-chat", "gpt-6-luna-preview", "none", "none", false},
 		{"anthropic-messages", "custom-model", "", "off", true},
 		{"anthropic-messages", "custom-model", "off", "off", true},
 		{"anthropic-messages", "claude-sonnet-5", "high", "high", true},
@@ -85,5 +89,17 @@ func TestOpenAIReasoningEffortReachesProvider(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLunaSendsExplicitNoneWithFunctionTools(t *testing.T) {
+	p := Profile{APIStyle: "openai-chat", Model: "gpt-6-luna", Reasoning: "none"}
+	if err := normalizeReasoning(&p); err != nil {
+		t.Fatal(err)
+	}
+	tools := []ToolDefinition{{Type: "function"}}
+	body := openAIChatBody(p, nil, tools, 16, true)
+	if body["reasoning_effort"] != "none" || len(body["tools"].([]ToolDefinition)) != 1 {
+		t.Fatal("Luna request omitted the explicit effort or the function tool")
 	}
 }

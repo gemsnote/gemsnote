@@ -230,7 +230,6 @@ async function open() {
     if (!profiles.value.some(profile=>profile.id===selected.value))
       selected.value =
         (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
-    activeProfile = selected.value;
   } catch (error) {
     if (!disposed) problem.value = errorMessage(error);
   }
@@ -263,7 +262,6 @@ async function open() {
   }
   if (!profiles.value.some(profile=>profile.id===selected.value))
     selected.value = (profiles.value.find(profile=>profile.default)||profiles.value[0])?.id || '';
-  activeProfile = selected.value;
   try {
     const mcpReady=props.mcpConfigured||(props.mcpProbeSupported&&(await client.request("/ai/capabilities")).MCP?.Configured===true);
     if(mcpReady){
@@ -390,7 +388,6 @@ const ui = {
   },
 };
 let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
-let activeProfile = "";
 const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
 function newSession(noteId = props.noteId): AISession {
   return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, noteTitle: noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, grants: [], mcpDisabled: [], mcpDisabledTools: [] };
@@ -398,14 +395,13 @@ function newSession(noteId = props.noteId): AISession {
 function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
 function restoreSession(session: AISession) {
   stop();
-  harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state);
+  harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state, session.profile);
   messages.value = session.messages.map(item => ({ ...item }));
   grants.clear();
   for (const scope of session.grants) grants.add(scope);
   mcpDisabled.value = [...session.mcpDisabled];
   mcpDisabledTools.value = [...session.mcpDisabledTools];
   selected.value = session.profile || '';
-  activeProfile = selected.value;
   lastSaved.value = harness.changes.at(-1);
   pendingSave.value = !!harness.pendingWrite;
   diff.value = harness.pendingWrite?.change;
@@ -434,6 +430,7 @@ try {
       ui,
       () => mode.value,
       stored.state,
+      stored.profile,
     );
     const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, noteTitle: stored.state.noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
     sessions.value = [migrated];
@@ -451,29 +448,12 @@ try {
     selected.value = stored.profile || "";
   }
 } catch {}
-activeProfile = selected.value;
 pendingMCP.value=!!harness.pendingMCP;
 async function recoverMCP(acknowledge=false){
  if(busy.value)return;
  if(acknowledge){if(!await confirmAction(tr('确认已核对外部服务的执行结果？此操作仅解除等待，不会重试或撤销调用。','Have you checked the external result? This only clears the pending state; it does not retry or undo the call.')))return;harness.acknowledgeMCP();problem.value='';persist();return}
  busy.value=true;problem.value='';controller=new AbortController();
  try{const result=await harness.recoverMCP(controller.signal);if(result)messages.value.push({role:'mcp',text:tr('已取回 MCP 结果：','Recovered MCP result: ')+String(result.text||'').slice(0,300)})}catch(e){if(!controller.signal.aborted)problem.value=errorMessage(e)}finally{busy.value=false;controller=undefined;persist()}
-}
-async function changeModel() {
-  if (
-    harness.messages.length &&
-    !(await confirmAction(
-      tr(
-        "切换模型会开始新对话，是否继续？",
-        "Switching models starts a new conversation. Continue?",
-      ),
-    ))
-  ) {
-    selected.value = activeProfile;
-    return;
-  }
-  activeProfile = selected.value;
-  clear();
 }
 function persist() {
   pendingSave.value = !!harness.pendingWrite;
@@ -630,26 +610,6 @@ function keydown(event: KeyboardEvent) {
     return;
   }
   void send();
-}
-function clear() {
-  if (harness.pendingWrite) {
-    problem.value = tr(
-      "请先处理待确认的保存结果。",
-      "Resolve the pending save first.",
-    );
-    return;
-  }
-  if(harness.pendingMCP){problem.value=tr('请先核对待确认的 MCP 调用结果。','Check the pending MCP result before clearing this conversation.');return}
-  stop();
-  messages.value = [];
-  editingIndex.value = -1;
-  streaming.value = "";
-  diff.value = undefined;
-  lastSaved.value = undefined;
-  grants.clear();
-  mode.value = "ask";
-  harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
-  persist();
 }
 async function recoverSave(retry: boolean) {
   if (busy.value) return;
@@ -911,7 +871,7 @@ onBeforeUnmount(() => {
             v-model="selected"
             :disabled="busy || pendingSave || pendingMCP"
             :aria-label="tr('模型', 'Model')"
-            @change="changeModel"
+            @change="persist"
           >
             <option
               v-for="profile in profiles"
