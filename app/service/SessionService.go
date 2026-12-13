@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -19,6 +20,7 @@ const apiTokenBytes = 32
 
 const defaultAPITokenIdleExpiry = 30 * 24 * time.Hour
 const defaultAPITokenAbsoluteExpiry = 90 * 24 * time.Hour
+const defaultWebSessionIdleExpiry = 3 * time.Hour
 const defaultWebSessionAbsoluteExpiry = 7 * 24 * time.Hour
 
 // storedSessionKey keeps the credential out of the database. A leaked dump
@@ -62,129 +64,147 @@ func NewAPIToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// Session存储到mongodb中
-type SessionService struct {
+type SessionService struct{}
+
+func (this *SessionService) Clear(sessionID string) bool {
+	return sessionID != "" && db.Delete(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionID)})
 }
 
-func (this *SessionService) Update(sessionId, key string, value interface{}) bool {
-	return db.UpdateByQMap(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionId)},
-		bson.M{key: value, "UpdatedTime": time.Now()})
+func (this *SessionService) ClearUserSessions(userID string) bool {
+	return userID != "" && db.DeleteAll(db.Sessions, bson.M{"UserId": userID})
 }
 
-// 注销时清空session
-func (this *SessionService) Clear(sessionId string) bool {
-	return db.Delete(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionId)})
-}
-
-// ClearUserSessions invalidates every web session and API token owned by a user.
-func (this *SessionService) ClearUserSessions(userId string) bool {
-	if userId == "" {
-		return false
+// Find reads a session without provisioning storage for a visitor.
+func (this *SessionService) Find(sessionID string) info.Session {
+	var session info.Session
+	if sessionID != "" {
+		db.GetByQ(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionID)}, &session)
 	}
-	return db.DeleteAll(db.Sessions, bson.M{"UserId": userId})
-}
-
-// ValidateUserSession verifies a server-side session without creating one for
-// an invalid or expired cookie. Valid sessions are touched to preserve the
-// existing expiry behaviour.
-func (this *SessionService) ValidateUserSession(sessionId, userId string) bool {
-	if sessionId == "" || userId == "" {
-		return false
-	}
-	session := info.Session{}
-	db.GetByQ(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionId), "UserId": userId}, &session)
-	if session.Id == "" || !db.UserAvailable(userId) {
-		return false
-	}
-	if sessionExpired(session.CreatedTime, session.UpdatedTime,
-		configuredDuration("session.expires", 3*time.Hour),
-		configuredDuration("session.absolute.expires", defaultWebSessionAbsoluteExpiry)) {
-		this.Clear(sessionId)
-		return false
-	}
-	return this.Update(sessionId, "UpdatedTime", time.Now())
-}
-func (this *SessionService) Get(sessionId string) info.Session {
-	session := info.Session{}
-	db.GetByQ(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionId)}, &session)
-
-	// 如果没有session, 那么插入一条之
-	if session.Id == "" {
-		session.Id = bson.NewObjectId()
-		session.SessionId = storedSessionKey(sessionId)
-		session.CreatedTime = time.Now()
-		session.UpdatedTime = session.CreatedTime
-		db.Insert(db.Sessions, session)
-	}
-
 	return session
 }
 
-//------------------
-// 错误次数处理
-
-// 登录错误时间是否已超过了
-func (this *SessionService) LoginTimesIsOver(sessionId string) bool {
-	session := this.Get(sessionId)
-	return session.LoginTimes > 5
+func (this *SessionService) LoginTimesIsOver(sessionID string) bool {
+	return this.Find(sessionID).LoginTimes > 5
 }
 
-// 登录成功后清空错误次数
-func (this *SessionService) ClearLoginTimes(sessionId string) bool {
-	return this.Update(sessionId, "LoginTimes", 0)
+func (this *SessionService) IncrLoginTimes(sessionID string) bool {
+	return db.RecordAnonymousSession(storedSessionKey(sessionID), nil)
 }
 
-// 增加错误次数
-func (this *SessionService) IncrLoginTimes(sessionId string) bool {
-	session := this.Get(sessionId)
-	return this.Update(sessionId, "LoginTimes", session.LoginTimes+1)
+func (this *SessionService) GetCaptcha(sessionID string) string {
+	return this.Find(sessionID).Captcha
 }
 
-// ----------
-// 验证码
-func (this *SessionService) GetCaptcha(sessionId string) string {
-	session := this.Get(sessionId)
-	return session.Captcha
-}
-func (this *SessionService) SetCaptcha(sessionId, captcha string) bool {
-	this.Get(sessionId)
-	// Log(sessionId)
-	// Log(captcha)
-	ok := this.Update(sessionId, "Captcha", captcha)
-	// Log(ok)
-	return ok
+func (this *SessionService) SetCaptcha(sessionID, captcha string) bool {
+	return db.RecordAnonymousSession(storedSessionKey(sessionID), &captcha)
 }
 
-// -----------
-// API
-func (this *SessionService) GetUserId(sessionId string) string {
-	return this.FindUserId(sessionId)
-}
-
-// FindUserId validates an existing API token without creating a session row
-// for missing or invalid credentials.
-func (this *SessionService) FindUserId(sessionId string) string {
-	if sessionId == "" {
-		return ""
+func (this *SessionService) ValidateUserSession(sessionID, userID string) bool {
+	if userID == "" {
+		return false
 	}
-	session := info.Session{}
-	db.GetByQ(db.Sessions, bson.M{"SessionId": storedSessionKey(sessionId)}, &session)
-	if session.Id == "" || !db.UserAvailable(session.UserId) {
-		return ""
+	session := this.Find(sessionID)
+	return session.UserId == userID && validateSession(session, db.WebSessionKind, webSessionExpiry())
+}
+
+func (this *SessionService) GetUserId(token string) string {
+	return this.FindUserId(token)
+}
+
+func (this *SessionService) FindUserId(token string) string {
+	session := this.Find(token)
+	if validateSession(session, db.APISessionKind, apiSessionExpiry()) {
+		return session.UserId
 	}
-	if sessionExpired(session.CreatedTime, session.UpdatedTime,
+	return ""
+}
+
+type sessionExpiry struct {
+	idle, absolute time.Duration
+}
+
+func webSessionExpiry() sessionExpiry {
+	return sessionExpiry{
+		configuredDuration("session.expires", defaultWebSessionIdleExpiry),
+		configuredDuration("session.absolute.expires", defaultWebSessionAbsoluteExpiry),
+	}
+}
+
+func apiSessionExpiry() sessionExpiry {
+	return sessionExpiry{
 		configuredDuration("api.token.expires", defaultAPITokenIdleExpiry),
-		configuredDuration("api.token.absolute.expires", defaultAPITokenAbsoluteExpiry)) {
-		this.Clear(sessionId)
-		return ""
+		configuredDuration("api.token.absolute.expires", defaultAPITokenAbsoluteExpiry),
 	}
-	this.Update(sessionId, "UpdatedTime", time.Now())
-	return session.UserId
 }
 
-// 登录成功后设置userId
-func (this *SessionService) SetUserId(sessionId, userId string) bool {
-	this.Get(sessionId)
-	ok := db.BindUserSession(storedSessionKey(sessionId), userId)
-	return ok
+func validateSession(session info.Session, kind string, expiry sessionExpiry) bool {
+	if session.Id == "" || session.UserId == "" || (session.Kind != kind && session.Kind != db.LegacySessionKind) ||
+		sessionExpired(session.CreatedTime, session.UpdatedTime, expiry.idle, expiry.absolute) ||
+		!db.UserAvailable(session.UserId) {
+		return false
+	}
+
+	now := time.Now()
+	return db.UpdateByQMap(db.Sessions, bson.M{
+		"_id": session.Id, "UserId": session.UserId,
+		"Kind":        bson.M{"$in": []string{kind, db.LegacySessionKind}},
+		"CreatedTime": bson.M{"$gte": now.Add(-expiry.absolute)},
+		"UpdatedTime": bson.M{"$gte": now.Add(-expiry.idle)},
+	}, bson.M{"Kind": kind, "UpdatedTime": now})
+}
+
+func (this *SessionService) SetUserId(token, userID string) bool {
+	return db.BindUserSession(storedSessionKey(token), userID, db.APISessionKind, "")
+}
+
+// RotateWebSession persists the new identity and removes the old row together.
+func (this *SessionService) RotateWebSession(oldID, userID string) (string, bool) {
+	newID, err := NewAPIToken()
+	if err != nil || !db.BindUserSession(storedSessionKey(newID), userID, db.WebSessionKind, storedSessionKey(oldID)) {
+		return "", false
+	}
+	return newID, true
+}
+
+func StartSessionCleanup() {
+	ctx, stop := context.WithCancel(context.Background())
+	revel.OnAppStop(stop)
+	go func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			job, cancel := context.WithTimeout(ctx, time.Minute)
+			err := cleanupSessions(job, time.Now())
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				revel.AppLog.Warn("Session cleanup failed")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func cleanupSessions(ctx context.Context, now time.Time) error {
+	web, api := webSessionExpiry(), apiSessionExpiry()
+	// Old authenticated rows share a hash format. Preserve them through
+	// the larger limits until their first successful use identifies the kind.
+	legacy := sessionExpiry{max(web.idle, api.idle), max(web.absolute, api.absolute)}
+	for _, item := range []struct {
+		kind string
+		sessionExpiry
+	}{
+		{db.AnonymousSessionKind, sessionExpiry{time.Hour, web.absolute}},
+		{db.WebSessionKind, web},
+		{db.APISessionKind, api},
+		{db.LegacySessionKind, legacy},
+	} {
+		if err := db.DeleteExpiredSessions(ctx, item.kind, now.Add(-item.idle), now.Add(-item.absolute), now.Add(-time.Hour)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

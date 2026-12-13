@@ -16,7 +16,6 @@ var notebookService *service.NotebookService
 var noteContentHistoryService *service.NoteContentHistoryService
 var authService *service.AuthService
 var shareService *service.ShareService
-var blogService *service.BlogService
 var tagService *service.TagService
 var pwdService *service.PwdService
 var tokenService *service.TokenService
@@ -107,7 +106,6 @@ func InitService() {
 	shareService = service.ShareS
 	userService = service.UserS
 	tagService = service.TagS
-	blogService = service.BlogS
 	tokenService = service.TokenS
 	noteImageService = service.NoteImageS
 	fileService = service.FileS

@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"errors"
+	"github.com/gemsnote/gemsnote/app/service"
 	"github.com/revel/revel"
 	//	"encoding/json"
 	//	"gopkg.in/mgo.v2/bson"
@@ -72,7 +74,14 @@ func (c User) UpdateTheme(theme string) revel.Result {
 // 重新发送激活邮件
 func (c User) ReSendActiveEmail() revel.Result {
 	re := info.NewRe()
-	re.Ok = emailService.RegisterSendActiveEmail(c.GetUserInfo(), c.GetEmail())
+	_, err := emailService.QueueVerification(c.GetUserInfo(), c.GetEmail(), info.TokenActiveEmail, MailClientIP(c.Controller), c.Request.Header.Get("Accept-Language"))
+	re.Ok = err == nil
+	if err != nil {
+		re.Msg = err.Error()
+		if errors.Is(err, service.ErrMailDailyLimit) {
+			c.Response.Status = 429
+		}
+	}
 	return c.RenderJSON(re)
 }
 
@@ -124,8 +133,6 @@ func (c User) UpdateColumnWidth(notebookWidth, noteListWidth, mdEditorWidth int)
 		c.UpdateSession("NotebookWidth", strconv.Itoa(notebookWidth))
 		c.UpdateSession("NoteListWidth", strconv.Itoa(noteListWidth))
 		c.UpdateSession("MdEditorWidth", strconv.Itoa(mdEditorWidth))
-
-		LogJ(c.Session)
 	}
 	return c.RenderJSON(re)
 }

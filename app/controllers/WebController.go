@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,15 +121,15 @@ func (c Web) Notes(notebookId, key, tag, sort string, trash bool) revel.Result {
 	asc := c.Params.Values.Get("isAsc") == "true"
 	starred := c.Params.Form.Get("starred") == "true"
 	if trash {
-		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, true, c.GetPage(), size, sort, asc, false)
+		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, true, c.GetPage(), size, sort, asc)
 	} else if starred {
 		_, notes = noteService.ListStarNotes(c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else if key != "" {
-		_, notes = noteService.SearchNote(key, c.GetUserId(), c.GetPage(), size, sort, asc, false)
+		_, notes = noteService.SearchNote(key, c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else if tag != "" {
 		_, notes = noteService.SearchNoteByTags([]string{tag}, c.GetUserId(), c.GetPage(), size, sort, asc)
 	} else {
-		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, trash, c.GetPage(), size, sort, asc, false)
+		_, notes = noteService.ListNotes(c.GetUserId(), notebookId, trash, c.GetPage(), size, sort, asc)
 	}
 	return c.RenderJSON(notes)
 }
@@ -275,8 +276,11 @@ func (c Web) EmailChange(email, pwd string, current bool) revel.Result {
 		}
 		kind = info.TokenUpdateEmail
 	}
-	id, err := emailService.QueueVerification(user, email, kind, c.Request.Header.Get("Accept-Language"))
+	id, err := emailService.QueueVerification(user, email, kind, MailClientIP(c.Controller), c.Request.Header.Get("Accept-Language"))
 	if err != nil {
+		if errors.Is(err, service.ErrMailDailyLimit) {
+			c.Response.Status = 429
+		}
 		return c.RenderJSON(info.Re{Ok: false, Msg: err.Error()})
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "TaskId": id, "State": "queued", "PendingEmail": userService.PendingEmail(user)})
@@ -394,7 +398,7 @@ func (c Web) AdminRegister(email, username string) revel.Result {
 	if created.UserId == "" {
 		return c.RenderJSON(info.Re{Ok: false, Msg: msg})
 	}
-	taskID, err := emailService.QueueVerification(created, created.Email, info.TokenActiveEmail, c.Request.Header.Get("Accept-Language"))
+	taskID, err := emailService.QueueVerification(created, created.Email, info.TokenActiveEmail, MailClientIP(c.Controller), c.Request.Header.Get("Accept-Language"))
 	mailError := ""
 	if err != nil {
 		mailError = err.Error()

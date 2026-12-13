@@ -90,11 +90,11 @@ func TestNotebookTrashHierarchyPostgres(t *testing.T) {
 	if len(books) != 1 || books[0].NotebookId != root || len(books[0].Subs) != 1 || books[0].NumberNotes != 1 {
 		t.Fatal("trash tree incomplete", books)
 	}
-	_, notes := service.NoteS.ListNotes(u.Hex(), "", true, 1, 20, "Title", true, false)
+	_, notes := service.NoteS.ListNotes(u.Hex(), "", true, 1, 20, "Title", true)
 	if len(notes) != 1 || notes[0].NoteId != loose {
 		t.Fatal("grouped notes split into loose trash", notes)
 	}
-	_, notes = service.NoteS.ListNotes(u.Hex(), child.Hex(), true, 1, 20, "Title", true, false)
+	_, notes = service.NoteS.ListNotes(u.Hex(), child.Hex(), true, 1, 20, "Title", true)
 	if len(notes) != 1 || notes[0].NotebookId != child {
 		t.Fatal("folder content missing")
 	}

@@ -30,7 +30,7 @@ type ApiNote struct {
 	IsMarkdown         bool
 	BlockExternalMedia bool `json:"-" db:"-" bson:"-"`
 	//	FromUserId string // 为共享而新建
-	IsBlog      bool // 是否是blog, 更新note不需要修改, 添加note时才有可能用到, 此时需要判断notebook是否设为Blog
+	IsBlog      bool // Retained for compatibility with older clients.
 	IsStar      bool // 星标笔记；旧客户端不传时服务端保持原值
 	IsPrivate   bool
 	IsTrash     bool
@@ -106,7 +106,7 @@ type ApiNotebook struct {
 	NumberNotes      int           `json:"NumberNotes,omitempty"`      // 笔记数（API2）
 	IsPrivate        bool          `IsPrivate`
 	UrlTitle         string        `UrlTitle`         // Url标题 2014/11.11加
-	IsBlog           bool          `IsBlog,omitempty` // 是否是Blog 2013/12/29 新加
+	IsBlog           bool          `IsBlog,omitempty` // Retired publishing flag.
 	CreatedTime      time.Time     `CreatedTime,omitempty`
 	UpdatedTime      time.Time     `UpdatedTime,omitempty`
 	Usn              int           `Usn` // UpdateSequenceNum

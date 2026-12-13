@@ -28,6 +28,7 @@ var BuiltinOrigins = []string{
 type OutboundPolicy struct {
 	Origins        []string
 	PrivateOrigins []string
+	AllowHTTP      bool
 	// AllowFakeIP permits the proxy's benchmark-range DNS answers for public
 	// HTTPS origins. Keep disabled unless a trusted local TUN proxy is in use.
 	AllowFakeIP bool
@@ -72,7 +73,7 @@ func (p OutboundPolicy) Validate(raw string) (*url.URL, bool, error) {
 		return nil, false, err
 	}
 	private := containsOrigin(p.PrivateOrigins, key)
-	if !private && (!containsOrigin(p.Origins, key) && !containsOrigin(BuiltinOrigins, key) || u.Scheme != "https") {
+	if !private && (!containsOrigin(p.Origins, key) && !containsOrigin(BuiltinOrigins, key) || (u.Scheme != "https" && !p.AllowHTTP)) {
 		return nil, false, ErrEndpoint
 	}
 	return u, private, nil
@@ -83,8 +84,11 @@ func publicAddress(ip netip.Addr) bool {
 	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return false
 	}
-	// Shared address space and special-use ranges are not model endpoints.
-	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
+	if ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
+		return false
+	}
+	// Shared address space and special-use ranges are not public endpoints.
+	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
 		if netip.MustParsePrefix(cidr).Contains(ip) {
 			return false
 		}

@@ -16,7 +16,18 @@
 
 Docker 构建不需要本地 `app.conf`，该路径不进入构建上下文；Dockerfile 会从默认模板生成容器内的实际配置。Release 打包同样从模板生成普通的 `app.conf`，避免 Windows 解压后的符号链接兼容问题。实际部署时修改密码、密钥和站点地址；模板与 Docker 副本需同步维护公共设置。
 
-MCP 默认启用，复用现有 AI 加密主密钥及 Redis。服务地址由管理员在网页中直接配置，支持 HTTP/HTTPS，使用系统 DNS 和代理设置，不另设地址白名单或 DNS/IP 过滤。具体步骤、公共／个人凭据流程和限制见 [MCP 配置与接口](development/MCP.md)。
+MCP 默认启用，复用现有 AI 加密主密钥及 Redis。服务地址由管理员在网页中配置，支持 HTTP/HTTPS。默认只连接公网地址。如需接入受信任的私网服务，可在服务端设置 `mcp.allow.private=true`。具体步骤、公共／个人凭据流程和限制见 [MCP 配置与接口](development/MCP.md)。
+
+## 邮件发送额度
+
+在 `conf/app.conf` 设置每日额度。Docker Compose 使用对应的挂载配置文件，修改后重启服务端。
+
+```ini
+mail.limit.daily_per_ip=3
+mail.limit.daily_global=20
+```
+
+忘记密码、验证当前邮箱、变更邮箱、管理员邀请和重发验证邮件，以及旧管理接口的批量发信都共享这些额度。每名收件人占用一个额度，UTC 零点重置。额度在创建邮件任务前扣除，已扣除的额度在投递失败时仍计入当日额度。将任一额度设为 `0` 会禁止该范围内的发信。各服务端实例应共用同一邮件 Redis。通过反向代理部署时，仅当代理覆盖客户端提供的 `X-Forwarded-For` 且应用只能经受信代理访问时，才启用 `login.trust.forwarded`，以按原始 IP 计数。
 
 ## 部署前准备
 
@@ -25,6 +36,14 @@ MCP 默认启用，复用现有 AI 加密主密钥及 Redis。服务地址由管
 3. 确保运行账号对 `files/` 有读写权限。
 
 Gemsnote 在 PostgreSQL 的 `gemsnote_schema_migrations` 表记录数据库迁移版本。
+
+当前版本已移除旧博客。旧博客链接返回 HTTP 410，已发布过的笔记仍可在笔记工作区打开。升级会保留数据库中的历史博客记录。
+
+从仍存有 MD5 口令摘要的版本升级后，遗留账号首次成功登录时会自动改存 bcrypt 摘要。运维可用下列查询统计待迁移账号。若旧密码超过 bcrypt 支持的 72 字节，可通过「忘记密码」设置新密码。
+
+```sql
+SELECT count(*) FROM users WHERE pwd ~ '^[0-9A-Fa-f]{32}$';
+```
 
 ## 一、使用 Release 包部署
 

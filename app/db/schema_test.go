@@ -19,11 +19,10 @@ func TestPostgresSchemaMatchesPersistedModels(t *testing.T) {
 		"note_contents": info.NoteContent{}, "note_content_histories": info.NoteContentHistory{},
 		"share_notebooks": info.ShareNotebook{}, "share_notes": info.ShareNote{}, "has_share_notes": info.HasShareNote{},
 		"groups": info.Group{}, "group_users": info.GroupUser{}, "tags": info.Tag{}, "note_tags": info.NoteTag{},
-		"tag_count": info.TagCount{}, "blogs": info.BlogStat{}, "user_blogs": info.UserBlog{},
-		"blog_singles": info.BlogSingle{}, "blog_likes": info.BlogLike{}, "blog_comments": info.BlogComment{},
-		"reports": info.Report{}, "albums": info.Album{}, "files": info.File{}, "attachs": info.Attach{},
+		"tag_count": info.TagCount{},
+		"reports":   info.Report{}, "albums": info.Album{}, "files": info.File{}, "attachs": info.Attach{},
 		"note_images": info.NoteImage{}, "configs": info.Config{}, "sessions": info.Session{},
-		"tokens": info.Token{}, "email_logs": info.EmailLog{}, "suggestions": info.Suggestion{}, "themes": info.Theme{},
+		"tokens": info.Token{}, "email_logs": info.EmailLog{}, "suggestions": info.Suggestion{},
 	}
 	for table, model := range specs {
 		tablePattern := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS ` + regexp.QuoteMeta(table) + `\s*\((.*?)\);`)

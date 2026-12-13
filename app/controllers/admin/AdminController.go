@@ -19,7 +19,6 @@ func (c Admin) Index() revel.Result {
 
 	c.ViewArgs["countUser"] = userService.CountUser()
 	c.ViewArgs["countNote"] = noteService.CountNote("")
-	c.ViewArgs["countBlog"] = noteService.CountBlog("")
 
 	return c.RenderTemplate("admin/index.html")
 }

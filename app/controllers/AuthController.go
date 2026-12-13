@@ -56,7 +56,6 @@ func (c Auth) doLogin(email, pwd string) revel.Result {
 			return c.RenderJSON(info.Re{Ok: false, Msg: c.Message("sessionCreationFailed")})
 		}
 		service.LoginAttempts.Success(email, clientIP)
-		sessionService.ClearLoginTimes(sessionId)
 		return c.RenderJSON(info.Re{Ok: true})
 	}
 
@@ -73,7 +72,7 @@ func (c Auth) DoLogin(email, pwd string, captcha string) revel.Result {
 	}
 
 	// > 5次需要验证码, 直到登录成功
-	if sessionService.LoginTimesIsOver(sessionId) && sessionService.GetCaptcha(sessionId) != captcha {
+	if sessionService.LoginTimesIsOver(sessionId) && (captcha == "" || sessionService.GetCaptcha(sessionId) != captcha) {
 		msg = "captchaError"
 	} else {
 		userInfo, err := authService.Login(email, pwd)
@@ -90,7 +89,6 @@ func (c Auth) DoLogin(email, pwd string, captcha string) revel.Result {
 				return c.RenderJSON(info.Re{Ok: false, Msg: c.Message("sessionCreationFailed")})
 			}
 			service.LoginAttempts.Success(email, clientIP)
-			sessionService.ClearLoginTimes(sessionId)
 			return c.RenderJSON(info.Re{Ok: true})
 		}
 	}
@@ -115,7 +113,11 @@ func (c Auth) FindPassword() revel.Result {
 	return c.RenderTemplate("home/find_password.html")
 }
 func (c Auth) DoFindPassword(email string) revel.Result {
-	pwdService.FindPwd(email)
+	if c.Request.Method != "POST" {
+		c.Response.Status = 405
+		return c.RenderJSON(info.Re{Ok: false, Msg: "methodNotAllowed"})
+	}
+	pwdService.FindPwd(email, MailClientIP(c.Controller))
 	re := info.NewRe()
 	re.Ok = true
 	return c.RenderJSON(re)

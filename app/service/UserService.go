@@ -34,7 +34,7 @@ func (this *UserService) GetUsn(userId string) int {
 }
 
 // 添加用户
-func (this *UserService) AddUser(user info.User) bool {
+func (this *UserService) AddUser(user info.User, clientIP string) bool {
 	if user.UserId == "" {
 		user.UserId = bson.NewObjectId()
 	}
@@ -50,11 +50,7 @@ func (this *UserService) AddUser(user info.User) bool {
 	}
 	if user.Email != "" && user.Pwd != "" {
 		// 发送验证邮箱
-		go func() {
-			emailService.RegisterSendActiveEmail(user, user.Email)
-			// 发送给我 life@gemsnote.com
-			// emailService.SendEmail("life@gemsnote.com", "新增用户", "{header}用户名"+user.Email+"{footer}")
-		}()
+		go emailService.QueueVerification(user, user.Email, info.TokenActiveEmail, clientIP, "")
 	}
 
 	return true
@@ -112,7 +108,7 @@ func (this *UserService) GetUserInfoByAny(idEmailUsername string) info.User {
 func (this *UserService) setUserLogo(user *info.User) {
 	// Logo路径问题, 有些有http: 有些没有
 	if user.Logo == "" {
-		user.Logo = "images/blog/default_avatar.png"
+		user.Logo = "images/default_avatar.png"
 	}
 	if user.Logo != "" && !strings.HasPrefix(user.Logo, "http") {
 		user.Logo = strings.Trim(user.Logo, "/")
@@ -183,77 +179,6 @@ func (this *UserService) MapUserInfoByUserIds(userIds []bson.ObjectId) map[bson.
 		userMap[user.UserId] = user
 	}
 	return userMap
-}
-
-// 用户信息和博客设置信息
-func (this *UserService) MapUserInfoAndBlogInfosByUserIds(userIds []bson.ObjectId) map[bson.ObjectId]info.User {
-	return this.MapUserInfoByUserIds(userIds)
-}
-
-// 返回info.UserAndBlog
-func (this *UserService) MapUserAndBlogByUserIds(userIds []bson.ObjectId) map[string]info.UserAndBlog {
-	users := []info.User{}
-	db.ListByQ(db.Users, bson.M{"_id": bson.M{"$in": userIds}}, &users)
-
-	userBlogs := []info.UserBlog{}
-	db.ListByQ(db.UserBlogs, bson.M{"_id": bson.M{"$in": userIds}}, &userBlogs)
-
-	userBlogMap := make(map[bson.ObjectId]info.UserBlog, len(userBlogs))
-	for _, user := range userBlogs {
-		userBlogMap[user.UserId] = user
-	}
-
-	userAndBlogMap := make(map[string]info.UserAndBlog, len(users))
-
-	for _, user := range users {
-		this.setUserLogo(&user)
-
-		userBlog, ok := userBlogMap[user.UserId]
-		if !ok {
-			continue
-		}
-
-		userAndBlogMap[user.UserId.Hex()] = info.UserAndBlog{
-			UserId:    user.UserId,
-			Username:  user.Username,
-			Email:     user.Email,
-			Logo:      user.Logo,
-			BlogTitle: userBlog.Title,
-			BlogLogo:  userBlog.Logo,
-			BlogUrl:   blogService.GetUserBlogUrl(&userBlog, user.Username),
-		}
-	}
-	return userAndBlogMap
-}
-
-// 得到用户信息+博客主页
-func (this *UserService) GetUserAndBlogUrl(userId string) info.UserAndBlogUrl {
-	user := this.GetUserInfo(userId)
-	userBlog := blogService.GetUserBlog(userId)
-
-	blogUrls := blogService.GetBlogUrls(&userBlog, &user)
-
-	return info.UserAndBlogUrl{
-		User:    user,
-		BlogUrl: blogUrls.IndexUrl,
-		PostUrl: blogUrls.PostUrl,
-	}
-}
-
-// 得到userAndBlog公开信息
-func (this *UserService) GetUserAndBlog(userId string) info.UserAndBlog {
-	user := this.GetUserInfo(userId)
-	userBlog := blogService.GetUserBlog(userId)
-	return info.UserAndBlog{
-		UserId:    user.UserId,
-		Username:  user.Username,
-		Email:     user.Email,
-		Logo:      user.Logo,
-		BlogTitle: userBlog.Title,
-		BlogLogo:  userBlog.Logo,
-		BlogUrl:   blogService.GetUserBlogUrl(&userBlog, user.Username),
-		BlogUrls:  blogService.GetBlogUrls(&userBlog, &user),
-	}
 }
 
 // 通过ids得到users, 按id的顺序组织users
@@ -341,21 +266,19 @@ func (this *UserService) UpdatePwd(userId, oldPwd, pwd string) (bool, string) {
 	return ok, ""
 }
 
-// UpgradePwdHash rewrites a legacy MD5 password as bcrypt after a successful
-// login. The old hash stays in the query so a concurrent password change wins.
-func (this *UserService) UpgradePwdHash(userId, rawPwd string) bool {
-	if !bson.IsObjectIdHex(userId) || rawPwd == "" {
-		return false
+// The legacy hash stays in the predicate so a concurrent password change
+// wins. Concurrent logins can both succeed once one stores the bcrypt hash.
+func (this *UserService) upgradePwdHash(user info.User, rawPwd string) (string, bool) {
+	hash := GenPwd(rawPwd)
+	if hash == "" {
+		return "", false
 	}
-	user := this.GetUser(userId)
-	if user.UserId == "" || !NeedsRehash(user.Pwd) || !ComparePwd(rawPwd, user.Pwd) {
-		return false
+	query := bson.M{"_id": user.UserId, "Pwd": user.Pwd}
+	if db.UpdateByQMap(db.Users, query, bson.M{"Pwd": hash}) {
+		return hash, true
 	}
-	passwd := GenPwd(rawPwd)
-	if passwd == "" {
-		return false
-	}
-	return db.UpdateByQMap(db.Users, bson.M{"_id": bson.ObjectIdHex(userId), "Pwd": user.Pwd}, bson.M{"Pwd": passwd})
+	current := this.GetUser(user.UserId.Hex())
+	return current.Pwd, current.Available() && !NeedsRehash(current.Pwd) && CompareHash([]byte(current.Pwd), rawPwd)
 }
 
 // 管理员重置密码

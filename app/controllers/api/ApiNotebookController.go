@@ -47,7 +47,6 @@ func (c ApiNotebook) fixNotebook(notebook *info.Notebook) info.ApiNotebook {
 		NumberNotes:      numberNotes,
 		IsPrivate:        notebook.IsPrivate,
 		UrlTitle:         notebook.UrlTitle,
-		IsBlog:           notebook.IsBlog,
 		CreatedTime:      notebook.CreatedTime,
 		UpdatedTime:      notebook.UpdatedTime,
 		Usn:              notebook.Usn,

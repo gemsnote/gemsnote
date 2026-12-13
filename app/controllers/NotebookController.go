@@ -113,7 +113,3 @@ func (c Notebook) DragNotebooks(data string) revel.Result {
 }
 
 // 设置notebook <-> blog
-func (c Notebook) SetNotebook2Blog(notebookId string, isBlog bool) revel.Result {
-	re := notebookService.ToBlog(c.GetUserId(), notebookId, isBlog)
-	return c.RenderJSON(re)
-}

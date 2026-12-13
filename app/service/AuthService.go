@@ -1,38 +1,48 @@
 package service
 
 import (
-	"gopkg.in/mgo.v2/bson"
-	//	"github.com/gemsnote/gemsnote/app/db"
-	"github.com/gemsnote/gemsnote/app/info"
-	//	"github.com/revel/revel"
 	"errors"
-	. "github.com/gemsnote/gemsnote/app/lea"
 	"strconv"
 	"strings"
+
+	"github.com/gemsnote/gemsnote/app/info"
+	. "github.com/gemsnote/gemsnote/app/lea"
+	"golang.org/x/crypto/bcrypt"
+	"gopkg.in/mgo.v2/bson"
 )
 
 // 登录与权限 Login & Register
 
 var ErrUserDisabled = errors.New("userDisabled")
+var errWrongCredentials = errors.New("wrong username or password")
 
 type AuthService struct {
 }
 
-// 使用bcrypt认证或者Md5认证
-// Use bcrypt (Md5 depreciated)
+// This public dummy hash uses the same work factor as newly stored passwords.
+const dummyLoginHash = "$2a$12$abcdefghijklmnopqrstuu2c6YML9F8Dp7eE5p5IeDPZaDOV09s0W"
+
 func (this *AuthService) Login(emailOrUsername, pwd string) (info.User, error) {
 	emailOrUsername = strings.Trim(emailOrUsername, " ")
-	//	pwd = strings.Trim(pwd, " ")
 	userInfo := userService.GetUserInfoByName(emailOrUsername)
-	if userInfo.UserId == "" || userInfo.Pwd == "" || !ComparePwd(pwd, userInfo.Pwd) {
-		return userInfo, errors.New("wrong username or password")
+	stored := userInfo.Pwd
+	_, bcryptErr := bcrypt.Cost([]byte(stored))
+	if userInfo.UserId == "" || bcryptErr != nil {
+		CompareHash([]byte(dummyLoginHash), pwd)
+	}
+	if userInfo.UserId == "" || !ComparePwd(pwd, stored) {
+		return userInfo, errWrongCredentials
 	}
 	if !userInfo.Available() {
 		return userInfo, ErrUserDisabled
 	}
-	// Opportunistically upgrade unsalted MD5 hashes at the only moment the
-	// plaintext is available.
-	userService.UpgradePwdHash(userInfo.UserId.Hex(), pwd)
+	if NeedsRehash(stored) {
+		hash, ok := userService.upgradePwdHash(userInfo, pwd)
+		if !ok {
+			return userInfo, errWrongCredentials
+		}
+		userInfo.Pwd = hash
+	}
 	return userInfo, nil
 }
 
@@ -47,10 +57,6 @@ func (this *AuthService) Login(emailOrUsername, pwd string) (info.User, error) {
 // 1. 添加用户
 // 2. 将gemsnote共享给我
 // [ok]
-func (this *AuthService) CreateUser(email, pwd string) (bool, string) {
-	return this.createUser(email, pwd, "")
-}
-
 // CreateInvitedUser stores no usable password. The owner sets one after email verification.
 func (this *AuthService) CreateInvitedUser(email, username string) (info.User, string) {
 	username = strings.TrimSpace(username)
@@ -65,19 +71,15 @@ func (this *AuthService) CreateInvitedUser(email, username string) (info.User, s
 		return info.User{}, "emailAlreadyRegistered"
 	}
 	user := info.User{UserId: bson.NewObjectId(), Email: email, Username: strings.ToLower(username), UsernameRaw: username}
-	if ok, msg := this.register(user); !ok {
+	if ok, msg := this.register(user, ""); !ok {
 		return info.User{}, msg
 	}
 	return user, ""
 }
 
-func (this *AuthService) createUser(email, pwd, username string) (bool, string) {
+func (this *AuthService) CreateUser(email, pwd, clientIP string) (bool, string) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	usernameRaw := username
-	username = strings.ToLower(username)
-	if username == "" {
-		username = email
-	}
+	username := email
 	if userService.IsExistsUserByUsername(username) {
 		return false, "usernameIsExisted"
 	}
@@ -89,12 +91,12 @@ func (this *AuthService) createUser(email, pwd, username string) (bool, string) 
 	if passwd == "" {
 		return false, "GenerateHash error"
 	}
-	user := info.User{UserId: bson.NewObjectId(), Email: email, Username: username, UsernameRaw: usernameRaw, Pwd: passwd}
-	return this.register(user)
+	user := info.User{UserId: bson.NewObjectId(), Email: email, Username: username, Pwd: passwd}
+	return this.register(user, clientIP)
 }
 
-func (this *AuthService) register(user info.User) (bool, string) {
-	if !userService.AddUser(user) {
+func (this *AuthService) register(user info.User, clientIP string) (bool, string) {
+	if !userService.AddUser(user, clientIP) {
 		return false, "createUserFailed"
 	}
 	// 添加笔记本, 生活, 学习, 工作
@@ -131,12 +133,7 @@ func (this *AuthService) register(user info.User) (bool, string) {
 
 		// 复制笔记
 		for _, noteId := range registerCopyNoteIds {
-			note := noteService.CopySharedNote(noteId, title2Id["life"].Hex(), registerSharedUserId, user.UserId.Hex())
-			//				Log(noteId)
-			//				Log("Copy")
-			//				LogJ(note)
-			noteUpdate := bson.M{"IsBlog": false} // 不要是博客
-			noteService.UpdateNote(user.UserId.Hex(), note.NoteId.Hex(), noteUpdate, -1)
+			noteService.CopySharedNote(noteId, title2Id["life"].Hex(), registerSharedUserId, user.UserId.Hex())
 		}
 	}
 

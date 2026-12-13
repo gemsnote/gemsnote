@@ -4,14 +4,12 @@ import (
 	"fmt"
 	"github.com/gemsnote/gemsnote/app/db"
 	"github.com/gemsnote/gemsnote/app/info"
-	. "github.com/gemsnote/gemsnote/app/lea"
 	appversion "github.com/gemsnote/gemsnote/app/version"
 	"github.com/revel/revel"
 	"gopkg.in/mgo.v2/bson"
 	"os"
 
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -449,109 +447,12 @@ func (this *ConfigService) GetBackup(createdTime string) (map[string]string, boo
 	return backup, true
 }
 
-// --------------
-// sub domain
-var defaultDomain string
-var schema = "http://"
-var port string
-
-func init() {
-	revel.OnAppStart(func() {
-		/*
-			不用配置的, 因为最终通过命令可以改, 而且有的使用nginx代理
-			port  = strconv.Itoa(revel.HttpPort)
-			if port != "80" {
-				port = ":" + port
-			} else {
-				port = "";
-			}
-		*/
-
-		siteUrl, _ := revel.Config.String("site.url") // 已包含:9000, http, 去掉成 gemsnote.com
-		if strings.HasPrefix(siteUrl, "http://") {
-			defaultDomain = siteUrl[len("http://"):]
-		} else if strings.HasPrefix(siteUrl, "https://") {
-			defaultDomain = siteUrl[len("https://"):]
-			schema = "https://"
-		}
-
-		// port localhost:9000
-		ports := strings.Split(defaultDomain, ":")
-		if len(ports) == 2 {
-			port = ports[1]
-		}
-		if port == "80" {
-			port = ""
-		} else {
-			port = ":" + port
-		}
-	})
-}
-
-func (this *ConfigService) GetSchema() string {
-	return schema
-}
-
-// 默认
-func (this *ConfigService) GetDefaultDomain() string {
-	return defaultDomain
-}
-
 // note
 func (this *ConfigService) GetNoteDomain() string {
 	return "/note"
 }
 func (this *ConfigService) GetNoteUrl() string {
 	return this.GetNoteDomain()
-}
-
-// blog
-func (this *ConfigService) GetBlogDomain() string {
-	return "/blog"
-}
-func (this *ConfigService) GetBlogUrl() string {
-	return this.GetBlogDomain()
-}
-
-// lea
-func (this *ConfigService) GetLeaDomain() string {
-	return "/lea"
-}
-func (this *ConfigService) GetLeaUrl() string {
-	return schema + this.GetLeaDomain()
-}
-
-func (this *ConfigService) GetUserUrl(domain string) string {
-	return schema + domain + port
-}
-func (this *ConfigService) GetUserSubUrl(subDomain string) string {
-	return schema + subDomain + "." + this.GetDefaultDomain()
-}
-
-// 是否允许自定义域名
-func (this *ConfigService) AllowCustomDomain() bool {
-	return configService.GetGlobalStringConfig("allowCustomDomain") != ""
-}
-
-// 是否是好的自定义域名
-func (this *ConfigService) IsGoodCustomDomain(domain string) bool {
-	blacks := this.GetGlobalArrayConfig("blackCustomDomains")
-	for _, black := range blacks {
-		if strings.Contains(domain, black) {
-			return false
-		}
-	}
-	return true
-}
-func (this *ConfigService) IsGoodSubDomain(domain string) bool {
-	blacks := this.GetGlobalArrayConfig("blackSubDomains")
-	LogJ(blacks)
-	for _, black := range blacks {
-		if domain == black {
-			return false
-		}
-	}
-	return true
 }
 
 // 上传大小
@@ -569,10 +470,9 @@ func (this *ConfigService) GetInt32(key string) int32 {
 }
 func (this *ConfigService) GetUploadSizeLimit() map[string]float64 {
 	return map[string]float64{
-		"uploadImageSize":    this.GetUploadSize("uploadImageSize"),
-		"uploadBlogLogoSize": this.GetUploadSize("uploadBlogLogoSize"),
-		"uploadAttachSize":   this.GetUploadSize("uploadAttachSize"),
-		"uploadAvatarSize":   this.GetUploadSize("uploadAvatarSize"),
+		"uploadImageSize":  this.GetUploadSize("uploadImageSize"),
+		"uploadAttachSize": this.GetUploadSize("uploadAttachSize"),
+		"uploadAvatarSize": this.GetUploadSize("uploadAvatarSize"),
 	}
 }
 
@@ -585,11 +485,6 @@ func (this *ConfigService) GetGlobalConfigForUser() map[string]interface{} {
 		config[k] = v
 	}
 	return config
-}
-
-// 主页是否是管理员的博客页
-func (this *ConfigService) HomePageIsAdminsBlog() bool {
-	return this.GetGlobalStringConfig("homePage") == ""
 }
 
 func (this *ConfigService) GetVersion() string {

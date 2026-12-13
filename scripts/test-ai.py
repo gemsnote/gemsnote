@@ -453,6 +453,8 @@ def main():
             configuration = re.sub(r"(?m)^http.addr=.*$", "http.addr=127.0.0.1", configuration)
             configuration = re.sub(r"(?m)^log\.(trace|info|warn|error)\.output\s*=.*$", r"log.\1.output=stderr", configuration)
             configuration += "\nresults.compressed=true\nlog.debug.output=off\napi2.allow.query.token=true\n"
+            if mcp_fixture:
+                configuration = re.sub(r"(?m)^mcp.allow.private=.*$", "mcp.allow.private=true", configuration)
             (app / "conf/app.conf").write_text(configuration)
             with socket.socket() as available:
                 available.bind(("127.0.0.1", 0))

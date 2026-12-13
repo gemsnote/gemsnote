@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"github.com/gemsnote/gemsnote/app/controllers"
 	"github.com/gemsnote/gemsnote/app/info"
 	. "github.com/gemsnote/gemsnote/app/lea"
+	"github.com/gemsnote/gemsnote/app/service"
 	"github.com/revel/revel"
 	"strconv"
 	"strings"
@@ -20,22 +22,6 @@ func (c AdminEmail) Email() revel.Result {
 }
 
 // blog标签设置
-func (c AdminEmail) Blog() revel.Result {
-	recommendTags := configService.GetGlobalArrayConfig("recommendTags")
-	newTags := configService.GetGlobalArrayConfig("newTags")
-	c.ViewArgs["recommendTags"] = strings.Join(recommendTags, ",")
-	c.ViewArgs["newTags"] = strings.Join(newTags, ",")
-	return c.RenderTemplate("admin/setting/blog.html")
-}
-func (c AdminEmail) DoBlogTag(recommendTags, newTags string) revel.Result {
-	re := info.NewRe()
-
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "recommendTags", strings.Split(recommendTags, ","))
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "newTags", strings.Split(newTags, ","))
-
-	return c.RenderJSON(re)
-}
-
 // ToImage
 // 长微博的bin路径phantomJs
 func (c AdminEmail) ToImage() revel.Result {
@@ -70,8 +56,6 @@ func (c AdminEmail) Template() revel.Result {
 		"emailTemplateUpdateEmail",
 		"emailTemplateInviteSubject",
 		"emailTemplateInvite",
-		"emailTemplateCommentSubject",
-		"emailTemplateComment",
 	}
 
 	userId := c.GetUserId()
@@ -113,7 +97,10 @@ func (c AdminEmail) SendEmailToEmails(sendEmails, latestEmailSubject, latestEmai
 	sendEmails = strings.Replace(sendEmails, "\r", "", -1)
 	emails := strings.Split(sendEmails, "\n")
 
-	re.Ok, re.Msg = emailService.SendEmailToEmails(emails, latestEmailSubject, latestEmailBody)
+	re.Ok, re.Msg = emailService.SendEmailToEmails(emails, latestEmailSubject, latestEmailBody, controllers.MailClientIP(c.Controller))
+	if re.Msg == service.ErrMailDailyLimit.Error() {
+		c.Response.Status = 429
+	}
 	return c.RenderJSON(re)
 }
 
@@ -140,7 +127,10 @@ func (c AdminEmail) SendToUsers2(emails, latestEmailSubject, latestEmailBody str
 	users := userService.ListUserInfosByEmails(emailsArr)
 	LogJ(emailsArr)
 
-	re.Ok, re.Msg = emailService.SendEmailToUsers(users, latestEmailSubject, latestEmailBody)
+	re.Ok, re.Msg = emailService.SendEmailToUsers(users, latestEmailSubject, latestEmailBody, controllers.MailClientIP(c.Controller))
+	if re.Msg == service.ErrMailDailyLimit.Error() {
+		c.Response.Status = 429
+	}
 
 	return c.RenderJSON(re)
 }
@@ -181,7 +171,10 @@ func (c AdminEmail) SendToUsers(userFilterEmail, userFilterWhiteList, userFilter
 		return c.RenderJSON(re)
 	}
 
-	re.Ok, re.Msg = emailService.SendEmailToUsers(users, latestEmailSubject, latestEmailBody)
+	re.Ok, re.Msg = emailService.SendEmailToUsers(users, latestEmailSubject, latestEmailBody, controllers.MailClientIP(c.Controller))
+	if re.Msg == service.ErrMailDailyLimit.Error() {
+		c.Response.Status = 429
+	}
 	if !re.Ok {
 		return c.RenderJSON(re)
 	}

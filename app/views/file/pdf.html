@@ -39,29 +39,21 @@ table tr:nth-child(2n) {
 <body>
 <div id="content">
 	<h1 class="title tex2jax_ignore">
-		{{if .blog.Title}}
-			{{.blog.Title}}
+		{{if .note.Title}}
+			{{.note.Title}}
 		{{else}}
 			Untitled
 		{{end}}
 	</h1>
 	<div class="created-time">
-	<!--
-		{{ if .userBlog.Logo}}
-			<img src="{{.userBlog.Logo}}" id="logo">
-		{{else}}
-			<img src="/images/blog/default_avatar.png" id="logo">
-		{{end}}
-		{{.userInfo.Username}}
-	-->
-		{{if .blog.Tags}}
-			<img src="/images/blog/tag.png" id="tag">
-			{{blogTagsForExport $ .blog.Tags}}
+		{{if .note.Tags}}
+			<img src="/images/note-tag.png" id="tag">
+			{{noteTagsForExport .note.Tags}}
 		{{end}}
 	</div>
 	
 	<div class="desc">
-		{{if .blog.IsMarkdown }}
+		{{if .note.IsMarkdown }}
 			<div id="markdownContent" style="display: none">
 				<!-- 用textarea装html, 防止得到的值失真 -->
 				<textarea>
@@ -101,7 +93,7 @@ function ok() {
 }
 </script>
 
-{{if not .blog.IsMarkdown }}
+{{if not .note.IsMarkdown }}
 <script>
 $("pre").addClass("prettyprint");
 prettyPrint();
@@ -109,7 +101,7 @@ ok();
 </script>
 {{end}}
 
-{{if .blog.IsMarkdown }}
+{{if .note.IsMarkdown }}
 <script src="/public/libs/md2html/md2html_for_export.js"></script>
 <script>
 var content = $.trim($("#markdownContent textarea").val());

@@ -45,10 +45,7 @@ func mailConnect() (redis.Conn, error) {
 	}
 	return c, nil
 }
-func (this *EmailService) QueueEmail(owner, to, subject, body string) (string, error) {
-	return this.queueEmail(owner, to, subject, body, "")
-}
-func (this *EmailService) queueEmail(owner, to, subject, body, plain string) (string, error) {
+func (this *EmailService) queueEmail(owner, to, subject, body, plain string, reserve func(int) error) (string, error) {
 	port, _ := strconv.Atoi(configService.GetGlobalStringConfig("emailPort"))
 	payload := mailPayload{SMTP: smtpSettings{Host: configService.GetGlobalStringConfig("emailHost"), Port: port, Username: configService.GetGlobalStringConfig("emailUsername"), Password: configService.GetGlobalStringConfig("emailPassword"), SSL: configService.GetGlobalStringConfig("emailSSL") == "1"}, Subject: subject, Body: body, Text: plain}
 	if payload.SMTP.Host == "" || port < 1 || port > 65535 || payload.SMTP.Username == "" || payload.SMTP.Password == "" {
@@ -66,6 +63,11 @@ func (this *EmailService) queueEmail(owner, to, subject, body, plain string) (st
 			return "", errors.New("invalidEmail")
 		}
 		payload.To = append(payload.To, address.Address)
+	}
+	if reserve != nil {
+		if err := reserve(len(payload.To)); err != nil {
+			return "", err
+		}
 	}
 	return enqueueMail(owner, payload)
 }

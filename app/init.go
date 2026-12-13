@@ -126,41 +126,7 @@ func init() {
 		return ok
 	}
 
-	// tags
-	// 2014/12/30 标签添加链接
-	revel.TemplateFuncs["blogTags"] = func(renderArgs map[string]interface{}, tags []string) template.HTML {
-		if tags == nil || len(tags) == 0 {
-			return ""
-		}
-		locale, _ := renderArgs[revel.CurrentLocaleViewArg].(string)
-		tagStr := ""
-		lenTags := len(tags)
-
-		tagPostUrl, _ := renderArgs["tagPostsUrl"].(string)
-
-		for i, tag := range tags {
-			str := revel.Message(locale, tag)
-			var classes = "label"
-			if strings.HasPrefix(str, "???") {
-				str = tag
-			}
-			if InArray([]string{"red", "blue", "yellow", "green"}, tag) {
-				classes += " label-" + tag
-			} else {
-				classes += " label-default"
-			}
-
-			classes += " label-post"
-			var url = tagPostUrl + "/" + tag
-			tagStr += "<a class=\"" + classes + "\" href=\"" + url + "\">" + str + "</a>"
-			if i != lenTags-1 {
-				tagStr += " "
-			}
-		}
-		return template.HTML(tagStr)
-	}
-
-	revel.TemplateFuncs["blogTagsForExport"] = func(renderArgs map[string]interface{}, tags []string) template.HTML {
+	revel.TemplateFuncs["noteTagsForExport"] = func(tags []string) template.HTML {
 		if tags == nil || len(tags) == 0 {
 			return ""
 		}
@@ -177,7 +143,7 @@ func init() {
 			}
 
 			classes += " label-post"
-			tagStr += "<span class=\"" + classes + "\" >" + str + "</span>"
+			tagStr += "<span class=\"" + classes + "\" >" + template.HTMLEscapeString(str) + "</span>"
 			if i != lenTags-1 {
 				tagStr += " "
 			}
@@ -203,67 +169,6 @@ func init() {
 		return template.HTML(str)
 	}
 
-	// lea++
-	revel.TemplateFuncs["blogTagsLea"] = func(renderArgs map[string]interface{}, tags []string, typeStr string) template.HTML {
-		if tags == nil || len(tags) == 0 {
-			return ""
-		}
-		locale, _ := renderArgs[revel.CurrentLocaleViewArg].(string)
-		tagStr := ""
-		lenTags := len(tags)
-
-		tagPostUrl := "http://lea.gemsnote.com/"
-		if typeStr == "recommend" {
-			tagPostUrl += "?tag="
-		} else if typeStr == "latest" {
-			tagPostUrl += "latest?tag="
-		} else {
-			tagPostUrl += "subscription?tag="
-		}
-
-		for i, tag := range tags {
-			str := revel.Message(locale, tag)
-			var classes = "label"
-			if strings.HasPrefix(str, "???") {
-				str = tag
-			}
-			if InArray([]string{"red", "blue", "yellow", "green"}, tag) {
-				classes += " label-" + tag
-			} else {
-				classes += " label-default"
-			}
-			classes += " label-post"
-			var url = tagPostUrl + tag
-			tagStr += "<a class=\"" + classes + "\" href=\"" + url + "\">" + str + "</a>"
-			if i != lenTags-1 {
-				tagStr += " "
-			}
-		}
-		return template.HTML(tagStr)
-	}
-
-	/*
-		revel.TemplateFuncs["blogTags"] = func(tags []string) template.HTML {
-			if tags == nil || len(tags) == 0 {
-				return ""
-			}
-			// TODO 这里判断语言, 从语言包中拿
-			tagMap := map[string]string{"red": "红色", "yellow": "黄色", "blue": "蓝色", "green": "绿色"}
-			tagStr := ""
-			lenTags := len(tags)
-			for i, tag := range tags {
-				if text, ok := tagMap[tag]; ok {
-					tagStr += text
-				} else {
-					tagStr += tag
-				}
-				if i != lenTags - 1 {
-					tagStr += ","
-				}
-			}
-			return template.HTML(tagStr)
-		}
-	*/
 	revel.TemplateFuncs["li"] = func(a string) string {
 		return ""
 	}
@@ -439,5 +344,6 @@ func init() {
 		api.InitService()
 		service.StartAICopyCleanup(revel.BasePath)
 		service.StartMCPCleanup()
+		service.StartSessionCleanup()
 	})
 }

@@ -75,6 +75,9 @@ func (c Api2) mcpError(err error) revel.Result {
 	case errors.Is(err, mcp.ErrCredentials):
 		c.Response.Status = 409
 		msg = "mcpCredentialsUnavailable"
+	case errors.Is(err, mcp.ErrEndpoint):
+		c.Response.Status = 403
+		msg = err.Error()
 	case errors.Is(err, mcp.ErrDenied):
 		c.Response.Status = 403
 		msg = "mcpToolNotAllowed"

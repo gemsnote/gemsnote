@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/gemsnote/gemsnote/app/controllers"
 	"github.com/gemsnote/gemsnote/app/info"
 	. "github.com/gemsnote/gemsnote/app/lea"
 	"github.com/revel/revel"
@@ -46,7 +47,7 @@ func (c AdminUser) Register(email, pwd string) revel.Result {
 	}
 
 	// 注册
-	re.Ok, re.Msg = authService.CreateUser(email, pwd)
+	re.Ok, re.Msg = authService.CreateUser(email, pwd, controllers.MailClientIP(c.Controller))
 
 	return c.RenderRe(re)
 }

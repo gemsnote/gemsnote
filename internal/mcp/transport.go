@@ -2,17 +2,17 @@ package mcp
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/gemsnote/gemsnote/internal/ai"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -25,11 +25,13 @@ type Remote interface {
 }
 
 type HTTPRemote struct {
-	Version string
+	Version      string
+	AllowPrivate bool
 }
 
-// Endpoints are configured by administrators. Validate URL syntax only; MCP
-// uses the system resolver and proxy settings without an IP or origin filter.
+var ErrEndpoint = errors.New("mcpEndpointNotAllowed")
+
+// Endpoint syntax is checked separately from the connection policy.
 func validateEndpoint(raw string) error {
 	if len(raw) > 2048 {
 		return ErrInvalid
@@ -41,19 +43,20 @@ func validateEndpoint(raw string) error {
 	return nil
 }
 
-func newHTTPClient(endpoint string) (*http.Client, error) {
+func newHTTPClient(endpoint string, allowPrivate bool, lookup func(context.Context, string) ([]netip.Addr, error)) (*http.Client, error) {
 	if err := validateEndpoint(endpoint); err != nil {
 		return nil, err
 	}
-	transport := &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
-		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second,
-		MaxResponseHeaderBytes: 32 << 10,
+	policy := ai.OutboundPolicy{Origins: []string{endpoint}, AllowHTTP: true, Lookup: lookup}
+	if allowPrivate {
+		policy.PrivateOrigins = []string{endpoint}
 	}
-	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrDenied }}, nil
+	client, err := policy.Client(endpoint)
+	if err != nil {
+		return nil, ErrEndpoint
+	}
+	client.Transport.(*http.Transport).MaxResponseHeaderBytes = 32 << 10
+	return client, nil
 }
 
 type boundedBody struct {
@@ -96,6 +99,9 @@ func (b *scopedBody) Close() error { b.stop(); b.cancel(); return b.ReadCloser.C
 func remoteError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(err, ai.ErrEndpoint) || errors.Is(err, ErrEndpoint) {
+		return ErrEndpoint
 	}
 	if errors.Is(err, ErrLimit) {
 		return ErrLimit
@@ -151,7 +157,7 @@ func (t fixedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (h HTTPRemote) connect(ctx context.Context, s Service, secret string) (*sdk.ClientSession, func(), error) {
-	client, err := newHTTPClient(s.Endpoint)
+	client, err := newHTTPClient(s.Endpoint, h.AllowPrivate, nil)
 	if err != nil {
 		return nil, nil, err
 	}

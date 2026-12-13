@@ -144,38 +144,3 @@ func (p *PostgresDatabase) setUserAdministrationField(actorID, targetID, column,
 	}
 	return true, ""
 }
-
-// BindUserSession rechecks availability atomically with the session write.
-// An authentication request begun before disabling must not recreate a token
-// after the administrator's session deletion has committed.
-func BindUserSession(sessionID, userID string) bool {
-	if sessionID == "" || !bson.IsObjectIdHex(userID) {
-		return false
-	}
-	userID = bson.ObjectIdHex(userID).Hex()
-	if postgres, ok := globalDatabase.(*PostgresDatabase); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		tx, err := postgres.db.BeginTx(ctx, nil)
-		if err != nil {
-			return false
-		}
-		defer tx.Rollback()
-		if _, err = tx.ExecContext(ctx, userAdministrationLock); err != nil {
-			return false
-		}
-		user := info.User{UserId: bson.ObjectIdHex(userID)}
-		if err = tx.QueryRowContext(ctx, "SELECT flag FROM users WHERE id=$1", userID).Scan(&user.Flag); err != nil || !user.Available() {
-			return false
-		}
-		result, err := tx.ExecContext(ctx, "UPDATE sessions SET user_id=$1,updated_time=CURRENT_TIMESTAMP WHERE session_id=$2", userID, sessionID)
-		if err != nil {
-			return false
-		}
-		count, err := result.RowsAffected()
-		return err == nil && count > 0 && tx.Commit() == nil
-	}
-	roleChangeMu.Lock()
-	defer roleChangeMu.Unlock()
-	return UserAvailable(userID) && UpdateByQMap(Sessions, bson.M{"SessionId": sessionID}, bson.M{"UserId": userID, "UpdatedTime": time.Now()})
-}

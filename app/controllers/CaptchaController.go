@@ -1,20 +1,11 @@
 package controllers
 
 import (
-	"github.com/revel/revel"
-	//	"encoding/json"
-	//	"gopkg.in/mgo.v2/bson"
-	. "github.com/gemsnote/gemsnote/app/lea"
-	"github.com/gemsnote/gemsnote/app/lea/captcha"
-	//	"github.com/gemsnote/gemsnote/app/types"
-	//	"io/ioutil"
-	//	"fmt"
-	//	"math"
-	//	"os"
-	//	"path"
-	//	"strconv"
-	"net/http"
 	"io"
+	"net/http"
+
+	"github.com/gemsnote/gemsnote/app/lea/captcha"
+	"github.com/revel/revel"
 )
 
 // 验证码服务
@@ -31,16 +22,9 @@ func (r Ca) Apply(req *revel.Request, resp *revel.Response) {
 func (c Captcha) Get() revel.Result {
 	c.Response.ContentType = "image/png"
 	image, str := captcha.Fetch()
+	sessionService.SetCaptcha(c.Session.ID(), str)
 	out := io.Writer(c.Response.GetWriter())
 	image.WriteTo(out)
-
-	sessionId := c.GetSession("_ID")
-	//	LogJ(c.Session)
-	//	Log("------")
-	//	Log(str)
-	//	Log(sessionId)
-	Log("..")
-	sessionService.SetCaptcha(sessionId, str)
 
 	return c.Render()
 }

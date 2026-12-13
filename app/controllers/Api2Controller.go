@@ -492,8 +492,11 @@ func (c Api2) AdminResendVerification() revel.Result {
 	if userService.PendingEmail(user) != "" {
 		return c.RenderJSON(info.Re{Ok: false, Msg: "emailChangePending"})
 	}
-	id, err := emailService.QueueVerification(user, user.Email, info.TokenActiveEmail, c.Request.Header.Get("Accept-Language"))
+	id, err := emailService.QueueVerification(user, user.Email, info.TokenActiveEmail, MailClientIP(c.Controller), c.Request.Header.Get("Accept-Language"))
 	if err != nil {
+		if errors.Is(err, service.ErrMailDailyLimit) {
+			c.Response.Status = 429
+		}
 		return c.RenderJSON(info.Re{Ok: false, Msg: err.Error()})
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "TaskId": id, "State": "queued"})

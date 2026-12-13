@@ -184,6 +184,39 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{id: "sessions-lookup-index", up: func(database Database) error {
+		if p, ok := database.(*PostgresDatabase); ok {
+			// Serialize writes while collapsing duplicates left by the old
+			// read-then-insert path and building the unique index.
+			tx, err := p.db.Begin()
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			_, err = tx.Exec(`LOCK TABLE sessions IN SHARE ROW EXCLUSIVE MODE;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'legacy';
+DELETE FROM sessions WHERE id IN (
+	SELECT id FROM (
+		SELECT id, row_number() OVER (PARTITION BY session_id
+			ORDER BY (user_id <> '') DESC, updated_time DESC, id DESC) AS rank
+		FROM sessions
+	) AS ranked WHERE rank > 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_kind_created ON sessions(kind, created_time);
+CREATE INDEX IF NOT EXISTS idx_sessions_kind_updated ON sessions(kind, updated_time);
+CREATE INDEX IF NOT EXISTS idx_attachs_note ON attachs(note_id);
+CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id);
+CREATE INDEX IF NOT EXISTS idx_note_images_image ON note_images(image_id);
+CREATE INDEX IF NOT EXISTS idx_tokens_token ON tokens(token);`)
+			if err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

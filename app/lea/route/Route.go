@@ -109,6 +109,13 @@ func removedAPIPath(path string) bool {
 }
 
 func removedWebPath(path string) bool {
+	switch strings.TrimSuffix(path, "/") {
+	case "/note/setnote2blog", "/notebook/setnotebook2blog", "/file/uploadbloglogo",
+		"/adminemail/blog", "/adminemail/doblogtag",
+		"/adminsetting/blog", "/adminsetting/doblogtag", "/adminsetting/subdomain",
+		"/adminsetting/dosubdomain", "/adminsetting/homepage", "/adminupgrade/upgradeblog":
+		return true
+	}
 	for _, prefix := range []string{"/blog", "/preview", "/member/blog", "/memberblog", "/admin/blog", "/adminblog"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true

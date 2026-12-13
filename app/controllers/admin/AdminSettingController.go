@@ -5,7 +5,6 @@ import (
 	//	. "github.com/gemsnote/gemsnote/app/lea"
 	"fmt"
 	"github.com/gemsnote/gemsnote/app/info"
-	"strings"
 )
 
 // admin 首页
@@ -20,22 +19,6 @@ func (c AdminSetting) Email() revel.Result {
 }
 
 // blog标签设置
-func (c AdminSetting) Blog() revel.Result {
-	recommendTags := configService.GetGlobalArrayConfig("recommendTags")
-	newTags := configService.GetGlobalArrayConfig("newTags")
-	c.ViewArgs["recommendTags"] = strings.Join(recommendTags, ",")
-	c.ViewArgs["newTags"] = strings.Join(newTags, ",")
-	return c.RenderTemplate("admin/setting/blog.html")
-}
-func (c AdminSetting) DoBlogTag(recommendTags, newTags string) revel.Result {
-	re := info.NewRe()
-
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "recommendTags", strings.Split(recommendTags, ","))
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "newTags", strings.Split(newTags, ","))
-
-	return c.RenderJSON(re)
-}
-
 // 共享设置
 func (c AdminSetting) ShareNote(registerSharedUserId string,
 	registerSharedNotebookPerms, registerSharedNotePerms []int,
@@ -59,38 +42,6 @@ func (c AdminSetting) DoSiteUrl(siteUrl string) revel.Result {
 }
 
 // SubDomain
-func (c AdminSetting) SubDomain() revel.Result {
-	c.ViewArgs["str"] = configService.GlobalStringConfigs
-	c.ViewArgs["arr"] = configService.GlobalArrayConfigs
-
-	c.ViewArgs["noteSubDomain"] = configService.GetGlobalStringConfig("noteSubDomain")
-	c.ViewArgs["blogSubDomain"] = configService.GetGlobalStringConfig("blogSubDomain")
-	c.ViewArgs["leaSubDomain"] = configService.GetGlobalStringConfig("leaSubDomain")
-
-	return c.RenderTemplate("admin/setting/subDomain.html")
-}
-func (c AdminSetting) DoSubDomain(noteSubDomain, blogSubDomain, leaSubDomain, blackSubDomains, allowCustomDomain, blackCustomDomains string) revel.Result {
-	re := info.NewRe()
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "noteSubDomain", noteSubDomain)
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "blogSubDomain", blogSubDomain)
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "leaSubDomain", leaSubDomain)
-
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "allowCustomDomain", allowCustomDomain)
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "blackSubDomains", strings.Split(blackSubDomains, ","))
-	re.Ok = configService.UpdateGlobalArrayConfig(c.GetUserId(), "blackCustomDomains", strings.Split(blackCustomDomains, ","))
-
-	return c.RenderJSON(re)
-}
-
-func (c AdminSetting) HomePage(homePage string) revel.Result {
-	re := info.NewRe()
-	if homePage == "0" {
-		homePage = ""
-	}
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "homePage", homePage)
-	return c.RenderJSON(re)
-}
-
 func (c AdminSetting) Mongodb(mongodumpPath, mongorestorePath string) revel.Result {
 	re := info.NewRe()
 	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "mongodumpPath", mongodumpPath)
@@ -99,11 +50,10 @@ func (c AdminSetting) Mongodb(mongodumpPath, mongorestorePath string) revel.Resu
 	return c.RenderJSON(re)
 }
 
-func (c AdminSetting) UploadSize(uploadImageSize, uploadAvatarSize, uploadBlogLogoSize, uploadAttachSize float64) revel.Result {
+func (c AdminSetting) UploadSize(uploadImageSize, uploadAvatarSize, uploadAttachSize float64) revel.Result {
 	re := info.NewRe()
 	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "uploadImageSize", fmt.Sprintf("%v", uploadImageSize))
 	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "uploadAvatarSize", fmt.Sprintf("%v", uploadAvatarSize))
-	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "uploadBlogLogoSize", fmt.Sprintf("%v", uploadBlogLogoSize))
 	re.Ok = configService.UpdateGlobalStringConfig(c.GetUserId(), "uploadAttachSize", fmt.Sprintf("%v", uploadAttachSize))
 	return c.RenderJSON(re)
 }

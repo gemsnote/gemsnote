@@ -222,7 +222,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
       <label>{{t('邮件 SSL')}}<select v-model="data.Settings.emailSSL"><option value="1">{{t('启用')}}</option><option value="0">{{t('禁用')}}</option></select></label>
       <h3>{{t('上传限制（MB）')}}</h3>
       <label>{{t('图片')}}<input v-model="data.Settings.uploadImageSize" type="number" min="0" step="0.1"></label><label>{{t('头像')}}<input v-model="data.Settings.uploadAvatarSize" type="number" min="0" step="0.1"></label><label>{{t('附件')}}<input v-model="data.Settings.uploadAttachSize" type="number" min="0" step="0.1"></label>
-      <h3>{{t('其他非博客设置')}}</h3>
+      <h3>{{t('其他设置')}}</h3>
       <label>{{t('PDF 导出程序路径')}}<input v-model="data.Settings.exportPdfBinPath"></label>
       <button class="primary" :disabled="settingsSaving">{{t(settingsSaving?'正在保存…':'保存设置')}}</button>
       </fieldset>

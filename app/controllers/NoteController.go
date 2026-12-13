@@ -30,7 +30,7 @@ type Note struct {
 // 否则, 转向登录页面
 func (c Note) Index(noteId, online string) revel.Result {
 	c.SetLocale()
-	userInfo := c.GetUserAndBlogUrl()
+	userInfo := c.GetUserInfo()
 
 	userId := userInfo.UserId.Hex()
 
@@ -74,7 +74,7 @@ func (c Note) Index(noteId, online string) revel.Result {
 						hasRightNoteId = false
 					}
 				} else {
-					_, notes = noteService.ListNotes(c.GetUserId(), note.NotebookId.Hex(), false, c.GetPage(), 50, defaultSortField, false, false)
+					_, notes = noteService.ListNotes(c.GetUserId(), note.NotebookId.Hex(), false, c.GetPage(), 50, defaultSortField, false)
 
 					// 如果指定了某笔记, 则该笔记放在首位
 					lenNotes := len(notes)
@@ -97,14 +97,14 @@ func (c Note) Index(noteId, online string) revel.Result {
 			}
 
 			// 得到最近的笔记
-			_, latestNotes := noteService.ListNotes(c.GetUserId(), "", false, c.GetPage(), 50, defaultSortField, false, false)
+			_, latestNotes := noteService.ListNotes(c.GetUserId(), "", false, c.GetPage(), 50, defaultSortField, false)
 			c.ViewArgs["latestNotes"] = latestNotes
 		}
 
 		// 没有传入笔记
 		// 那么得到最新笔记
 		if !hasRightNoteId {
-			_, notes = noteService.ListNotes(c.GetUserId(), "", false, c.GetPage(), 50, defaultSortField, false, false)
+			_, notes = noteService.ListNotes(c.GetUserId(), "", false, c.GetPage(), 50, defaultSortField, false)
 			if len(notes) > 0 {
 				noteContent = noteService.GetNoteContent(notes[0].NoteId.Hex(), userId)
 				c.ViewArgs["curNoteId"] = notes[0].NoteId.Hex()
@@ -142,13 +142,13 @@ func (c Note) Index(noteId, online string) revel.Result {
 // 已登录, 得到用户基本信息(notebook, shareNotebook), 跳转到index.html中
 // 否则, 转向登录页面
 func (c Note) ListNotes(notebookId string) revel.Result {
-	_, notes := noteService.ListNotes(c.GetUserId(), notebookId, false, c.GetPage(), pageSize, defaultSortField, false, false)
+	_, notes := noteService.ListNotes(c.GetUserId(), notebookId, false, c.GetPage(), pageSize, defaultSortField, false)
 	return c.RenderJSON(notes)
 }
 
 // 得到trash
 func (c Note) ListTrashNotes() revel.Result {
-	_, notes := noteService.ListNotes(c.GetUserId(), "", true, c.GetPage(), pageSize, defaultSortField, false, false)
+	_, notes := noteService.ListNotes(c.GetUserId(), "", true, c.GetPage(), pageSize, defaultSortField, false)
 	return c.RenderJSON(notes)
 }
 
@@ -195,12 +195,10 @@ func (c Note) UpdateNoteOrContent(noteOrContent info.NoteOrContent) revel.Result
 			Tags:       strings.Split(noteOrContent.Tags, ","),
 			Desc:       noteOrContent.Desc,
 			ImgSrc:     noteOrContent.ImgSrc,
-			IsBlog:     noteOrContent.IsBlog,
 			IsMarkdown: noteOrContent.IsMarkdown,
 		}
 		noteContent := info.NoteContent{NoteId: note.NoteId,
 			UserId:   userId,
-			IsBlog:   note.IsBlog,
 			Content:  noteOrContent.Content,
 			Abstract: noteOrContent.Abstract}
 
@@ -328,14 +326,14 @@ func (c Note) CopySharedNote(noteIds []string, notebookId, fromUserId string) re
 // search
 // 通过title搜索
 func (c Note) SearchNote(key string) revel.Result {
-	_, blogs := noteService.SearchNote(key, c.GetUserId(), c.GetPage(), pageSize, "UpdatedTime", false, false)
-	return c.RenderJSON(blogs)
+	_, notes := noteService.SearchNote(key, c.GetUserId(), c.GetPage(), pageSize, "UpdatedTime", false)
+	return c.RenderJSON(notes)
 }
 
 // 通过tags搜索
 func (c Note) SearchNoteByTags(tags []string) revel.Result {
-	_, blogs := noteService.SearchNoteByTags(tags, c.GetUserId(), c.GetPage(), pageSize, "UpdatedTime", false)
-	return c.RenderJSON(blogs)
+	_, notes := noteService.SearchNoteByTags(tags, c.GetUserId(), c.GetPage(), pageSize, "UpdatedTime", false)
+	return c.RenderJSON(notes)
 }
 
 // 生成PDF
@@ -351,8 +349,6 @@ func (c Note) ToPdf(noteId, appKey string) revel.Result {
 
 	noteUserId := note.UserId.Hex()
 	content := noteService.GetNoteContent(noteId, noteUserId)
-	userInfo := userService.GetUserInfo(noteUserId)
-
 	//------------------
 	// 将content的图片转换为base64
 	contentStr := content.Content
@@ -412,11 +408,8 @@ func (c Note) ToPdf(noteId, appKey string) revel.Result {
 	} else {
 		note.Tags = nil
 	}
-	c.ViewArgs["blog"] = note
+	c.ViewArgs["note"] = note
 	c.ViewArgs["content"] = contentStr
-	c.ViewArgs["userInfo"] = userInfo
-	userBlog := blogService.GetUserBlog(noteUserId)
-	c.ViewArgs["userBlog"] = userBlog
 
 	return c.RenderTemplate("file/pdf.html")
 }
@@ -503,12 +496,4 @@ func (c Note) ExportPdf(noteId string) revel.Result {
 		filenameReturn += ".pdf"
 	}
 	return c.RenderBinary(file, filenameReturn, revel.Attachment, time.Now()) // revel.Attachment
-}
-
-// 设置/取消Blog; 置顶
-func (c Note) SetNote2Blog(noteIds []string, isBlog, isTop bool) revel.Result {
-	for _, noteId := range noteIds {
-		noteService.ToBlog(c.GetUserId(), noteId, isBlog, isTop)
-	}
-	return c.RenderJSON(true)
 }

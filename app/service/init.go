@@ -22,7 +22,6 @@ var shareService, ShareS *ShareService
 var userService, UserS *UserService
 var groupService, GroupS *GroupService
 var tagService, TagS *TagService
-var blogService, BlogS *BlogService
 var tokenService, TokenS *TokenService
 var noteImageService, NoteImageS *NoteImageService
 var fileService, FileS *FileService
@@ -35,7 +34,6 @@ var emailService, EmailS *EmailService
 var AuthS *AuthService
 var UpgradeS *UpgradeService
 var SessionS, sessionService *SessionService
-var ThemeS, themeService *ThemeService
 
 // onAppStart调用
 func InitService() {
@@ -47,7 +45,6 @@ func InitService() {
 	UserS = &UserService{}
 	GroupS = &GroupService{}
 	TagS = &TagService{}
-	BlogS = &BlogService{}
 	TokenS = &TokenService{}
 	NoteImageS = &NoteImageService{}
 	FileS = &FileService{}
@@ -60,7 +57,6 @@ func InitService() {
 	EmailS = NewEmailService()
 	UpgradeS = &UpgradeService{}
 	SessionS = &SessionService{}
-	ThemeS = &ThemeService{}
 
 	notebookService = NotebookS
 	noteService = NoteS
@@ -70,7 +66,6 @@ func InitService() {
 	userService = UserS
 	groupService = GroupS
 	tagService = TagS
-	blogService = BlogS
 	tokenService = TokenS
 	noteImageService = NoteImageS
 	fileService = FileS
@@ -79,7 +74,6 @@ func InitService() {
 	configService = ConfigS
 	emailService = EmailS
 	sessionService = SessionS
-	themeService = ThemeS
 }
 
 //----------------
@@ -139,8 +133,6 @@ func getUniqueUrlTitle(userId string, urlTitle string, types string, padding int
 		collection = db.Notes
 	} else if types == "notebook" {
 		collection = db.Notebooks
-	} else if types == "single" {
-		collection = db.BlogSingles
 	}
 	for db.Has(collection, bson.M{"UserId": userIdO, "UrlTitle": urlTitle2}) { // 用户下唯一
 		padding++
@@ -157,8 +149,8 @@ func subIdHalf(id string) string {
 	return idMd5[:12]
 }
 
-// types == note,notebook,single
-// id noteId, notebookId, singleId 当title没的时候才有用, 用它来替换
+// types == note,notebook
+// id noteId, notebookId 当title没的时候才有用, 用它来替换
 func GetUrTitle(userId string, title string, types string, id string) string {
 	urlTitle := strings.Trim(title, " ")
 	if urlTitle == "" {

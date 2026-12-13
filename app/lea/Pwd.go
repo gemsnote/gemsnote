@@ -1,11 +1,13 @@
 package lea
 
+import "crypto/subtle"
+
 // 对比密码是否一致
 // 因为之前密码是用md5加密的, 所以通过密码长度来判断
 // rawPwd 原始, 用户输入的密码
 func ComparePwd(rawPwd, dbPwd string) bool {
 	if len(dbPwd) == 32 {
-		return Md5(rawPwd) == dbPwd
+		return subtle.ConstantTimeCompare([]byte(Md5(rawPwd)), []byte(dbPwd)) == 1
 	}
 
 	return CompareHash([]byte(dbPwd), rawPwd)

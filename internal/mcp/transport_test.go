@@ -5,11 +5,13 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,18 +22,36 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestAdministratorEndpointsNeedNoNetworkAllowlist(t *testing.T) {
-	for _, endpoint := range []string{"https://mcp.example/mcp", "http://localhost:8080/mcp", "http://10.0.0.1/mcp", "https://198.18.0.180/mcp", "http://[::1]:8080/mcp"} {
-		client, err := newHTTPClient(endpoint)
-		if err != nil {
-			t.Fatalf("administrator endpoint rejected: %s: %v", endpoint, err)
+func TestMCPBlocksNonPublicAddressesByDefault(t *testing.T) {
+	for _, endpoint := range []string{"http://127.0.0.1/mcp", "http://169.254.169.254/mcp", "http://[::1]/mcp"} {
+		_, err := (HTTPRemote{}).Discover(context.Background(), Service{Endpoint: endpoint}, "")
+		if !errors.Is(err, ErrEndpoint) {
+			t.Fatalf("%s: expected endpoint policy error, got %v", endpoint, err)
 		}
-		client.CloseIdleConnections()
+	}
+	lookup := func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("10.0.0.1")}, nil
+	}
+	const endpoint = "https://mcp.example/mcp"
+	client, err := newHTTPClient(endpoint, false, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	if client.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("transport inherited a proxy")
+	}
+	_, err = client.Get(endpoint)
+	if !errors.Is(err, ai.ErrEndpoint) {
+		t.Fatalf("mixed DNS answers allowed: %v", err)
 	}
 	for _, endpoint := range []string{"", "file:///etc/passwd", "https://", "https://key@mcp.example/mcp", "https://mcp.example/mcp?key=secret", "https://mcp.example/mcp?", "https://mcp.example/mcp#fragment"} {
-		if _, err := newHTTPClient(endpoint); err != ErrInvalid {
+		if _, err := newHTTPClient(endpoint, false, nil); err != ErrInvalid {
 			t.Fatalf("invalid endpoint accepted: %s: %v", endpoint, err)
 		}
+	}
+	if _, err := (HTTPRemote{AllowPrivate: true}).Discover(context.Background(), Service{Endpoint: "http://169.254.169.254/mcp"}, ""); !errors.Is(err, ErrEndpoint) {
+		t.Fatalf("link-local policy error with private services enabled: %v", err)
 	}
 }
 
@@ -41,7 +61,7 @@ func TestMCPTransportStillVerifiesTLSCertificates(t *testing.T) {
 	remote.Config.ErrorLog = log.New(io.Discard, "", 0)
 	remote.StartTLS()
 	defer remote.Close()
-	_, err := (HTTPRemote{}).Discover(context.Background(), Service{Endpoint: remote.URL, Auth: "bearer"}, "must-not-leak")
+	_, err := (HTTPRemote{AllowPrivate: true}).Discover(context.Background(), Service{Endpoint: remote.URL, Auth: "bearer"}, "must-not-leak")
 	if err == nil || requests.Load() != 0 {
 		t.Fatal("untrusted TLS certificate accepted", err, requests.Load())
 	}
@@ -199,7 +219,7 @@ func TestHTTPCallPreservesExactNumericArguments(t *testing.T) {
 	})
 	remote := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 	defer remote.Close()
-	h := HTTPRemote{}
+	h := HTTPRemote{AllowPrivate: true}
 	s := Service{Endpoint: remote.URL, Auth: "none"}
 	tools, err := h.Discover(context.Background(), s, "")
 	if err != nil {
@@ -279,7 +299,7 @@ func TestStreamableHTTPIdentityIsolationAndCancellation(t *testing.T) {
 					handler.ServeHTTP(w, r)
 				}))
 				defer remote.Close()
-				h := HTTPRemote{}
+				h := HTTPRemote{AllowPrivate: true}
 				s := Service{ID: strings.Repeat("a", 24), Name: "test", Endpoint: remote.URL, Auth: "bearer"}
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
@@ -354,7 +374,7 @@ func TestHTTPResponseLimitsAndRedirects(t *testing.T) {
 	}))
 	defer remote.Close()
 	for _, path := range []string{"/redirect", "/compressed", "/large"} {
-		h := HTTPRemote{}
+		h := HTTPRemote{AllowPrivate: true}
 		_, _, err := h.connect(context.Background(), Service{Endpoint: remote.URL + path, Auth: "bearer"}, "must-not-leak")
 		if err == nil {
 			t.Fatal("unsafe response accepted", path)
@@ -380,7 +400,7 @@ func TestHTTPResponseHeaderLimit(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	defer remote.Close()
-	h := HTTPRemote{}
+	h := HTTPRemote{AllowPrivate: true}
 	s := Service{Endpoint: remote.URL, Auth: "none"}
 	if _, err := h.Discover(context.Background(), s, ""); err != nil {
 		t.Fatal("normal response rejected", err)
@@ -410,7 +430,7 @@ func TestUpstreamCredentialEchoIsNotExposed(t *testing.T) {
 	register("safe", map[string]any{"type": "object"})
 	remote := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 	defer remote.Close()
-	h := HTTPRemote{}
+	h := HTTPRemote{AllowPrivate: true}
 	s := Service{Endpoint: remote.URL, Auth: "header", Header: "X-API-Key"}
 	tools, err := h.Discover(context.Background(), s, secret)
 	if err != nil {
@@ -447,7 +467,7 @@ func TestCatalogBoundAcrossSmallPages(t *testing.T) {
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	remote := httptest.NewServer(handler)
 	defer remote.Close()
-	h := HTTPRemote{}
+	h := HTTPRemote{AllowPrivate: true}
 	if _, err := h.Discover(context.Background(), Service{Endpoint: remote.URL, Auth: "none"}, ""); err != ErrLimit {
 		t.Fatal("small pages bypassed total catalog bound", err)
 	}
@@ -463,7 +483,7 @@ func TestResultTruncationAndNoResourceFetching(t *testing.T) {
 	})
 	remote := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 	defer remote.Close()
-	h := HTTPRemote{}
+	h := HTTPRemote{AllowPrivate: true}
 	s := Service{Endpoint: remote.URL, Auth: "none"}
 	tools, err := h.Discover(context.Background(), s, "")
 	if err != nil {

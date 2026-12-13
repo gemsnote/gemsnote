@@ -30,27 +30,21 @@ func NewEmailService() *EmailService {
 
 // SendEmail reports queue acceptance; SMTP delivery runs exclusively in the Asynq worker.
 func (this *EmailService) SendEmail(to, subject, body string) (bool, string) {
-	_, err := this.QueueEmail("", to, subject, body)
+	_, err := this.queueUnreservedMail("", to, subject, body)
 	if err != nil {
 		return false, err.Error()
 	}
 	return true, ""
 }
-func (this *EmailService) RegisterSendActiveEmail(userInfo info.User, email string) bool {
-	_, err := this.QueueVerification(userInfo, email, info.TokenActiveEmail)
-	return err == nil
-}
-func (this *EmailService) UpdateEmailSendActiveEmail(userInfo info.User, email string) (bool, string) {
-	_, err := this.QueueVerification(userInfo, email, info.TokenUpdateEmail)
-	if err != nil {
-		return false, err.Error()
-	}
-	return true, ""
+func (this *EmailService) queueUnreservedMail(clientIP, to, subject, body string) (string, error) {
+	return this.queueEmail("", to, subject, body, "", func(count int) error {
+		return reserveMail(clientIP, count)
+	})
 }
 
 // Reserve before creating a token: repeated submissions must not invalidate an
 // already queued verification message. The cooldown is shared across workers.
-func (this *EmailService) QueueVerification(user info.User, email string, kind int, languages ...string) (string, error) {
+func (this *EmailService) QueueVerification(user info.User, email string, kind int, clientIP, language string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !IsEmail(email) {
 		return "", errors.New("invalidEmail")
@@ -88,6 +82,9 @@ func (this *EmailService) QueueVerification(user info.User, email string, kind i
 			redis.NewScript(1, `if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`).Do(c, key, lease)
 		}
 	}()
+	if err := reserveMailWithConn(c, clientIP, 1); err != nil {
+		return "", err
+	}
 	path := "/user/activeEmail"
 	if kind == info.TokenUpdateEmail {
 		path = "/user/updateEmail"
@@ -101,20 +98,16 @@ func (this *EmailService) QueueVerification(user info.User, email string, kind i
 			db.Delete(db.Tokens, bson.M{"_id": user.UserId, "Token": token, "Type": kind})
 		}
 	}()
-	preference := ""
-	if len(languages) > 0 {
-		preference = languages[0]
-	}
-	subject, body, plain, err := renderVerificationMail(user, email, site, site+path+"?token="+url.QueryEscape(token), preference, kind)
+	subject, body, plain, err := renderVerificationMail(user, email, site, site+path+"?token="+url.QueryEscape(token), language, kind)
 	if err != nil {
 		return "", errors.New("mailTemplateInvalid")
 	}
-	id, err := this.queueEmail(user.UserId.Hex(), email, subject, body, plain)
+	id, err := this.queueEmail(user.UserId.Hex(), email, subject, body, plain, nil)
 	accepted = err == nil
 	return id, err
 }
 
-func (this *EmailService) FindPwdSendEmail(token, email string) (ok bool, msg string) {
+func (this *EmailService) findPwdSendEmail(token, email string) (ok bool, msg string) {
 	subject := configService.GetGlobalStringConfig("emailTemplateFindPasswordSubject")
 	tpl := configService.GetGlobalStringConfig("emailTemplateFindPassword")
 
@@ -129,80 +122,10 @@ func (this *EmailService) FindPwdSendEmail(token, email string) (ok bool, msg st
 		return
 	}
 	// 发送邮件
-	ok, msg = this.SendEmail(email, subject, tpl)
-	return
-}
-
-// 发送评论
-func (this *EmailService) SendCommentEmail(note info.Note, comment info.BlogComment, userId, content string) bool {
-	subject := configService.GetGlobalStringConfig("emailTemplateCommentSubject")
-	tpl := configService.GetGlobalStringConfig("emailTemplateComment")
-
-	// title := "评论提醒"
-
-	/*
-		toUserId := note.UserId.Hex()
-		// title := "评论提醒"
-
-		// 表示回复回复的内容, 那么发送给之前回复的
-		if comment.CommentId != "" {
-			toUserId = comment.UserId.Hex()
-		}
-		toUserInfo := userService.GetUserInfo(toUserId)
-		sendUserInfo := userService.GetUserInfo(userId)
-
-		subject := note.Title + " 收到 " + sendUserInfo.Username + " 的评论";
-		if comment.CommentId != "" {
-			subject = "您在 " + note.Title + " 发表的评论收到 " + sendUserInfo.Username;
-			if userId == note.UserId.Hex() {
-				subject += "(作者)";
-			}
-			subject += " 的评论";
-		}
-	*/
-
-	toUserId := note.UserId.Hex()
-	// 表示回复回复的内容, 那么发送给之前回复的
-	if comment.CommentId != "" {
-		toUserId = comment.UserId.Hex()
+	if _, err := this.queueEmail("", email, subject, tpl, "", nil); err != nil {
+		return false, err.Error()
 	}
-	toUserInfo := userService.GetUserInfo(toUserId) // 被评论者
-	sendUserInfo := userService.GetUserInfo(userId) // 评论者
-
-	// {siteUrl} {blogUrl}
-	// {blog.id} {blog.title} {blog.url}
-	// {commentUser.userId} {commentUser.username} {commentUser.email}
-	// {commentedUser.userId} {commentedUser.username} {commentedUser.email}
-	token2Value := map[string]interface{}{"siteUrl": configService.GetSiteUrl(), "blogUrl": configService.GetBlogUrl(),
-		"blog": map[string]string{
-			"id":    note.NoteId.Hex(),
-			"title": note.Title,
-			"url":   configService.GetBlogUrl() + "/view/" + note.NoteId.Hex(),
-		},
-		"commentContent": content,
-		// 评论者信息
-		"commentUser": map[string]interface{}{"userId": sendUserInfo.UserId.Hex(),
-			"username":     sendUserInfo.Username,
-			"email":        sendUserInfo.Email,
-			"isBlogAuthor": userId == note.UserId.Hex(),
-		},
-		// 被评论者信息
-		"commentedUser": map[string]interface{}{"userId": toUserId,
-			"username":     toUserInfo.Username,
-			"email":        toUserInfo.Email,
-			"isBlogAuthor": toUserId == note.UserId.Hex(),
-		},
-	}
-
-	ok := false
-	ok, _, subject, tpl = this.renderEmail(subject, tpl, token2Value)
-	if !ok {
-		return false
-	}
-
-	// 发送邮件
-	ok, _ = this.SendEmail(toUserInfo.Email, subject, tpl)
-	return ok
+	return true, ""
 }
 
 // 验证模板是否正确
@@ -307,7 +230,7 @@ func (this *EmailService) renderEmail(subject, body string, values map[string]in
 
 // Bulk methods synchronously report queue acceptance; Asynq performs delivery.
 // Never leave queue failures hidden inside a detached goroutine.
-func (this *EmailService) SendEmailToUsers(users []info.User, subject, body string) (bool, string) {
+func (this *EmailService) SendEmailToUsers(users []info.User, subject, body, clientIP string) (bool, string) {
 	if len(users) == 0 {
 		return false, "no users"
 	}
@@ -316,13 +239,13 @@ func (this *EmailService) SendEmailToUsers(users []info.User, subject, body stri
 		if !ok {
 			return false, msg
 		}
-		if ok, msg = this.queueLoggedEmail(user.Email, renderedSubject, renderedBody); !ok {
+		if ok, msg = this.queueLoggedEmail(user.Email, renderedSubject, renderedBody, clientIP); !ok {
 			return false, msg
 		}
 	}
 	return true, ""
 }
-func (this *EmailService) SendEmailToEmails(emails []string, subject, body string) (bool, string) {
+func (this *EmailService) SendEmailToEmails(emails []string, subject, body, clientIP string) (bool, string) {
 	if len(emails) == 0 {
 		return false, "no emails"
 	}
@@ -334,16 +257,18 @@ func (this *EmailService) SendEmailToEmails(emails []string, subject, body strin
 		if !ok {
 			return false, msg
 		}
-		if ok, msg = this.queueLoggedEmail(email, renderedSubject, renderedBody); !ok {
+		if ok, msg = this.queueLoggedEmail(email, renderedSubject, renderedBody, clientIP); !ok {
 			return false, msg
 		}
 	}
 	return true, ""
 }
-func (this *EmailService) queueLoggedEmail(to, subject, body string) (bool, string) {
-	id, err := this.QueueEmail("", to, subject, body)
+func (this *EmailService) queueLoggedEmail(to, subject, body, clientIP string) (bool, string) {
+	id, err := this.queueUnreservedMail(clientIP, to, subject, body)
 	if err != nil {
-		this.AddEmailLog(to, subject, body, false, err.Error())
+		if !errors.Is(err, ErrMailDailyLimit) {
+			this.AddEmailLog(to, subject, body, false, err.Error())
+		}
 		return false, err.Error()
 	}
 	this.AddEmailLog(to, subject, body, true, "queued:"+id)

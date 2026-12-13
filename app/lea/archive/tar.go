@@ -3,7 +3,6 @@ package archive
 import (
 	"archive/tar"
 	"compress/gzip"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -13,25 +12,6 @@ import (
 // UnTarGz a file
 // Gzip and tar from source directory or file to destination file
 // you need check file exist before you call this function
-
-func main() {
-	/*
-	   os.Mkdir("/home/ty4z2008/tar", 0777)
-	   w, err := CopyFile("/home/ty4z2008/tar/1.pdf", "/home/ty4z2008/src/1.pdf")
-	   //targetfile,sourcefile
-	   if err != nil {
-	       fmt.Println(err.Error())
-	   }
-	   fmt.Println(w)
-
-	   TarGz("/home/ty4z2008/tar/1.pdf", "/home/ty4z2008/test.tar.gz") //压缩
-	   //UnTarGz("/home/ty4z2008/1.tar.gz", "/home/ty4z2008")     //解压
-	   os.RemoveAll("/home/ty4z2008/tar")
-	*/
-	//    TaZip("/Users/life/Desktop/j", "/Users/life/Desktop/aaa.tar.gz")
-	Zip("/Users/life/Desktop/j", "/Users/life/Desktop/aaa.zip")
-	fmt.Println("ok")
-}
 
 func TarGz(srcDirPath string, destFilePath string) (ok bool) {
 	defer func() { //必须要先声明defer，否则不能捕获到panic异常

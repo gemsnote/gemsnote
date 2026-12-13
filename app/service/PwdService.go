@@ -17,7 +17,7 @@ type PwdService struct {
 
 // 1. 找回密码, 通过email找用户,
 // 用户存在, 生成code
-func (this *PwdService) FindPwd(email string) (ok bool, msg string) {
+func (this *PwdService) FindPwd(email, clientIP string) (ok bool, msg string) {
 	ok = false
 	email = strings.ToLower(strings.TrimSpace(email))
 	// Bound recovery emails per address so the public endpoint cannot be used
@@ -33,13 +33,16 @@ func (this *PwdService) FindPwd(email string) (ok bool, msg string) {
 		return
 	}
 
+	if err := reserveMail(clientIP, 1); err != nil {
+		return false, err.Error()
+	}
 	token := tokenService.NewToken(userId, email, info.TokenPwd)
 	if token == "" {
 		return false, "db error"
 	}
 
 	// 发送邮件
-	ok, msg = emailService.FindPwdSendEmail(token, email)
+	ok, msg = emailService.findPwdSendEmail(token, email)
 	return
 }
 

@@ -17,7 +17,7 @@ type Notebook struct {
 	NumberNotes      int           `NumberNotes`                       // 笔记数
 	IsTrash          bool          `IsTrash,omitempty`                 // 是否是trash, 默认是false
 	IsPrivate        bool          `IsPrivate`
-	IsBlog           bool          `IsBlog,omitempty` // 是否是Blog 2013/12/29 新加
+	IsBlog           bool          `IsBlog,omitempty` // Retired publishing flag.
 	CreatedTime      time.Time     `CreatedTime,omitempty`
 	UpdatedTime      time.Time     `UpdatedTime,omitempty`
 

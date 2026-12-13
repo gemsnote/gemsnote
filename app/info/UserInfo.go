@@ -80,27 +80,6 @@ type UserAccount struct {
 }
 
 // note主页需要
-type UserAndBlogUrl struct {
-	User
-	BlogUrl string `BlogUrl`
-	PostUrl string `PostUrl`
-}
-
-// 用户与博客信息结合, 公开
-type UserAndBlog struct {
-	UserId    bson.ObjectId `bson:"_id,omitempty"` // 必须要设置bson:"_id" 不然mgo不会认为是主键
-	Email     string        `Email`                // 全是小写
-	Username  string        `Username`             // 不区分大小写, 全是小写
-	Logo      string        `Logo`
-	BlogTitle string        `BlogTitle` // 博客标题
-	BlogLogo  string        `BlogLogo`  // 博客Logo
-	BlogUrl   string        `BlogUrl`   // 博客链接, 主页
-
-	BlogUrls // 各个页面
-}
-
-// Missing flags belong to legacy MongoDB documents. Unknown nonempty values
-// fail closed, while old documents retain their pre-upgrade availability.
 func (user User) Available() bool {
 	return user.UserId.Valid() && (user.Flag == "" || user.Flag == FlagAvailable)
 }

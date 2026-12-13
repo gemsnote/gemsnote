@@ -17,7 +17,6 @@ var notebookService *service.NotebookService
 var noteContentHistoryService *service.NoteContentHistoryService
 var authService *service.AuthService
 var shareService *service.ShareService
-var blogService *service.BlogService
 var tagService *service.TagService
 var pwdService *service.PwdService
 var tokenService *service.TokenService
@@ -44,11 +43,6 @@ var commonUrl = map[string]map[string]bool{"Index": map[string]bool{"Index": tru
 	"FindPasswordUpdate": true,
 	"Suggestion":         true,
 },
-	"Blog": map[string]bool{"Index": true,
-		"View":       true,
-		"AboutMe":    true,
-		"SearchBlog": true,
-	},
 	// 用户的激活与修改邮箱都不需要登录, 通过链接地址
 	"User": map[string]bool{"UpdateEmail": true,
 		"ActiveEmail": true,
@@ -124,7 +118,6 @@ func InitService() {
 	shareService = service.ShareS
 	userService = service.UserS
 	tagService = service.TagS
-	blogService = service.BlogS
 	tokenService = service.TokenS
 	noteImageService = service.NoteImageS
 	fileService = service.FileS
@@ -143,7 +136,6 @@ func init() {
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &Admin{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminSetting{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminUser{})
-	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminBlog{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminEmail{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminUpgrade{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &AdminData{})
@@ -152,7 +144,7 @@ func init() {
 // Wildcard legacy controller routes must not expose admin mutations via GET
 // or cross-site forms even when the browser holds a valid admin cookie.
 func MutationInterceptor(c *revel.Controller) revel.Result {
-	reads := map[string]bool{"Index": true, "Add": true, "ResetPwd": true, "Email": true, "Blog": true, "SubDomain": true, "ToImage": true, "Template": true, "SendEmailDialog": true, "List": true, "Download": true, "T": true, "GetView": true}
+	reads := map[string]bool{"Index": true, "Add": true, "ResetPwd": true, "Email": true, "ToImage": true, "Template": true, "SendEmailDialog": true, "List": true, "Download": true, "T": true, "GetView": true}
 	if reads[c.MethodName] {
 		return nil
 	}

@@ -5,6 +5,7 @@ import (
 	"github.com/gemsnote/gemsnote/app/info"
 	"github.com/gemsnote/gemsnote/app/lea/i18n"
 	"github.com/revel/revel"
+	"github.com/revel/revel/session"
 	"gopkg.in/mgo.v2/bson"
 	//	. "github.com/gemsnote/gemsnote/app/lea"
 	//	"io/ioutil"
@@ -89,14 +90,6 @@ func (c BaseController) GetUserInfo() info.User {
 	return info.User{}
 }
 
-func (c BaseController) GetUserAndBlogUrl() info.UserAndBlogUrl {
-	userId := c.GetUserId()
-	if userId != "" {
-		return userService.GetUserAndBlogUrl(userId)
-	}
-	return info.UserAndBlogUrl{}
-}
-
 // 这里的session都是cookie中的, 与数据库session无关
 func (c BaseController) GetSession(key string) string {
 	v, ok := c.Session[key]
@@ -110,9 +103,12 @@ func (c BaseController) GetSession(key string) string {
 func (c BaseController) SetSession(userInfo info.User) bool {
 	if userInfo.UserId.Hex() != "" {
 		userId := userInfo.UserId.Hex()
-		if !sessionService.SetUserId(c.Session.ID(), userId) {
+		oldID, _ := c.Session[session.SessionIDKey].(string)
+		newID, ok := sessionService.RotateWebSession(oldID, userId)
+		if !ok {
 			return false
 		}
+		c.Session[session.SessionIDKey] = newID
 		c.Session["UserId"] = userId
 		c.Session["Email"] = userInfo.Email
 		c.Session["Username"] = userInfo.Username
@@ -183,12 +179,6 @@ func (c BaseController) Has(key string) bool {
 	return false
 }
 
-/*
-func (c Blog) GetPage(page, count int, list interface{}) info.Page {
-	return info.Page{page, int(math.Ceil(float64(count)/float64(page))), list}
-}
-*/
-
 func (c BaseController) GetTotalPage(page, count int) int {
 	return int(math.Ceil(float64(count) / float64(page)))
 }
@@ -217,8 +207,6 @@ func (c BaseController) SetLocale() string {
 	c.ViewArgs["locale"] = lang
 	c.ViewArgs["siteUrl"] = configService.GetSiteUrl()
 
-	c.ViewArgs["blogUrl"] = configService.GetBlogUrl()
-	c.ViewArgs["leaUrl"] = configService.GetLeaUrl()
 	c.ViewArgs["noteUrl"] = configService.GetNoteUrl()
 
 	return lang

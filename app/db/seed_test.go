@@ -35,9 +35,9 @@ func TestPostgresInstallationSeed(t *testing.T) {
 		}
 	}
 
-	for _, excludedTable := range []string{"sessions", "tokens", "email_logs", "suggestions", "reports"} {
+	for _, excludedTable := range []string{"sessions", "tokens", "email_logs", "suggestions", "reports", "blogs", "blog_likes", "blog_comments", "blog_singles", "user_blogs", "themes"} {
 		if strings.Contains(seed, "INSERT INTO public."+excludedTable) {
-			t.Errorf("installation seed contains runtime-only table %s", excludedTable)
+			t.Errorf("installation seed contains retired or runtime-only table %s", excludedTable)
 		}
 	}
 }

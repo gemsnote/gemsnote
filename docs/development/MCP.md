@@ -22,7 +22,7 @@ MCP 复用 `ai.keys`、`ai.active_key` 的部署密钥及轮换机制，使用�
 
 环境覆盖为 `GEMSNOTE_MCP_LIMITS`。Redis 沿用 `mail.redis_url`／`GEMSNOTE_MAIL_REDIS_URL`，使用独立的 `gemsnote:mcp:` key 前缀。所有 Web 实例必须连接同一套数据库、Redis，并使用一致的密钥与 MCP 配置。加密主密钥或 PostgreSQL 未就绪时，接口返回配置不可用；Redis 不可用时拒绝执行调用。
 
-只有管理员能添加或修改 MCP 服务地址，普通用户只能启用这些服务。网关直接使用管理员保存的 HTTP/HTTPS 地址，通过系统 DNS 解析并连接，支持系统 TUN/Fake-IP 代理及 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`，不执行 origin 白名单、DNS/IP 分类过滤或单独的内网授权。仍验证 URL 格式和 TLS 证书；目标查询参数、URL 内嵌凭据和重定向不被接受，SDK 只能访问管理员固定的 MCP 地址。AI 模型的出站规则保持不变。
+只有管理员能添加或修改 MCP 服务地址，普通用户只能启用这些服务。网关使用管理员保存的 HTTP/HTTPS 地址，检查全部 DNS 结果并直接连接已检查的 IP。默认只允许公网地址，不使用环境配置的 HTTP 代理，不跟随重定向。需要访问受信任的私网服务时，可在服务端设置 `mcp.allow.private=true`，链路本地地址和云元数据地址仍会被拒绝。官方 Registry 始终使用固定的公网域名和同样的出站检查。网关验证 TLS 证书，拒绝目标 URL 的查询参数和内嵌凭据。
 
 ## 管理员与用户操作
 

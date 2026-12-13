@@ -52,7 +52,6 @@ func ParseAndSortNotebooks(userNotebooks []info.Notebook, noParentDelete, needSo
 		newNotebooks.Usn = each.Usn
 		newNotebooks.IsTrash = each.IsTrash
 		newNotebooks.IsPrivate = each.IsPrivate
-		newNotebooks.IsBlog = each.IsBlog
 
 		// 存地址
 		userNotebooksMap[each.NotebookId] = &newNotebooks
@@ -171,6 +170,7 @@ func (this *NotebookService) AddNotebook(notebook info.Notebook) (bool, info.Not
 	}
 
 	notebook.UrlTitle = GetUrTitle(notebook.UserId.Hex(), notebook.Title, "notebook", notebook.NotebookId.Hex())
+	notebook.IsBlog = false
 	notebook.Usn = userService.IncrUsn(notebook.UserId.Hex())
 	now := time.Now()
 	notebook.CreatedTime = now
@@ -248,13 +248,6 @@ func (this *NotebookService) UpdateNotebookApi(userId, notebookId, title, parent
 	return false, "", notebook
 }
 
-// 判断是否是blog
-func (this *NotebookService) IsBlog(notebookId string) bool {
-	notebook := info.Notebook{}
-	db.GetByQWithFields(db.Notebooks, bson.M{"_id": bson.ObjectIdHex(notebookId)}, []string{"IsBlog"}, &notebook)
-	return notebook.IsBlog
-}
-
 // 判断是否是我的notebook
 func (this *NotebookService) IsMyNotebook(notebookId, userId string) bool {
 	return db.Has(db.Notebooks, bson.M{"_id": bson.ObjectIdHex(notebookId), "UserId": bson.ObjectIdHex(userId)})
@@ -291,45 +284,6 @@ func (this *NotebookService) SetPrivate(userId, notebookId string, private bool,
 		return true
 	}
 	return db.UpdateByQMap(db.Notebooks, bson.M{"_id": notebook.NotebookId, "UserId": notebook.UserId, "Usn": notebook.Usn}, bson.M{"IsPrivate": private, "Usn": userService.IncrUsn(userId)})
-}
-
-// ToBlog or Not
-func (this *NotebookService) ToBlog(userId, notebookId string, isBlog bool) bool {
-	updates := bson.M{"IsBlog": isBlog, "Usn": userService.IncrUsn(userId)}
-	// 笔记本
-	db.UpdateByIdAndUserIdMap(db.Notebooks, notebookId, userId, updates)
-
-	// 更新笔记
-	q := bson.M{"UserId": bson.ObjectIdHex(userId),
-		"NotebookId": bson.ObjectIdHex(notebookId)}
-	data := bson.M{"IsBlog": isBlog}
-	if isBlog {
-		data["PublicTime"] = time.Now()
-	} else {
-		data["HasSelfDefined"] = false
-	}
-	// usn
-	data["Usn"] = userService.IncrUsn(userId)
-	db.UpdateByQMap(db.Notes, q, data)
-
-	// noteContents也更新, 这个就麻烦了, noteContents表没有NotebookId
-	// 先查该notebook下所有notes, 得到id
-	notes := []info.Note{}
-	db.ListByQWithFields(db.Notes, q, []string{"_id"}, &notes)
-	if len(notes) > 0 {
-		noteIds := make([]bson.ObjectId, len(notes))
-		for i, each := range notes {
-			noteIds[i] = each.NoteId
-		}
-		db.UpdateByQMap(db.NoteContents, bson.M{"_id": bson.M{"$in": noteIds}}, bson.M{"IsBlog": isBlog})
-	}
-
-	// 重新计算tags
-	go (func() {
-		blogService.ReCountBlogTags(userId)
-	})()
-
-	return true
 }
 
 // Empty notebooks enter Trash; non-empty subtrees require explicit opt-in.

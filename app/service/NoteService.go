@@ -98,16 +98,6 @@ func (this *NoteService) GetNoteByIdAndUserId(noteId, userId string) (note info.
 	return
 }
 
-// 得到blog, blogService用
-// 不要传userId, 因为是公开的
-func (this *NoteService) GetBlogNote(noteId string) (note info.Note) {
-	note = info.Note{}
-	db.GetByQ(db.Notes, bson.M{"_id": bson.ObjectIdHex(noteId),
-		"IsBlog": true, "IsTrash": false, "IsDeleted": false}, &note)
-	return
-}
-
-// 通过id, userId得到noteContent
 func (this *NoteService) GetNoteContent(noteContentId, userId string) (noteContent info.NoteContent) {
 	noteContent = info.NoteContent{}
 	db.GetByIdAndUserId(db.NoteContents, noteContentId, userId, &noteContent)
@@ -286,7 +276,6 @@ func (this *NoteService) ToApiNote(note *info.Note, files []info.NoteFile) info.
 		Tags:               note.Tags,
 		IsMarkdown:         note.IsMarkdown,
 		BlockExternalMedia: note.BlockExternalMedia,
-		IsBlog:             note.IsBlog,
 		IsStar:             note.IsStar,
 		IsPrivate:          note.IsPrivate,
 		IsTrash:            note.IsTrash,
@@ -346,15 +335,12 @@ func (this *NoteService) getFiles(noteIds []bson.ObjectId) map[string][]info.Not
 // 列出note, 排序规则, 还有分页
 // CreatedTime, UpdatedTime, title 来排序
 func (this *NoteService) ListNotes(userId, notebookId string,
-	isTrash bool, pageNumber, pageSize int, sortField string, isAsc bool, isBlog bool) (count int, notes []info.Note) {
+	isTrash bool, pageNumber, pageSize int, sortField string, isAsc bool) (count int, notes []info.Note) {
 	notes = []info.Note{}
 	skipNum, sortFieldR := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
 
 	// 不是trash的
 	query := bson.M{"UserId": bson.ObjectIdHex(userId), "IsTrash": isTrash, "IsDeleted": false}
-	if isBlog {
-		query["IsBlog"] = true
-	}
 	if notebookId != "" {
 		query["NotebookId"] = bson.ObjectIdHex(notebookId)
 	}
@@ -391,7 +377,7 @@ func (this *NoteService) ListStarNotes(userId string, pageNumber, pageSize int, 
 // 通过noteIds来查询
 // ShareService调用
 func (this *NoteService) ListNotesByNoteIdsWithPageSort(noteIds []bson.ObjectId, userId string,
-	pageNumber, pageSize int, sortField string, isAsc bool, isBlog bool) (notes []info.Note) {
+	pageNumber, pageSize int, sortField string, isAsc bool) (notes []info.Note) {
 	skipNum, sortFieldR := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
 	notes = []info.Note{}
 
@@ -409,31 +395,10 @@ func (this *NoteService) ListNotesByNoteIds(noteIds []bson.ObjectId) (notes []in
 	return
 }
 
-// blog需要
-func (this *NoteService) ListNoteContentsByNoteIds(noteIds []bson.ObjectId) (notes []info.NoteContent) {
-	notes = []info.NoteContent{}
-
-	db.ListByQ(db.NoteContents, bson.M{"_id": bson.M{"$in": noteIds}}, &notes)
-	return
-}
-
-// 只得到abstract, 不需要content
-func (this *NoteService) ListNoteAbstractsByNoteIds(noteIds []bson.ObjectId) (notes []info.NoteContent) {
-	notes = []info.NoteContent{}
-	db.ListByQWithFields(db.NoteContents, bson.M{"_id": bson.M{"$in": noteIds}}, []string{"_id", "Abstract"}, &notes)
-	return
-}
-func (this *NoteService) ListNoteContentByNoteIds(noteIds []bson.ObjectId) (notes []info.NoteContent) {
-	notes = []info.NoteContent{}
-	db.ListByQWithFields(db.NoteContents, bson.M{"_id": bson.M{"$in": noteIds}}, []string{"_id", "Abstract", "Content"}, &notes)
-	return
-}
-
 // 添加笔记
-// 首先要判断Notebook是否是Blog, 是的话设为blog
 // [ok]
 
-func (this *NoteService) AddNote(note info.Note, fromApi bool, preserveTimes ...bool) info.Note {
+func (this *NoteService) AddNote(note info.Note, preserveTimes ...bool) info.Note {
 	if note.NoteId.Hex() == "" {
 		noteId := bson.NewObjectId()
 		note.NoteId = noteId
@@ -446,20 +411,17 @@ func (this *NoteService) AddNote(note info.Note, fromApi bool, preserveTimes ...
 	}
 
 	note.IsTrash = false
+	note.IsBlog = false
+	note.IsTop = false
+	note.IsRecommend = false
+	note.HasSelfDefined = false
+	note.PublicTime = time.Time{}
+	note.RecommendTime = time.Time{}
 	note.UpdatedUserId = note.UserId
 	note.UrlTitle = GetUrTitle(note.UserId.Hex(), note.Title, "note", note.NoteId.Hex())
 	note.Usn = userService.IncrUsn(note.UserId.Hex())
 
 	notebookId := note.NotebookId.Hex()
-
-	// api会传IsBlog, web不会传
-	if !fromApi {
-		// 设为blog
-		note.IsBlog = notebookService.IsBlog(notebookId)
-	}
-	//	if note.IsBlog {
-	note.PublicTime = note.UpdatedTime
-	//	}
 
 	if !db.Insert(db.Notes, note) {
 		return info.Note{}
@@ -479,7 +441,7 @@ func (this *NoteService) AddSharedNote(note info.Note, myUserId bson.ObjectId) i
 	// 判断我是否有权限添加
 	if shareService.HasUpdateNotebookPerm(note.UserId.Hex(), myUserId.Hex(), note.NotebookId.Hex()) {
 		note.CreatedUserId = myUserId // 是我给共享我的人创建的
-		return this.AddNote(note, false)
+		return this.AddNote(note)
 	}
 	return info.Note{}
 }
@@ -494,6 +456,7 @@ func (this *NoteService) AddNoteContent(noteContent info.NoteContent, preserveTi
 	}
 
 	noteContent.UpdatedUserId = noteContent.UserId
+	noteContent.IsBlog = false
 	if !db.Insert(db.NoteContents, noteContent) {
 		return info.NoteContent{}
 	}
@@ -503,49 +466,6 @@ func (this *NoteService) AddNoteContent(noteContent info.NoteContent, preserveTi
 
 	return noteContent
 }
-
-// API, abstract, desc需要这里获取
-// 不需要
-/*
-func (this *NoteService) AddNoteAndContentApi(note info.Note, noteContent info.NoteContent, myUserId bson.ObjectId) info.Note {
-	if(note.NoteId.Hex() == "") {
-		noteId := bson.NewObjectId();
-		note.NoteId = noteId;
-	}
-	note.CreatedTime = time.Now()
-	note.UpdatedTime = note.CreatedTime
-	note.IsTrash = false
-	note.UpdatedUserId = note.UserId
-	note.UrlTitle = GetUrTitle(note.UserId.Hex(), note.Title, "note")
-	note.Usn = userService.IncrUsn(note.UserId.Hex())
-
-	// desc这里获取
-	desc := SubStringHTMLToRaw(noteContent.Content, 50)
-	note.Desc = desc;
-
-	// 设为blog
-	notebookId := note.NotebookId.Hex()
-	note.IsBlog = notebookService.IsBlog(notebookId)
-
-	if note.IsBlog {
-		note.PublicTime = note.UpdatedTime
-	}
-
-	db.Insert(db.Notes, note)
-
-	// tag1, 不需要了
-//	tagService.AddTags(note.UserId.Hex(), note.Tags)
-
-	// recount notebooks' notes number
-	notebookService.ReCountNotebookNumberNotes(notebookId)
-
-	// 这里, 添加到内容中
-	abstract := SubStringHTML(noteContent.Content, 200, "")
-	noteContent.Abstract = abstract
-	this.AddNoteContent(noteContent)
-
-	return note
-}*/
 
 // 添加笔记和内容
 // 这里使用 info.NoteAndContent 接收?
@@ -569,7 +489,7 @@ func (this *NoteService) AddNoteAndContent(note info.Note, noteContent info.Note
 	if note.UserId != myUserId {
 		note = this.AddSharedNote(note, myUserId)
 	} else {
-		note = this.AddNote(note, false, preserveTimes...)
+		note = this.AddNote(note, preserveTimes...)
 	}
 	if note.NoteId != "" {
 		if saved := this.AddNoteContent(noteContent, preserveTimes...); saved.NoteId == "" {
@@ -589,7 +509,7 @@ func (this *NoteService) AddNoteAndContentApi(note info.Note, noteContent info.N
 	if note.UserId != myUserId {
 		note = this.AddSharedNote(note, myUserId)
 	} else {
-		note = this.AddNote(note, true, preserveTimes...)
+		note = this.AddNote(note, preserveTimes...)
 	}
 	if note.NoteId != "" {
 		if saved := this.AddNoteContent(noteContent, preserveTimes...); saved.NoteId == "" {
@@ -638,12 +558,6 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 		return false, "conflict", 0
 	}
 
-	// 是否已自定义
-	if note.IsBlog && note.HasSelfDefined {
-		delete(needUpdate, "ImgSrc")
-		delete(needUpdate, "Desc")
-	}
-
 	needUpdate["UpdatedUserId"] = bson.ObjectIdHex(updatedUserId)
 
 	// 可以将时间传过来
@@ -657,31 +571,6 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 	afterUsn := userService.IncrUsn(userId)
 	needUpdate["Usn"] = afterUsn
 
-	needRecountTags := false
-
-	// 是否修改了isBlog
-	// 也要修改noteContents的IsBlog
-	if isBlog, ok := needUpdate["IsBlog"]; ok {
-		isBlog2 := isBlog.(bool)
-		if note.IsBlog != isBlog2 {
-			// 重新发布成博客
-			if !note.IsBlog {
-				needUpdate["PublicTime"] = needUpdate["UpdatedTime"]
-			}
-
-			needRecountTags = true
-		}
-	}
-
-	// 添加tag2
-	// TODO 这个tag去掉, 添加tag另外添加, 不要这个
-	if _, ok := needUpdate["Tags"]; ok {
-		// 如果是博客, 标签改了, 那么重新计算
-		if note.IsBlog {
-			needRecountTags = true
-		}
-	}
-
 	ok = db.UpdateByQMap(db.Notes, bson.M{"_id": note.NoteId, "UserId": note.UserId, "Usn": note.Usn, "IsDeleted": false}, needUpdate)
 	if !ok {
 		return ok, "conflict", 0
@@ -689,17 +578,6 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 	if tags, changed := needUpdate["Tags"]; changed {
 		tagService.AddTagsI(userId, tags)
 	}
-	if isBlog, changed := needUpdate["IsBlog"].(bool); changed && isBlog != note.IsBlog {
-		this.UpdateNoteContentIsBlog(noteId, userId, isBlog)
-	}
-
-	if needRecountTags {
-		// 重新计算tags
-		go (func() {
-			blogService.ReCountBlogTags(userId)
-		})()
-	}
-
 	// 重新获取之
 	note = this.GetNoteById(noteId)
 
@@ -730,11 +608,6 @@ func (this *NoteService) UpdateNote(updatedUserId, noteId string, needUpdate bso
 	}
 
 	return true, "", afterUsn
-}
-
-// 当设置/取消了笔记为博客
-func (this *NoteService) UpdateNoteContentIsBlog(noteId, userId string, isBlog bool) {
-	db.UpdateByIdAndUserIdMap(db.NoteContents, noteId, userId, bson.M{"IsBlog": isBlog})
 }
 
 // 附件修改, 增加noteIncr
@@ -791,9 +664,6 @@ func (this *NoteService) UpdateNoteContent(updatedUserId, noteId, content, abstr
 		if !ok {
 			return false, "historySaveFailed", 0
 		}
-		if note.IsBlog && note.HasSelfDefined {
-			abstract = this.GetNoteContent(noteId, userId).Abstract
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		next, err := db.SaveNoteContentCAS(ctx, userId, noteId, expected, content, abstract, updatedTime, history)
@@ -811,10 +681,6 @@ func (this *NoteService) UpdateNoteContent(updatedUserId, noteId, content, abstr
 		"Content":     content,
 		"Abstract":    abstract,
 		"UpdatedTime": updatedTime}
-
-	if note.IsBlog && note.HasSelfDefined {
-		delete(data, "Abstract")
-	}
 
 	// usn, 修改笔记不可能单独修改内容
 	afterUsn := note.Usn
@@ -908,37 +774,9 @@ func (this *NoteService) AIPrivate(note info.Note) bool {
 	return false
 }
 
-func (this *NoteService) ToBlog(userId, noteId string, isBlog, isTop bool) bool {
-	noteUpdate := bson.M{}
-	if isTop {
-		isBlog = true
-	}
-	if !isBlog {
-		isTop = false
-	}
-	noteUpdate["IsBlog"] = isBlog
-	noteUpdate["IsTop"] = isTop
-	if isBlog {
-		noteUpdate["PublicTime"] = time.Now()
-	} else {
-		noteUpdate["HasSelfDefined"] = false
-	}
-	noteUpdate["Usn"] = userService.IncrUsn(userId)
-
-	ok := db.UpdateByIdAndUserIdMap(db.Notes, noteId, userId, noteUpdate)
-	// 重新计算tags
-	go (func() {
-		this.UpdateNoteContentIsBlog(noteId, userId, isBlog)
-
-		blogService.ReCountBlogTags(userId)
-	})()
-	return ok
-}
-
 // 移动note
 // trash, 正常的都可以用
 // 1. 要检查下notebookId是否是自己的
-// 2. 要判断之前是否是blog, 如果不是, 那么notebook是否是blog?
 func (this *NoteService) MoveNote(noteId, notebookId, userId string) info.Note {
 	if notebookService.IsMyNotebook(notebookId, userId) {
 		note := this.GetNote(noteId, userId)
@@ -951,9 +789,6 @@ func (this *NoteService) MoveNote(noteId, notebookId, userId string) info.Note {
 			}})
 
 		if re {
-			// 更新blog状态
-			this.updateToNotebookBlog(noteId, notebookId, userId)
-
 			// recount notebooks' notes number
 			notebookService.ReCountNotebookNumberNotes(notebookId)
 			// 之前不是trash才统计, trash本不在统计中的
@@ -967,29 +802,7 @@ func (this *NoteService) MoveNote(noteId, notebookId, userId string) info.Note {
 	return info.Note{}
 }
 
-// 如果自己的blog状态是true, 不用改变,
-// 否则, 如果notebookId的blog是true, 则改为true之
-// 返回blog状态
-// move, copy时用
-func (this *NoteService) updateToNotebookBlog(noteId, notebookId, userId string) bool {
-	if this.IsBlog(noteId) {
-		return true
-	}
-	if notebookService.IsBlog(notebookId) {
-		db.UpdateByIdAndUserId(db.Notes, noteId, userId,
-			bson.M{"$set": bson.M{"IsBlog": true, "PublicTime": time.Now()}}) // life
-		return true
-	}
-	return false
-}
-
 // 判断是否是blog
-func (this *NoteService) IsBlog(noteId string) bool {
-	note := info.Note{}
-	db.GetByQWithFields(db.Notes, bson.M{"_id": bson.ObjectIdHex(noteId)}, []string{"IsBlog"}, &note)
-	return note.IsBlog
-}
-
 // 复制note
 // 正常的可以用
 // 先查, 再新建
@@ -1013,13 +826,8 @@ func (this *NoteService) CopyNote(noteId, notebookId, userId string) info.Note {
 		noteContent.NoteId = note.NoteId
 		note = this.AddNoteAndContent(note, noteContent, note.UserId)
 
-		// 更新blog状态
-		isBlog := this.updateToNotebookBlog(note.NoteId.Hex(), notebookId, userId)
-
 		// recount
 		notebookService.ReCountNotebookNumberNotes(notebookId)
-
-		note.IsBlog = isBlog
 
 		return note
 	}
@@ -1063,8 +871,6 @@ func (this *NoteService) copySharedNoteVersion(noteId, notebookId, fromUserId, m
 		}
 		note.NotebookId = bson.ObjectIdHex(notebookId)
 		note.UserId = bson.ObjectIdHex(myUserId)
-		note.IsTop = false
-		note.IsBlog = false // 别人的可能是blog
 
 		note.ImgSrc = "" // 为什么清空, 因为图片需要复制, 先清空
 
@@ -1088,13 +894,9 @@ func (this *NoteService) copySharedNoteVersion(noteId, notebookId, fromUserId, m
 		// 添加之
 		note = this.AddNoteAndContent(note, noteContent, note.UserId)
 
-		// 更新blog状态
-		isBlog := this.updateToNotebookBlog(note.NoteId.Hex(), notebookId, myUserId)
-
 		// recount
 		notebookService.ReCountNotebookNumberNotes(notebookId)
 
-		note.IsBlog = isBlog
 		return note
 	}
 
@@ -1114,7 +916,7 @@ func (this *NoteService) GetNotebookId(noteId string) bson.ObjectId {
 
 // ------------------
 // 搜索Note, 博客使用了
-func (this *NoteService) SearchNote(key, userId string, pageNumber, pageSize int, sortField string, isAsc, isBlog bool) (count int, notes []info.Note) {
+func (this *NoteService) SearchNote(key, userId string, pageNumber, pageSize int, sortField string, isAsc bool) (count int, notes []info.Note) {
 	notes = []info.Note{}
 	skipNum, sortFieldR := parsePageAndSort(pageNumber, pageSize, sortField, isAsc)
 
@@ -1129,9 +931,6 @@ func (this *NoteService) SearchNote(key, userId string, pageNumber, pageSize int
 		"IsDeleted": false, // 不能搜索已删除了的
 		"$or":       orQ,
 	}
-	if isBlog {
-		query["IsBlog"] = true
-	}
 	count = db.Count(db.Notes, query)
 	db.ListByQOptions(db.Notes, query, &notes, db.QueryOptions{
 		Sort: []string{sortFieldR, "_id"}, Skip: skipNum, Limit: pageSize,
@@ -1139,13 +938,13 @@ func (this *NoteService) SearchNote(key, userId string, pageNumber, pageSize int
 
 	// 如果 < pageSize 那么搜索content, 且id不在这些id之间的
 	if len(notes) < pageSize {
-		notes = this.searchNoteFromContent(notes, userId, key, pageSize, sortFieldR, isBlog)
+		notes = this.searchNoteFromContent(notes, userId, key, pageSize, sortFieldR)
 	}
 	return
 }
 
 // 搜索noteContents, 补集pageSize个
-func (this *NoteService) searchNoteFromContent(notes []info.Note, userId, key string, pageSize int, sortField string, isBlog bool) []info.Note {
+func (this *NoteService) searchNoteFromContent(notes []info.Note, userId, key string, pageSize int, sortField string) []info.Note {
 	var remain = pageSize - len(notes)
 	noteIds := make([]bson.ObjectId, len(notes))
 	for i, note := range notes {
@@ -1156,9 +955,6 @@ func (this *NoteService) searchNoteFromContent(notes []info.Note, userId, key st
 		"_id":     bson.M{"$nin": noteIds},
 		"UserId":  bson.ObjectIdHex(userId),
 		"Content": bson.M{"$regex": bson.RegEx{".*?" + key + ".*", "i"}},
-	}
-	if isBlog {
-		query["IsBlog"] = true
 	}
 	db.ListByQOptions(db.NoteContents, query, &noteContents, db.QueryOptions{
 		Sort: []string{sortField}, Limit: remain, Fields: []string{"_id"},
@@ -1210,13 +1006,6 @@ func (this *NoteService) SearchNoteByTags(tags []string, userId string, pageNumb
 // 统计
 func (this *NoteService) CountNote(userId string) int {
 	q := bson.M{"IsTrash": false, "IsDeleted": false}
-	if userId != "" {
-		q["UserId"] = bson.ObjectIdHex(userId)
-	}
-	return db.Count(db.Notes, q)
-}
-func (this *NoteService) CountBlog(userId string) int {
-	q := bson.M{"IsBlog": true, "IsTrash": false, "IsDeleted": false}
 	if userId != "" {
 		q["UserId"] = bson.ObjectIdHex(userId)
 	}

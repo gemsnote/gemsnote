@@ -4,7 +4,6 @@
 
 # module:testrunner
 
-# Home is My Blog
 GET     /                                      Web.Page
 GET     /note                                  Web.Page
 # gemsnote home
@@ -33,7 +32,6 @@ POST	/findPasswordUpdate							Auth.FindPasswordUpdate
 * /note/copyNote Note.CopyNote
 * /note/copySharedNote Note.CopySharedNote
 * /note/searchNoteByTags Note.SearchNoteByTags
-* /note/setNote2Blog Note.SetNote2Blog
 * /note/exportPdf Note.ExportPDF
 * /note/toPdf Note.ToPdf
 * /note/getNoteAndContentBySrc Note.GetNoteAndContentBySrc
@@ -225,16 +223,14 @@ GET     /user/activeEmail                       Web.Page
 GET     /user/updateEmail                       Web.Page
 GET     /user/account                           Web.Page
 
-# Removed public publishing features
-GET     /blog                                   Deprecated.Gone
-*       /blog/*path                             Deprecated.Gone
-GET     /preview                                Deprecated.Gone
-*       /preview/*path                          Deprecated.Gone
 
 # Map static resources from the /app/public folder to the /public path
 GET     /favicon.ico                            Static.Serve("public/images/favicon.ico")
+GET     /public/images/blog/default_avatar.png   Static.Serve("public/images","default_avatar.png")
 GET     /public/*filepath                       Static.Serve("public")
 GET     /js/*filepath                       Static.Serve("public/js")
+GET     /images/blog/default_avatar.png          Static.Serve("public/images","default_avatar.png")
+GET     /images/blog/tag.png                     Static.Serve("public/images","note-tag.png")
 GET     /images/*filepath                       Static.Serve("public/images")
 GET     /img/*filepath                       Static.Serve("public/img")
 GET     /css/*filepath                       Static.Serve("public/css")
@@ -248,7 +244,6 @@ GET     /upload/*filepath                       Static.Serve("public/upload")
 *       /member               	MemberIndex.Index
 *       /member/index           MemberIndex.Index
 
-# 不知道为什么, group就是不行 member/blog可以
 *       /member/group/index           MemberGroup.Index
 *       /member/group/addGroup           MemberGroup.AddGroup
 *       /member/group/updateGroupTitle           MemberGroup.UpdateGroupTitle

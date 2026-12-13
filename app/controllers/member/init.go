@@ -18,7 +18,6 @@ var notebookService *service.NotebookService
 var noteContentHistoryService *service.NoteContentHistoryService
 var authService *service.AuthService
 var shareService *service.ShareService
-var blogService *service.BlogService
 var tagService *service.TagService
 var pwdService *service.PwdService
 var tokenService *service.TokenService
@@ -30,7 +29,6 @@ var attachService *service.AttachService
 var configService *service.ConfigService
 var emailService *service.EmailService
 var upgradeService *service.UpgradeService
-var themeService *service.ThemeService
 var sessionService *service.SessionService
 
 // 拦截器
@@ -46,11 +44,6 @@ var commonUrl = map[string]map[string]bool{"Index": map[string]bool{"Index": tru
 	"FindPasswordUpdate": true,
 	"Suggestion":         true,
 },
-	"Blog": map[string]bool{"Index": true,
-		"View":       true,
-		"AboutMe":    true,
-		"SearchBlog": true,
-	},
 	// 用户的激活与修改邮箱都不需要登录, 通过链接地址
 	"User": map[string]bool{"UpdateEmail": true,
 		"ActiveEmail": true,
@@ -110,30 +103,10 @@ func AuthInterceptor(c *revel.Controller) revel.Result {
 	return c.Redirect("/login")
 }
 
-// memberMutationMethods lists the Member actions that change state. Other
-// actions only render pages, so they must stay reachable with GET.
-var memberMutationMethods = map[string]map[string]bool{
-	"MemberBlog": {
-		"UpdateBlogUrlTitle": true, "UpdateBlogAbstract": true, "DoUpdateBlogAbstract": true,
-		"UpateCateIds": true, "UpdateCateUrlTitle": true,
-		"DoAddOrUpdateSingle": true, "SortSingles": true, "DeleteSingle": true, "UpdateSingleUrlTitle": true,
-		"UpdateTplContent": true, "DeleteTpl": true,
-		"DeleteThemeImage": true, "UploadThemeImage": true,
-		"ActiveTheme": true, "DeleteTheme": true, "PublicTheme": true,
-	},
-}
-
-func isMemberMutation(controller, method string) bool {
-	if controller == "MemberGroup" {
-		return method != "Index"
-	}
-	return memberMutationMethods[controller][method]
-}
-
 func MutationInterceptor(c *revel.Controller) revel.Result {
 	controller := strings.Title(c.Name)
 	method := strings.Title(c.MethodName)
-	if !isMemberMutation(controller, method) {
+	if controller != "MemberGroup" || method == "Index" {
 		return nil
 	}
 	if c.Request.Method != "POST" {
@@ -158,7 +131,6 @@ func InitService() {
 	userService = service.UserS
 	groupService = service.GroupS
 	tagService = service.TagS
-	blogService = service.BlogS
 	tokenService = service.TokenS
 	noteImageService = service.NoteImageS
 	fileService = service.FileS
@@ -170,17 +142,14 @@ func InitService() {
 	configService = service.ConfigS
 	emailService = service.EmailS
 	upgradeService = service.UpgradeS
-	themeService = service.ThemeS
 	sessionService = service.SessionS
 }
 
 func init() {
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &MemberIndex{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &MemberUser{})
-	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &MemberBlog{})
 	revel.InterceptFunc(AuthInterceptor, revel.BEFORE, &MemberGroup{})
 	revel.InterceptFunc(MutationInterceptor, revel.BEFORE, &MemberGroup{})
-	revel.InterceptFunc(MutationInterceptor, revel.BEFORE, &MemberBlog{})
 	revel.OnAppStart(func() {
 	})
 }

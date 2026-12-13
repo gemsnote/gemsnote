@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS configs (
 );
 CREATE TABLE IF NOT EXISTS sessions (
  id CHAR(24) PRIMARY KEY, session_id TEXT NOT NULL, login_times INTEGER NOT NULL DEFAULT 0,
- captcha TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
+ captcha TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'legacy',
  created_time TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_time TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS tokens (
@@ -183,5 +183,14 @@ CREATE INDEX IF NOT EXISTS idx_share_notebooks_target ON share_notebooks(to_user
 CREATE INDEX IF NOT EXISTS idx_files_user_album ON files(user_id, album_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_upload_key ON files(upload_key) WHERE upload_key <> '';
 CREATE INDEX IF NOT EXISTS idx_blog_comments_note ON blog_comments(note_id, created_time);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_kind_created ON sessions(kind, created_time);
+CREATE INDEX IF NOT EXISTS idx_sessions_kind_updated ON sessions(kind, updated_time);
+CREATE INDEX IF NOT EXISTS idx_attachs_note ON attachs(note_id);
+CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id);
+CREATE INDEX IF NOT EXISTS idx_note_images_image ON note_images(image_id);
+CREATE INDEX IF NOT EXISTS idx_tokens_token ON tokens(token);
 
 COMMIT;

@@ -20,18 +20,6 @@ type File struct {
 	BaseController
 }
 
-// 上传的是博客logo
-// TODO logo不要设置权限, 另外的目录
-func (c File) UploadBlogLogo() revel.Result {
-	re := c.uploadImage("blogLogo", "")
-
-	c.ViewArgs["fileUrlPath"] = re.Id
-	c.ViewArgs["resultCode"] = re.Code
-	c.ViewArgs["resultMsg"] = re.Msg
-
-	return c.RenderTemplate("file/blog_logo.html")
-}
-
 // 拖拉上传, pasteImage
 // noteId 是为了判断是否是协作的note, 如果是则需要复制一份到note owner中
 func (c File) PasteImage(noteId string) revel.Result {
@@ -141,7 +129,7 @@ func (c File) uploadImage(from, albumId string, managed ...info.File) (re info.R
 
 	userId := c.GetUserId()
 
-	if from == "logo" || from == "blogLogo" {
+	if from == "logo" {
 		fileUrlPath = "public/upload/" + Digest3(userId) + "/" + userId + "/images/logo"
 	} else {
 		// fileUrlPath = "files/" + Digest3(userId) + "/" + userId + "/" + Digest2(newGuid) + "/images"
@@ -175,8 +163,6 @@ func (c File) uploadImage(from, albumId string, managed ...info.File) (re info.R
 	var maxFileSize float64
 	if from == "logo" {
 		maxFileSize = configService.GetUploadSize("uploadAvatarSize")
-	} else if from == "blogLogo" {
-		maxFileSize = configService.GetUploadSize("uploadBlogLogoSize")
 	} else {
 		maxFileSize = configService.GetUploadSize("uploadImageSize")
 	}
@@ -222,7 +208,7 @@ func (c File) uploadImage(from, albumId string, managed ...info.File) (re info.R
 	fileInfo.FileId = id
 	fileId = id.Hex()
 
-	if from == "logo" || from == "blogLogo" {
+	if from == "logo" {
 		fileId = fileUrlPath
 	}
 

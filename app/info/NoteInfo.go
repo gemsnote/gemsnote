@@ -23,7 +23,7 @@ type Note struct {
 	IsTrash   bool `IsTrash` // 是否是trash, 默认是false
 	IsPrivate bool `IsPrivate`
 
-	IsBlog         bool   `IsBlog,omitempty`      // 是否设置成了blog 2013/12/29 新加
+	IsBlog         bool   `IsBlog,omitempty`      // Historical publishing flag.
 	UrlTitle       string `UrlTitle,omitempty`    // 博客的url标题, 为了更友好的url, 在UserId, UrlName下唯一
 	IsRecommend    bool   `IsRecommend,omitempty` // 是否为推荐博客 2014/9/24新加
 	IsTop          bool   `IsTop,omitempty`       // blog是否置顶
@@ -58,7 +58,7 @@ type NoteContent struct {
 	NoteId bson.ObjectId `bson:"_id,omitempty"`
 	UserId bson.ObjectId `bson:"UserId"`
 
-	IsBlog bool `IsBlog,omitempty` // 为了搜索博客
+	IsBlog bool `IsBlog,omitempty` // Historical publishing flag.
 
 	Content  string `Content`
 	Abstract string `Abstract` // 摘要, 有html标签, 比content短, 在博客展示需要, 不放在notes表中
@@ -124,7 +124,7 @@ type NoteOrContent struct {
 	IsNew      bool
 	IsMarkdown bool
 	FromUserId string // 为共享而新建
-	IsBlog     bool   // 是否是blog, 更新note不需要修改, 添加note时才有可能用到, 此时需要判断notebook是否设为Blog
+	IsBlog     bool   // Retained for compatibility with older clients.
 }
 
 // 分开的

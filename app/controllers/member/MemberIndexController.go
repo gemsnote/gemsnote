@@ -16,7 +16,6 @@ func (c MemberIndex) Index() revel.Result {
 	c.ViewArgs["title"] = c.Message("Gemsnote Member Center")
 
 	c.ViewArgs["countNote"] = noteService.CountNote(c.GetUserId())
-	c.ViewArgs["countBlog"] = noteService.CountBlog(c.GetUserId())
 
 	c.SetLocale()
 

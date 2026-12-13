@@ -1,23 +1,9 @@
 package controllers
 
-import (
-	"github.com/gemsnote/gemsnote/app/info"
-	"github.com/revel/revel"
-	//	. "github.com/gemsnote/gemsnote/app/lea"
-)
-
-// 首页
+import "github.com/revel/revel"
 
 type Index struct {
 	BaseController
-}
-
-func (c Index) Default() revel.Result {
-	if configService.HomePageIsAdminsBlog() {
-		blog := Blog{c.BaseController}
-		return blog.Index(configService.GetAdminUsername())
-	}
-	return c.Index()
 }
 
 // gemsnote展示页, 没有登录的, 或已登录明确要进该页的
@@ -29,15 +15,7 @@ func (c Index) Index() revel.Result {
 	return c.RenderTemplate("home/index.html")
 }
 
-// 建议
-func (c Index) Suggestion(addr, suggestion string) revel.Result {
-	re := info.NewRe()
-	re.Ok = suggestionService.AddSuggestion(info.Suggestion{Addr: addr, UserId: c.GetObjectUserId(), Suggestion: suggestion})
-
-	// 发给我
-	go func() {
-		emailService.SendEmail("gemsnote@gemsnote.com", "建议", "UserId: "+c.GetUserId()+" <br /> Suggestions: "+suggestion)
-	}()
-
-	return c.RenderJSON(re)
+// Suggestion is retained so callers of the discontinued endpoint receive 410.
+func (c Index) Suggestion() revel.Result {
+	return (Deprecated{c.BaseController}).Gone()
 }

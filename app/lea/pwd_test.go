@@ -40,6 +40,16 @@ func TestGenerateHashUsesStrongCost(t *testing.T) {
 	}
 }
 
+func TestLegacyPasswordComparisonChecksFullDigest(t *testing.T) {
+	const password = "legacy"
+	hash := Md5(password)
+	for _, candidate := range []string{"0" + hash[1:], hash[:31] + "0"} {
+		if candidate != hash && ComparePwd(password, candidate) {
+			t.Fatal("accepted a modified legacy digest")
+		}
+	}
+}
+
 func TestPasswordValidationRequiresEightCharacters(t *testing.T) {
 	InitVd()
 	if ok, _ := Vd("password", "1234567"); ok {

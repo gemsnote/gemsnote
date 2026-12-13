@@ -139,14 +139,14 @@ func (c ApiNote) GetNotes(notebookId string) revel.Result {
 		re.Msg = "notebookIdInvalid"
 		return c.RenderJSON(re)
 	}
-	_, notes := noteService.ListNotes(c.getUserId(), notebookId, false, c.GetPage(), pageSize, defaultSortField, false, false)
+	_, notes := noteService.ListNotes(c.getUserId(), notebookId, false, c.GetPage(), pageSize, defaultSortField, false)
 	return c.RenderJSON(c.notesPayload(noteService.ToApiNotes(notes)))
 }
 
 // 得到trash
 // [OK]
 func (c ApiNote) GetTrashNotes() revel.Result {
-	_, notes := noteService.ListNotes(c.getUserId(), "", true, c.GetPage(), pageSize, defaultSortField, false, false)
+	_, notes := noteService.ListNotes(c.getUserId(), "", true, c.GetPage(), pageSize, defaultSortField, false)
 	return c.RenderJSON(c.notesPayload(noteService.ToApiNotes(notes)))
 
 }
@@ -295,6 +295,7 @@ func (c ApiNote) GetNoteContent(noteId string) revel.Result {
 // 添加笔记
 // [OK]
 func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
+	noteOrContent.IsBlog = false
 	unlock := service.BeginNoteContentMutation()
 	defer unlock()
 
@@ -414,7 +415,6 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 		Tags:       noteOrContent.Tags,
 		Desc:       noteOrContent.Desc,
 		//		ImgSrc:     noteOrContent.ImgSrc,
-		IsBlog:             noteOrContent.IsBlog,
 		IsStar:             noteOrContent.IsStar,
 		IsPrivate:          noteOrContent.IsPrivate,
 		IsMarkdown:         noteOrContent.IsMarkdown,
@@ -425,7 +425,6 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 	}
 	noteContent := info.NoteContent{NoteId: note.NoteId,
 		UserId:      userId,
-		IsBlog:      note.IsBlog,
 		Content:     noteOrContent.Content,
 		Abstract:    noteOrContent.Abstract,
 		CreatedTime: noteOrContent.CreatedTime,
@@ -466,6 +465,7 @@ func (c ApiNote) AddNote(noteOrContent info.ApiNote) revel.Result {
 // 更新笔记
 // [OK]
 func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
+	noteOrContent.IsBlog = false
 	unlock := service.BeginNoteContentMutation()
 	defer unlock()
 
@@ -604,11 +604,6 @@ func (c ApiNote) UpdateNote(noteOrContent info.ApiNote) revel.Result {
 		noteUpdate["IsStar"] = noteOrContent.IsStar
 	}
 
-	// 是否是博客
-	if c.Has("IsBlog") {
-		needUpdateNote = true
-		noteUpdate["IsBlog"] = noteOrContent.IsBlog
-	}
 	/*
 		Log(c.Has("tags[0]"))
 		Log(c.Has("Tags[]"))

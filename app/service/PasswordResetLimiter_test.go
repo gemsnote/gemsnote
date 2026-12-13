@@ -51,7 +51,7 @@ func TestPasswordResetLimiterRecoversAfterWindow(t *testing.T) {
 func TestFindPwdThrottlesBeforeLookingUpTheAccount(t *testing.T) {
 	// An empty address is refused by the limiter, so the request must look
 	// successful without touching the database.
-	ok, msg := (&PwdService{}).FindPwd("")
+	ok, msg := (&PwdService{}).FindPwd("", "")
 	if !ok || msg != "" {
 		t.Fatalf("throttled request must stay indistinguishable: ok=%v msg=%q", ok, msg)
 	}

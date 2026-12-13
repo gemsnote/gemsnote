@@ -32,6 +32,15 @@ func ClientIP(c *revel.Controller) string {
 	return addr
 }
 
+// MailClientIP uses the same trusted proxy configuration as login. A
+// request without an address still shares an IP bucket.
+func MailClientIP(c *revel.Controller) string {
+	if ip := ClientIP(c); ip != "" {
+		return ip
+	}
+	return "unknown"
+}
+
 func isAPI2Request(c *revel.Controller) bool {
 	return c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/api2/")
 }
@@ -85,11 +94,9 @@ var notebookService *service.NotebookService
 var noteContentHistoryService *service.NoteContentHistoryService
 var authService *service.AuthService
 var shareService *service.ShareService
-var blogService *service.BlogService
 var tagService *service.TagService
 var pwdService *service.PwdService
 var tokenService *service.TokenService
-var suggestionService *service.SuggestionService
 var albumService *service.AlbumService
 var noteImageService *service.NoteImageService
 var fileService *service.FileService
@@ -97,7 +104,6 @@ var attachService *service.AttachService
 var configService *service.ConfigService
 var emailService *service.EmailService
 var sessionService *service.SessionService
-var themeService *service.ThemeService
 
 var pageSize = 1000
 var defaultSortField = "UpdatedTime"
@@ -113,22 +119,8 @@ var commonUrl = map[string]map[string]bool{"Index": map[string]bool{"Index": tru
 	"DoFindPassword":     true,
 	"FindPassword2":      true,
 	"FindPasswordUpdate": true,
-	"Suggestion":         true,
 },
 	"Note": map[string]bool{"ToPdf": true},
-	"Blog": map[string]bool{"Index": true,
-		"View":               true,
-		"AboutMe":            true,
-		"Cate":               true,
-		"ListCateLatest":     true,
-		"Search":             true,
-		"GetLikeAndComments": true,
-		"IncReadNum":         true,
-		"ListComments":       true,
-		"Single":             true,
-		"Archive":            true,
-		"Tags":               true,
-	},
 	// 用户的激活与修改邮箱都不需要登录, 通过链接地址
 	"User": map[string]bool{"UpdateEmail": true,
 		"ActiveEmail": true,
@@ -187,31 +179,28 @@ func AuthInterceptor(c *revel.Controller) revel.Result {
 	return c.Redirect("/login")
 }
 
-var webMutationMethods = map[string]map[string]bool{
-	"Tag":      {"UpdateTag": true, "DeleteTag": true},
-	"Album":    {"AddAlbum": true, "UpdateAlbum": true, "DeleteAlbum": true},
-	"Web":      {"Save": true, "Star": true, "Restore": true, "EmailChange": true, "AdminSettings": true, "AdminResetPwd": true, "AdminRegister": true},
-	"Notebook": {"DeleteNotebook": true, "AddNotebook": true, "UpdateNotebookTitle": true, "MoveNotebook": true, "DragNotebooks": true, "SetNotebook2Blog": true},
-	"Note":     {"UpdateNoteOrContent": true, "DeleteNote": true, "DeleteTrash": true, "MoveNote": true, "CopyNote": true, "CopySharedNote": true, "SetNote2Blog": true},
-	"Share":    {"AddShareNote": true, "AddShareNotebook": true, "UpdateShareNotePerm": true, "UpdateShareNotebookPerm": true, "DeleteShareNote": true, "DeleteShareNotebook": true, "DeleteShareNoteBySharedUser": true, "DeleteShareNotebookBySharedUser": true, "DeleteUserShareNoteAndNotebook": true, "AddShareNoteGroup": true, "DeleteShareNoteGroup": true, "UpdateShareNoteGroupPerm": true, "AddShareNotebookGroup": true, "DeleteShareNotebookGroup": true, "UpdateShareNotebookGroupPerm": true},
-	"User":     {"UpdateUsername": true, "UpdatePwd": true, "UpdateTheme": true, "ReSendActiveEmail": true, "UpdateColumnWidth": true, "UpdateLeftIsMin": true},
-	"File":     {"UploadBlogLogo": true, "PasteImage": true, "UploadAvatar": true, "UploadImageLeaui": true, "UpdateImageTitle": true, "DeleteImage": true, "CopyImage": true, "CopyHttpImage": true},
-	"Attach":   {"UploadAttach": true, "DeleteAttach": true},
+var legacyReadActions = map[string]map[string]bool{
+	"Album":    {"Index": true, "GetAlbums": true},
+	"Attach":   {"GetAttachs": true, "Download": true, "DownloadAll": true},
+	"File":     {"GetImages": true, "ImageUploadStatus": true, "OutputImage": true},
+	"Note":     {"Index": true, "ListNotes": true, "ListTrashNotes": true, "GetNoteAndContent": true, "GetNoteAndContentBySrc": true, "GetNoteContent": true, "SearchNote": true, "SearchNoteByTags": true, "ToPdf": true, "ExportPdf": true},
+	"Notebook": {"Index": true, "GetNotebooks": true},
+	"Share":    {"ListShareNotes": true, "GetShareNoteContent": true, "ListNoteShareUserInfo": true, "ListNotebookShareUserInfo": true},
+	"User":     {"Account": true},
+	"Web":      {"Page": true, "Bootstrap": true, "Notes": true, "Document": true, "Groups": true, "ShareMembers": true, "EmailStatus": true, "AdminData": true},
 }
 
-// Legacy Web actions are retained for API compatibility, but browser state
-// changes must be same-origin POST requests. /api controllers are separate and
-// continue to use their token contract.
+// Guard legacy actions by default on the controllers where this interceptor
+// is registered. API2 uses explicit routes and bearer-token authentication.
 func WebMutationInterceptor(c *revel.Controller) revel.Result {
-	methods := webMutationMethods[strings.Title(c.Name)]
-	if methods == nil || !methods[strings.Title(c.MethodName)] {
+	if isAPI2Request(c) || legacyReadActions[c.Name][c.MethodName] {
 		return nil
 	}
 	if c.Request.Method != "POST" {
 		c.Response.Status = 405
 		return c.RenderJSON(info.Re{Ok: false, Msg: "methodNotAllowed"})
 	}
-	if !isAPI2Request(c) && c.Request.Header.Get("X-Requested-With") != "XMLHttpRequest" {
+	if c.Request.Header.Get("X-Requested-With") != "XMLHttpRequest" {
 		c.Response.Status = 403
 		return c.RenderJSON(info.Re{Ok: false, Msg: "invalidRequest"})
 	}
@@ -228,24 +217,16 @@ func InitService() {
 	shareService = service.ShareS
 	userService = service.UserS
 	tagService = service.TagS
-	blogService = service.BlogS
 	tokenService = service.TokenS
 	noteImageService = service.NoteImageS
 	fileService = service.FileS
 	albumService = service.AlbumS
 	attachService = service.AttachS
 	pwdService = service.PwdS
-	suggestionService = service.SuggestionS
 	authService = service.AuthS
 	configService = service.ConfigS
 	emailService = service.EmailS
 	sessionService = service.SessionS
-	themeService = service.ThemeS
-}
-
-// 初始化博客模板
-// 博客模板不由revel的
-func initBlogTemplate() {
 }
 
 func init() {

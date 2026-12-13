@@ -32,7 +32,12 @@ type RegistryResult struct {
 // RegistrySearch uses a fixed public directory, never a model-provided URL.
 // Metadata is untrusted and does not grant tool approval or prove anonymous access.
 func RegistrySearch(ctx context.Context, queries []string) (RegistryResult, error) {
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrRegistry }}
+	client, err := newHTTPClient(RegistryOrigin, false, nil)
+	if err != nil {
+		return RegistryResult{}, ErrRegistry
+	}
+	defer client.CloseIdleConnections()
+	client.Timeout = 20 * time.Second
 	return registrySearch(ctx, client, RegistryOrigin, queries)
 }
 func registrySearch(ctx context.Context, client *http.Client, origin string, queries []string) (RegistryResult, error) {

@@ -45,6 +45,7 @@ func assertPasswordStorageContract(t *testing.T, database Database, users, sessi
 		Username:    userID.Hex(),
 		UsernameRaw: userID.Hex(),
 		Pwd:         oldHash,
+		Flag:        info.FlagAvailable,
 		CreatedTime: time.Now().UTC(),
 	}
 	if !database.Insert(users, user) {
@@ -55,6 +56,7 @@ func assertPasswordStorageContract(t *testing.T, database Database, users, sessi
 	session := info.Session{
 		Id:          sessionID,
 		SessionId:   sessionID.Hex(),
+		Kind:        LegacySessionKind,
 		UserId:      userID.Hex(),
 		CreatedTime: time.Now().UTC(),
 		UpdatedTime: time.Now().UTC(),

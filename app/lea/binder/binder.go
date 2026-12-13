@@ -145,9 +145,6 @@ var gemsnoteStructBinder = revel.Binder{
 }
 
 func init() {
-	revel.TypeBinders[reflect.TypeOf(info.UserBlogBase{})] = gemsnoteStructBinder
-	revel.TypeBinders[reflect.TypeOf(info.UserBlogComment{})] = gemsnoteStructBinder
-	revel.TypeBinders[reflect.TypeOf(info.UserBlogStyle{})] = gemsnoteStructBinder
 	revel.TypeBinders[reflect.TypeOf(info.Notebook{})] = gemsnoteStructBinder
 	revel.TypeBinders[reflect.TypeOf(info.UserAccount{})] = gemsnoteStructBinder
 	revel.TypeBinders[reflect.TypeOf(info.NoteOrContent{})] = gemsnoteStructBinder

@@ -12,13 +12,13 @@ var dbType string
 
 var Notebooks, Notes, NoteContents interface{}
 var NoteContentHistories, ShareNotes, ShareNotebooks interface{}
-var HasShareNotes, Blogs, Users, Groups interface{}
+var HasShareNotes, Users, Groups interface{}
 var GroupUsers, Tags, NoteTags, TagCounts interface{}
-var UserBlogs, Tokens, Suggestions interface{}
+var Tokens, Suggestions interface{}
 var Albums, Files, Attachs, NoteImages interface{}
 var Configs, EmailLogs interface{}
-var BlogLikes, BlogComments, Reports interface{}
-var BlogSingles, Themes, Sessions interface{}
+var Reports interface{}
+var Sessions interface{}
 
 func Init(url, dbname string) {
 	initURL, initDBName = url, dbname
