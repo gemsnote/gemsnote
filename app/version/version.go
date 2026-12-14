@@ -23,8 +23,8 @@ var Current = mustVersion("VERSION", currentSource)
 // API is the current API2 protocol version.
 var API = mustVersion("API_VERSION", apiSource)
 
-// MinimumClient remains empty while older clients are still accepted.
-const MinimumClient = ""
+// MinimumClient is the oldest supported native client application version.
+const MinimumClient = "2.0.0"
 
 func mustVersion(name, source string) string {
 	value := strings.TrimSpace(source)

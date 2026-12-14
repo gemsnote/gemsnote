@@ -579,6 +579,7 @@ def main():
             authentication = api("/api2/auth/login", {"email": "admin", "pwd": "gemsnote"})
             assert authentication["Server"]["Version"] == version_info["version"]
             assert authentication["Server"]["AppVersion"] == version_info["app_version"]
+            assert authentication["Server"]["MinVersion"] == version_info["min_version"]
             token = authentication["Token"]
             worker_process=spawn_worker()
             wait_until(lambda: api("/api2/ai/capabilities", token=token)["AI"]["Available"])

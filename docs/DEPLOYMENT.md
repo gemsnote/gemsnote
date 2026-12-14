@@ -135,7 +135,7 @@ Web 默认只发布到宿主机 `127.0.0.1:9000`。
 首次启动前创建 `.env`（不要提交真实密码）：
 
 ```dotenv
-GEMSNOTE_VERSION=2.0.0
+GEMSNOTE_VERSION=2.0.1
 GEMSNOTE_POSTGRES_PASSWORD=请替换为强密码
 ```
 
@@ -158,7 +158,7 @@ docker compose logs -f gemsnote
 升级时备份数据，更新 `.env` 中的版本并检查新版本配置，再执行 `pull` 和 `up -d`。
 已有库改密码需要先执行 `ALTER ROLE`，再同步修改 `.env` 和应用配置，不能仅改环境变量。
 
-发布镜像使用 `docker-compose.yml`；本地源码构建使用 `docker-compose.build.yml`，生成 `gemsnote:${GEMSNOTE_VERSION:-2.0.0}`，避免覆盖发布镜像标签。
+发布镜像使用 `docker-compose.yml`；本地源码构建使用 `docker-compose.build.yml`，生成 `gemsnote:${GEMSNOTE_VERSION:-2.0.1}`，避免覆盖发布镜像标签。
 
 ### Docker + PostgreSQL
 
@@ -400,7 +400,7 @@ GEMSNOTE_CONFIG=/absolute/path/to/app.conf docker compose -f docker-compose.buil
 
 `docker-compose.build.yml` 默认启动 PostgreSQL、Redis、服务端和统一 `gemsnote-worker`，不使用 profile。worker 使用 `-config conf/app.conf -mode all -concurrency 2`，邮件和 AI 各有独立队列及 2 个处理槽。终止时等待两类任务收尾；任一处理器失败会取消另一处理器并退出，供容器重启。worker 只解析配置，不执行 Web 启动或数据库迁移。
 
-本地镜像标签由 `GEMSNOTE_VERSION` 指定，默认 `2.0.0`，应与 `app/version/VERSION` 一致；镜像版本标签也使用同一值。AI 自 2.x 起内置在镜像中。现有环境变量覆盖仍为原生部署和测试保留，本地 Compose 无需传递应用配置环境变量。
+本地镜像标签由 `GEMSNOTE_VERSION` 指定，默认 `2.0.1`，应与 `app/version/VERSION` 一致；镜像版本标签也使用同一值。AI 自 2.x 起内置在镜像中。现有环境变量覆盖仍为原生部署和测试保留，本地 Compose 无需传递应用配置环境变量。
 
 构建测试会自动执行数据库迁移，即使 AI 关闭也可能新增 AI 表与迁移记录。请在独立目录使用独立数据库和文件存储测试；不要让旧发布实例与新版构建共用 `./data`。关闭 AI 不会撤销迁移。Release 镜像中的 AI 默认关闭，启用前须按 [AI 配置](development/AI.md)设置主密钥、模型出站白名单及 Redis。
 
@@ -443,4 +443,4 @@ Web 的“头像 → 管理 → 用户管理”列出每位用户的角色，可
 
 用户状态字段在启动时通过数据库迁移自动增加，历史用户默认为 `A`（可用），角色字段与状态字段独立保存。用户邀请和邮箱操作见[快速开始](QUICK_START.md#管理员创建用户)，接口合同见 [API2 OpenAPI](development/API2_OPENAPI.yaml)。
 
-数据库迁移标识与应用发布版本独立维护。既有迁移表中的 `1.2.0`、`1.3.0` 是保留的内部标识，不表示对应发布版本；无需手工修改迁移表。共享笔记归属表通过 `shared-note-placements` 迁移幂等创建。当前应用版本为 `2.0.0`，API2 协议版本为 `2.0.0`，两者独立维护。
+数据库迁移标识与应用发布版本独立维护。既有迁移表中的 `1.2.0`、`1.3.0` 是保留的内部标识，不表示对应发布版本；无需手工修改迁移表。共享笔记归属表通过 `shared-note-placements` 迁移幂等创建。当前应用版本为 `2.0.1`，API2 协议版本为 `2.0.1`，两者独立维护。最低客户端版本为 `2.0.0`。
