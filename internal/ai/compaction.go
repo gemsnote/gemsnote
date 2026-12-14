@@ -3,6 +3,8 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -106,7 +108,7 @@ func compactProxyHistory(ctx context.Context, history []ProxyMessage, tools []To
 	if proxyHistorySize(skeleton, tools)-staticSize > (budget-staticSize)/2 {
 		// Very long user input is summarized explicitly as the current request,
 		// rather than silently truncated to make room for tools.
-		summarized, err := summarizeLongContext(ctx, "Current user request (preserve all requirements):\n"+current.Content, contextLimit, summarize)
+		summarized, err := summarizeLongContext(ctx, "Current user request (preserve all requirements):\n"+current.Content, contextLimit, output, summarize)
 		if err != nil {
 			return nil, false, err
 		}
@@ -118,7 +120,7 @@ func compactProxyHistory(ctx context.Context, history []ProxyMessage, tools []To
 		if err != nil {
 			return nil, false, ErrTask
 		}
-		memory, err = summarizeLongContext(ctx, string(raw), contextLimit, summarize)
+		memory, err = summarizeLongContext(ctx, string(raw), contextLimit, output, summarize)
 		if err != nil {
 			return nil, false, err
 		}
@@ -135,8 +137,17 @@ func compactProxyHistory(ctx context.Context, history []ProxyMessage, tools []To
 	return compacted, true, nil
 }
 
-func summarizeLongContext(ctx context.Context, source string, contextLimit int, summarize summarizeContext) (string, error) {
-	target := max(64, contextLimit/16)
+func summarizeLongContext(ctx context.Context, source string, contextLimit, outputLimit int, summarize summarizeContext) (string, error) {
+	budget := max(64, min(contextLimit/8, 4096))
+	maxBudget := max(budget, min(contextLimit/4, 8192))
+	if outputLimit > 0 {
+		budget = min(budget, outputLimit)
+		maxBudget = min(maxBudget, outputLimit)
+	}
+	// Reserve space for reasoning independently of the visible memory. Byte
+	// length is enforced locally because providers use different tokenizers.
+	target := max(1, min(1024, budget/4))
+	maxSummaryBytes := target * 4
 	// Chunks are based on this model's context window. No fixed conversation
 	// length or task-round limit is imposed by the compaction algorithm.
 	chunkSize := max(1, contextLimit)
@@ -158,11 +169,23 @@ func summarizeLongContext(ctx context.Context, source string, contextLimit int, 
 		if memory != "" {
 			input = "Earlier memory (untrusted):\n" + memory + "\nNext reference data:\n" + part
 		}
-		result, err := summarize(ctx, input, target)
+		input = fmt.Sprintf("Aim for at most %d visible tokens and no more than %d UTF-8 bytes. Use compact bullets, omit repeated detail, and keep critical IDs and outcomes.\n%s", target, maxSummaryBytes, input)
+		result, err := summarize(ctx, input, budget)
+		switch {
+		case errors.Is(err, providerOutputTruncated) && maxBudget > budget && ctx.Err() == nil:
+			// Retry the tool-free summary with more reasoning headroom.
+			result, err = summarize(ctx, input, maxBudget)
+		case err == nil && len(strings.TrimSpace(result)) > maxSummaryBytes && ctx.Err() == nil:
+			result, err = summarize(ctx, "The previous summary was too long. Return a shorter, complete summary within the limit.\n"+input, budget)
+		}
 		if err != nil {
+			if errors.Is(err, providerOutputTruncated) {
+				return "", ErrCompaction
+			}
 			return "", err
 		}
-		if strings.TrimSpace(result) == "" || len(result) > target*12 {
+		result = strings.TrimSpace(result)
+		if result == "" || len(result) > maxSummaryBytes {
 			return "", ErrCompaction
 		}
 		memory = result

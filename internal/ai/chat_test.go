@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,7 +51,7 @@ func TestChatRedactsProviderErrorsAndRejectsTruncation(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(test.status); w.Write([]byte(test.body)) }))
 			defer server.Close()
 			_, err := chat(context.Background(), OutboundPolicy{PrivateOrigins: []string{server.URL}}, Profile{Model: "fixture", APIStyle: "openai-chat", BaseURL: server.URL, ContextLimit: 32768}, "fixture-key", []ChatMessage{{Role: "user", Content: "test"}}, nil, 16)
-			if err != test.expected {
+			if !errors.Is(err, test.expected) {
 				t.Fatalf("unexpected error %v", err)
 			}
 		})
@@ -78,5 +79,20 @@ func TestDeepSeekChatUsesDocumentedParameters(t *testing.T) {
 	body := openAIChatBody(profile, nil, []ToolDefinition{tool}, 2048, false)
 	if body["max_completion_tokens"] != 2048 || body["thinking"] != nil || body["parallel_tool_calls"] != false {
 		t.Fatal("non-DeepSeek origin inherited provider-specific parameters")
+	}
+}
+
+func TestChatAcceptsValidatedSSEWithGenericContentType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"OK\"}}]}\n\n" +
+			"data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	p := Profile{Model: "fixture", APIStyle: "openai-chat", BaseURL: server.URL, ContextLimit: 32768}
+	result, err := chatWithEvents(context.Background(), OutboundPolicy{PrivateOrigins: []string{server.URL}}, p,
+		"fixture-key", []ChatMessage{{Role: "user", Content: "synthetic"}}, nil, 0, func(string) error { return nil })
+	if err != nil || result.Message.Content != "OK" {
+		t.Fatalf("expected completed SSE result, got %q (%v)", result.Message.Content, err)
 	}
 }

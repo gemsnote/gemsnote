@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -81,7 +82,7 @@ func TestAstraIncompleteStreamDoesNotReturnTool(t *testing.T) {
 		visible.WriteString(delta)
 		return nil
 	})
-	if err != ErrProviderResponse || visible.String() != "Searching" || len(result.Message.ToolCalls) != 0 {
+	if !errors.Is(err, ErrProviderResponse) || visible.String() != "Searching" || len(result.Message.ToolCalls) != 0 {
 		t.Fatalf("unexpected incomplete stream result: %v", err)
 	}
 }

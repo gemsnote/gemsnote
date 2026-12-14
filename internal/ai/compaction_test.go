@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -138,5 +139,52 @@ func TestCompactionRejectsAnUnpairedFinalToolResult(t *testing.T) {
 		return "", nil
 	}); !errors.Is(err, ErrTask) {
 		t.Fatal(err)
+	}
+}
+
+func TestCompactionRetriesTruncatedSummaryWithinProfileLimit(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		limit   int
+		budgets []int
+		wantErr error
+	}{
+		{"default", 0, []int{4096, 8192}, nil},
+		{"explicit limit", 6144, []int{4096, 6144}, nil},
+		{"no headroom", 1024, []int{1024}, ErrCompaction},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var got []int
+			result, err := summarizeLongContext(context.Background(), "Synthetic note", 32768, test.limit, func(_ context.Context, _ string, output int) (string, error) {
+				got = append(got, output)
+				if len(got) == 1 {
+					return "", providerOutputTruncated
+				}
+				return "Complete synthetic summary", nil
+			})
+			if err != test.wantErr || !slices.Equal(got, test.budgets) || (err == nil && result != "Complete synthetic summary") {
+				t.Fatalf("budgets %v, result %q, err %v", got, result, err)
+			}
+		})
+	}
+}
+
+func TestCompactionRegeneratesOversizeVisibleSummary(t *testing.T) {
+	calls := 0
+	result, err := summarizeLongContext(context.Background(), "Fixture data", 32768, 0, func(_ context.Context, input string, output int) (string, error) {
+		calls++
+		if !strings.Contains(input, "1024 visible tokens") || !strings.Contains(input, "4096 UTF-8 bytes") || output != 4096 {
+			t.Fatalf("visible limit and generation budget must be separate: %d, %q", output, input)
+		}
+		if calls == 1 {
+			return strings.Repeat("珠", 1500), nil
+		}
+		if !strings.Contains(input, "previous summary was too long") {
+			t.Fatal("missing regeneration instruction")
+		}
+		return "Complete summary with note ID 123.", nil
+	})
+	if err != nil || calls != 2 || result != "Complete summary with note ID 123." {
+		t.Fatalf("unexpected compaction result %q, calls=%d, err=%v", result, calls, err)
 	}
 }

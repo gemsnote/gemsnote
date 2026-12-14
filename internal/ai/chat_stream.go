@@ -37,6 +37,7 @@ func readChatStream(body io.Reader, emit func(string) error) (ChatResult, error)
 			break
 		}
 		var chunk struct {
+			Error   json.RawMessage `json:"error"`
 			Choices []struct {
 				Index int `json:"index"`
 				Delta struct {
@@ -60,7 +61,10 @@ func readChatStream(body io.Reader, emit func(string) error) (ChatResult, error)
 			} `json:"usage"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil || len(chunk.Choices) > 1 {
-			return ChatResult{}, ErrProviderResponse
+			return ChatResult{}, providerResponseDiagnostic("invalid_chunk")
+		}
+		if len(chunk.Error) != 0 && string(chunk.Error) != "null" {
+			return ChatResult{}, providerResponseDiagnostic("provider_error_event")
 		}
 		if chunk.Usage.Input > 0 {
 			result.InputTokens = chunk.Usage.Input
@@ -70,11 +74,11 @@ func readChatStream(body io.Reader, emit func(string) error) (ChatResult, error)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 || choice.Delta.Role != "" && choice.Delta.Role != "assistant" {
-				return ChatResult{}, ErrProviderResponse
+				return ChatResult{}, providerResponseDiagnostic("invalid_choice")
 			}
 			if choice.Delta.Content != "" {
 				if finish != "" {
-					return ChatResult{}, ErrProviderResponse
+					return ChatResult{}, providerResponseDiagnostic("text_after_finish")
 				}
 				result.Message.Content += choice.Delta.Content
 				if err := emit(choice.Delta.Content); err != nil {
@@ -83,7 +87,7 @@ func readChatStream(body io.Reader, emit func(string) error) (ChatResult, error)
 			}
 			for _, part := range choice.Delta.ToolCalls {
 				if part.Index < 0 || part.Index >= 16 || finish != "" {
-					return ChatResult{}, ErrProviderResponse
+					return ChatResult{}, providerResponseDiagnostic("invalid_tool_delta")
 				}
 				call := calls[part.Index]
 				if call == nil {
@@ -100,18 +104,29 @@ func readChatStream(body io.Reader, emit func(string) error) (ChatResult, error)
 			}
 		}
 	}
-	if scanner.Err() != nil || limited.N <= 0 || !done || (finish != "stop" && finish != "tool_calls") {
-		return ChatResult{}, ErrProviderResponse
+	switch {
+	case limited.N <= 0:
+		return ChatResult{}, providerResponseDiagnostic("stream_size_limit")
+	case scanner.Err() != nil:
+		return ChatResult{}, providerResponseDiagnostic("stream_read_failed")
+	case finish == "length":
+		return ChatResult{}, providerOutputTruncated
+	case finish == "content_filter":
+		return ChatResult{}, providerResponseDiagnostic("content_filtered")
+	case !done:
+		return ChatResult{}, providerResponseDiagnostic("missing_stream_end")
+	case finish != "stop" && finish != "tool_calls":
+		return ChatResult{}, providerResponseDiagnostic("unsupported_finish_reason")
 	}
 	for i := 0; i < len(calls); i++ {
 		call := calls[i]
 		if call == nil || call.ID == "" || call.Type != "function" || !json.Valid([]byte(call.Function.Arguments)) {
-			return ChatResult{}, ErrProviderResponse
+			return ChatResult{}, providerResponseDiagnostic("invalid_tool_call")
 		}
 		result.Message.ToolCalls = append(result.Message.ToolCalls, *call)
 	}
 	if finish == "tool_calls" && len(calls) == 0 {
-		return ChatResult{}, ErrProviderResponse
+		return ChatResult{}, providerResponseDiagnostic("missing_tool_call")
 	}
 	return result, nil
 }

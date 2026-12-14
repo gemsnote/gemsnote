@@ -113,6 +113,7 @@ func openAIResponsesChat(ctx context.Context, policy OutboundPolicy, p Profile, 
 		}
 	}
 	if err != nil {
+		logProviderResponseDiagnostic(ctx, p, "responses", err)
 		if ctx.Err() != nil {
 			return ChatResult{}, ctx.Err()
 		}
@@ -148,11 +149,19 @@ func readResponsesStream(body io.Reader, emit func(string) error) (ChatResult, e
 			}
 		case "response.completed":
 			return parseResponsesResult(event.Response)
-		case "response.failed", "response.incomplete", "error":
-			return ChatResult{}, ErrProviderResponse
+		case "response.incomplete":
+			var incomplete struct {
+				Details struct{ Reason string } `json:"incomplete_details"`
+			}
+			if json.Unmarshal(event.Response, &incomplete) == nil && incomplete.Details.Reason == "max_output_tokens" {
+				return ChatResult{}, providerOutputTruncated
+			}
+			return ChatResult{}, providerResponseDiagnostic("response_incomplete")
+		case "response.failed", "error":
+			return ChatResult{}, providerResponseDiagnostic("provider_error_event")
 		}
 	}
-	return ChatResult{}, ErrProviderResponse
+	return ChatResult{}, providerResponseDiagnostic("missing_stream_end")
 }
 
 func parseResponsesResult(raw []byte) (ChatResult, error) {

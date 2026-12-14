@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -115,9 +116,11 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 	}
 	defer cleanup()
 	defer response.Body.Close()
-	if emit != nil && strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
-		result, err := readChatStream(response.Body, emit)
+	reader := bufio.NewReader(response.Body)
+	if emit != nil && isChatEventStream(reader, response.Header.Get("Content-Type")) {
+		result, err := readChatStream(reader, emit)
 		if err != nil {
+			logProviderResponseDiagnostic(ctx, p, "chat_completions", err)
 			if ctx.Err() != nil {
 				return ChatResult{}, ctx.Err()
 			}
@@ -134,11 +137,22 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 		}
 		return result, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024+1))
-	if err != nil || len(data) > 2*1024*1024 {
-		return ChatResult{}, ErrProviderResponse
+	reject := func(reason providerResponseDiagnostic) (ChatResult, error) {
+		logProviderResponseDiagnostic(ctx, p, "chat_completions_json", reason)
+		return ChatResult{}, reason
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, 2*1024*1024+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return ChatResult{}, ctx.Err()
+		}
+		return reject("response_read_failed")
+	}
+	if len(data) > 2*1024*1024 {
+		return reject("response_size_limit")
 	}
 	var result struct {
+		Error   json.RawMessage `json:"error"`
 		Choices []struct {
 			Message      ChatMessage `json:"message"`
 			FinishReason string      `json:"finish_reason"`
@@ -148,16 +162,34 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 			Completion int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(data, &result) != nil || len(result.Choices) != 1 {
-		return ChatResult{}, ErrProviderResponse
+	if json.Unmarshal(data, &result) != nil {
+		return reject("invalid_json")
+	}
+	if len(result.Error) != 0 && string(result.Error) != "null" {
+		return reject("provider_error_envelope")
+	}
+	if len(result.Choices) != 1 {
+		return reject("invalid_choice_count")
 	}
 	choice := result.Choices[0]
-	if choice.Message.Role != "assistant" || len(choice.Message.ToolCalls) > 16 || (choice.FinishReason != "stop" && choice.FinishReason != "tool_calls") {
-		return ChatResult{}, ErrProviderResponse
+	switch choice.FinishReason {
+	case "length":
+		return reject(providerOutputTruncated)
+	case "content_filter":
+		return reject("content_filtered")
+	case "stop", "tool_calls":
+	default:
+		return reject("unsupported_finish_reason")
+	}
+	if choice.Message.Role != "assistant" || len(choice.Message.ToolCalls) > 16 {
+		return reject("invalid_choice")
+	}
+	if choice.FinishReason == "tool_calls" && len(choice.Message.ToolCalls) == 0 {
+		return reject("missing_tool_call")
 	}
 	for _, call := range choice.Message.ToolCalls {
 		if call.ID == "" || call.Type != "function" || !json.Valid([]byte(call.Function.Arguments)) {
-			return ChatResult{}, ErrProviderResponse
+			return reject("invalid_tool_call")
 		}
 	}
 	if emit != nil && choice.Message.Content != "" {
@@ -175,6 +207,24 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 		}
 	}
 	return ChatResult{Message: choice.Message, InputTokens: result.Usage.Prompt, OutputTokens: result.Usage.Completion}, nil
+}
+
+// Some compatible gateways send SSE with a generic or incorrect MIME type.
+// Inspect the first field without consuming the response or relaxing validation.
+func isChatEventStream(reader *bufio.Reader, contentType string) bool {
+	if strings.Contains(contentType, "text/event-stream") {
+		return true
+	}
+	prefix, _ := reader.Peek(6)
+	switch {
+	case len(prefix) == 0:
+		return false
+	case prefix[0] == ':':
+		return true
+	default:
+		return strings.HasPrefix(string(prefix), "data:") || strings.HasPrefix(string(prefix), "event:") ||
+			strings.HasPrefix(string(prefix), "id:")
+	}
 }
 
 func openAIChatBody(p Profile, messages []ChatMessage, tools []ToolDefinition, outputLimit int, streaming bool) map[string]interface{} {
