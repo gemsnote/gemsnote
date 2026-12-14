@@ -224,6 +224,13 @@ CREATE INDEX IF NOT EXISTS idx_tokens_token ON tokens(token);`)
 		}
 		return nil
 	}},
+	{id: "mcp-discovery-checks", up: func(database Database) error {
+		if postgres, ok := database.(*PostgresDatabase); ok {
+			_, err := postgres.db.Exec(mcp.DiscoveryCheckSchema)
+			return err
+		}
+		return nil
+	}},
 }
 
 func migrate(database Database) error {

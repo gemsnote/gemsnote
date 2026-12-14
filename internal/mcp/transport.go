@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gemsnote/gemsnote/internal/ai"
+	"github.com/gemsnote/gemsnote/internal/runtimeconfig"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -43,11 +45,23 @@ func validateEndpoint(raw string) error {
 	return nil
 }
 
+// Fake-IP is an explicit deployment option for trusted DNS proxies.
+// Literal addresses and plaintext endpoints retain the normal address policy.
+func PublicPolicy(u *url.URL) ai.OutboundPolicy {
+	return ai.OutboundPolicy{
+		AllowFakeIP: u.Scheme == "https" && net.ParseIP(u.Hostname()) == nil && runtimeconfig.Value("GEMSNOTE_MCP_ALLOW_FAKE_IP") == "true",
+	}
+}
+
 func newHTTPClient(endpoint string, allowPrivate bool, lookup func(context.Context, string) ([]netip.Addr, error)) (*http.Client, error) {
 	if err := validateEndpoint(endpoint); err != nil {
 		return nil, err
 	}
-	policy := ai.OutboundPolicy{Origins: []string{endpoint}, AllowHTTP: true, Lookup: lookup}
+	u, _ := url.Parse(endpoint)
+	policy := PublicPolicy(u)
+	policy.Origins = []string{endpoint}
+	policy.AllowHTTP = true
+	policy.Lookup = lookup
 	if allowPrivate {
 		policy.PrivateOrigins = []string{endpoint}
 	}
@@ -143,6 +157,12 @@ func (t fixedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		stop()
 		cancel()
 		return nil, safeErr
+	}
+	if evidence, ok := t.ctx.Value(discoveryEvidenceKey{}).(chan discoveryChallenge); ok && (res.StatusCode == 401 || res.StatusCode == 403) {
+		select {
+		case evidence <- discoveryChallenge{status: res.StatusCode, header: res.Header.Get("WWW-Authenticate")}:
+		default:
+		}
 	}
 	if res.ContentLength > MaxResponseBytes || res.Header.Get("Content-Encoding") != "" {
 		res.Body.Close()

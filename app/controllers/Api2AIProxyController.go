@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gemsnote/gemsnote/app/service"
@@ -97,21 +99,15 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 		}
 	}()
 	control := http.NewResponseController(writer)
-	defer control.SetWriteDeadline(time.Time{})
-	send := func(kind string, value interface{}) error {
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		control.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if _, err = fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", kind, raw); err != nil {
-			cancel()
-			return err
-		}
-		flusher.Flush()
-		return nil
+	stream := &aiProxyEventWriter{writer: writer, control: control, cancel: cancel}
+	result, err := withAIProxyHeartbeat(ctx, stream, 15*time.Second, func() (ai.ProxyResult, error) {
+		return r.Store.Proxy(ctx, r.Owner, r.Payload, func(text string) error {
+			return stream.send("delta", map[string]string{"text": text})
+		})
+	})
+	if request.Context().Err() != nil || stream.failed() {
+		return
 	}
-	result, err := r.Store.Proxy(ctx, r.Owner, r.Payload, func(text string) error { return send("delta", map[string]string{"text": text}) })
 	if err != nil {
 		code := "aiProviderUnavailable"
 		switch err.Error() {
@@ -121,8 +117,74 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			code = "aiTimeout"
 		}
-		_ = send("error", map[string]string{"code": code})
+		_ = stream.send("error", map[string]string{"code": code})
 		return
 	}
-	_ = send("result", result)
+	_ = stream.send("result", result)
+}
+
+// A single lock serializes text, heartbeats, and final SSE frames.
+type aiProxyEventWriter struct {
+	mu      sync.Mutex
+	writer  io.Writer
+	control *http.ResponseController
+	cancel  context.CancelFunc
+	err     error
+}
+
+func (w *aiProxyEventWriter) failed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err != nil
+}
+
+func (w *aiProxyEventWriter) write(frame string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return w.err
+	}
+	_ = w.control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	defer w.control.SetWriteDeadline(time.Time{})
+	_, w.err = io.WriteString(w.writer, frame)
+	if w.err == nil {
+		w.err = w.control.Flush()
+	}
+	if w.err != nil {
+		w.cancel()
+	}
+	return w.err
+}
+
+func (w *aiProxyEventWriter) send(kind string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return w.write(fmt.Sprintf("event: %s\ndata: %s\n\n", kind, raw))
+}
+
+func withAIProxyHeartbeat(ctx context.Context, stream *aiProxyEventWriter, interval time.Duration, run func() (ai.ProxyResult, error)) (ai.ProxyResult, error) {
+	ctx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if ctx.Err() != nil || stream.write(": keep-alive\n\n") != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		stop()
+		<-stopped
+	}()
+	return run()
 }

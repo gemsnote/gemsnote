@@ -22,7 +22,14 @@ func TestModelReasoningValidation(t *testing.T) {
 		{"openai-chat", "gpt-5.4", "none", "none", true},
 		{"openai-chat", "gpt-5.4", "high", "high", true},
 		{"openai-chat", "gpt-5.4-2026-03-05", "xhigh", "xhigh", true},
-		{"openai-chat", "gpt-5.4-custom", "high", "high", false},
+		{"openai-chat", "gpt-5.4-custom", "high", "high", true},
+		{"openai-chat", "gpt-5-mini", "minimal", "minimal", true},
+		{"openai-chat", "gpt-5-mini", "none", "none", false},
+		{"openai-chat", "openai/gpt-5.5-2026-04-23", "xhigh", "xhigh", true},
+		{"openai-chat", "gpt-6.2-sol", "none", "none", false},
+		{"openai-chat", "gpt-4.1", "high", "high", false},
+		{"openai-chat", "gemini-4-hydrogen", "xhigh", "xhigh", true},
+		{"openai-chat", "gemini-4-hydrogen", "none", "none", false},
 		{"openai-chat", "gpt-5.4", "max", "max", false},
 		{"openai-chat", "gpt-6-luna", "", "default", true},
 		{"openai-chat", "gpt-6-luna", "none", "none", true},
@@ -101,5 +108,25 @@ func TestLunaSendsExplicitNoneWithFunctionTools(t *testing.T) {
 	body := openAIChatBody(p, nil, tools, 16, true)
 	if body["reasoning_effort"] != "none" || len(body["tools"].([]ToolDefinition)) != 1 {
 		t.Fatal("Luna request omitted the explicit effort or the function tool")
+	}
+}
+
+func TestQwenReasoningUsesProviderToggle(t *testing.T) {
+	profile := Profile{APIStyle: "openai-chat", Model: "qwen3.5-plus", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"}
+	for _, level := range []string{"default", "none", "on"} {
+		profile.Reasoning = level
+		if err := normalizeReasoning(&profile); err != nil {
+			t.Fatal(err)
+		}
+		body := openAIChatBody(profile, nil, nil, 128, true)
+		want, explicit := level == "on", level != "default"
+		toggle, exists := body["enable_thinking"]
+		if exists != explicit || (exists && toggle != want) || body["reasoning_effort"] != nil {
+			t.Fatalf("level %s encoded as %#v", level, body)
+		}
+	}
+	profile.BaseURL = "https://other.example/v1"
+	if err := normalizeReasoning(&profile); err != ErrProfile {
+		t.Fatalf("Qwen-specific toggle accepted for another provider: %v", err)
 	}
 }

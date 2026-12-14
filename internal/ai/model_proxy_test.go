@@ -185,3 +185,82 @@ func TestModelProxyCannotBypassAddressPolicyOrFallBack(t *testing.T) {
 		t.Fatalf("proxy failure was not preserved: proxy calls=%d error=%v", calls, err)
 	}
 }
+
+func TestSOCKS5hModelProxySendsBuiltinProviderHostname(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	const host = "api.openai.com"
+	received := make(chan []byte, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		hello := make([]byte, 3)
+		if _, err := io.ReadFull(conn, hello); err != nil {
+			return
+		}
+		if _, err := conn.Write([]byte{5, 0}); err != nil {
+			return
+		}
+		request := make([]byte, 7+len(host))
+		n, _ := io.ReadFull(conn, request)
+		received <- request[:n]
+		conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 1, 187})
+	}()
+	proxy, err := ParseModelProxy("socks5h://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := OutboundPolicy{
+		ModelProxy: proxy,
+		Lookup: func(context.Context, string) ([]netip.Addr, error) {
+			t.Error("the built-in hostname should be resolved by the proxy")
+			return nil, ErrEndpoint
+		},
+	}
+	client, err := policy.client("https://"+host+"/v1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	conn, err := client.Transport.(*http.Transport).DialContext(context.Background(), "tcp", host+":443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	want := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
+	want = append(want, 1, 187)
+	if got := <-received; !slices.Equal(got, want) {
+		t.Fatalf("SOCKS did not receive the provider hostname: %v", got)
+	}
+}
+
+func TestSOCKS5hStillChecksCustomAddresses(t *testing.T) {
+	const endpoint = "https://model.example"
+	dials := 0
+	policy := OutboundPolicy{
+		Origins: []string{endpoint},
+		ModelProxy: &ModelProxy{proxyDNS: true, dial: func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			return nil, ErrProxyUnavailable
+		}},
+		Lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		},
+	}
+	client, err := policy.client(endpoint, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	if _, err := client.Get(endpoint); !errors.Is(err, ErrEndpoint) || dials != 0 {
+		t.Fatalf("custom address check failed: %v, dials=%d", err, dials)
+	}
+}

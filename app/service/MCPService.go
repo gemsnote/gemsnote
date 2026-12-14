@@ -30,7 +30,8 @@ func MCPStore() (mcp.Store, error) {
 
 func MCPCapabilities() map[string]interface{} {
 	_, err := MCPStore()
-	return map[string]interface{}{"Configured": err == nil, "Transport": "streamable-http", "Authentication": []string{"none", "bearer", "header"}}
+	_, discoveryErr := MCPDiscoverySettings()
+	return map[string]interface{}{"Configured": err == nil, "DiscoveryEnabled": err == nil && discoveryErr == nil, "Transport": "streamable-http", "Authentication": []string{"none", "bearer", "header"}}
 }
 
 func ReserveMCP(ctx context.Context, owner, service, id string) (func(), error) {

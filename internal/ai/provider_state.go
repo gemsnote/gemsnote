@@ -65,7 +65,7 @@ func (state *providerContinuation) permits(ctx context.Context, p Profile, key s
 	if err != nil || state.wire != sha256.Sum256(encoded) {
 		return false
 	}
-	return p.APIStyle == "anthropic-messages" && p.Reasoning != "" && p.Reasoning != "off" &&
+	return (usesOpenAIResponses(p) || (p.APIStyle == "anthropic-messages" && p.Reasoning != "" && p.Reasoning != "off")) &&
 		state.binding == continuationBinding(ctx, p, key) && state.visible == visibleMessageDigest(message)
 }
 

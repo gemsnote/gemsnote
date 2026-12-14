@@ -59,7 +59,7 @@ Web 代理复用 AI 加密配置、模型地址白名单、PostgreSQL 和 Redis�
 | GEMSNOTE_AI_ACTIVE_KEY | `ai.active_key` | 当前写入使用的主密钥版本 |
 | GEMSNOTE_AI_ORIGINS | `ai.origins` | 自定义 OpenAI Completion 地址的 HTTPS origin 白名单；内置供应商无需填写 |
 | GEMSNOTE_AI_PRIVATE_ORIGINS | `ai.private_origins` | 部署者明确允许的内网/回环模型 origin，需含非默认端口 |
-| GEMSNOTE_AI_PROXY_URL | `ai.proxy.url` | 可选模型代理，支持 `socks5://host:port` 与 `http://host:port` |
+| GEMSNOTE_AI_PROXY_URL | `ai.proxy.url` | 可选模型代理，支持 `socks5://host:port`、`socks5h://host:port` 和 `http://host:port`。SOCKS5h 仅为内置公网 HTTPS 供应商使用代理侧 DNS |
 | GEMSNOTE_AI_ATTACHMENT_ORIGINS | `ai.attachment_origins` | 可选，以空白分隔的历史站点 origin；AI 复制时识别本站绝对附件链接，不是模型出站白名单 |
 | GEMSNOTE_MAIL_REDIS_URL | `mail.redis_url` | 可选账号请求额度计数及历史任务事件复用邮件 Redis 配置，也可使用 app.conf 的 mail.redis_url |
 
@@ -90,7 +90,7 @@ AI 路径始终拒绝 URL 中的 token，即使部署为旧客户端开启 `api2
 | DELETE /api2/ai/profiles/:id | {version:number}，返回 {Ok:true} |
 | POST /api2/ai/profiles/:id/test | {version:number}，成功返回 {Ok:true} |
 
-配置字段：label、apiStyle（openai-chat 或 anthropic-messages）、model、baseUrl、reasoning（按协议和精确模型 ID 校验，见“模型协议”）、contextLimit（1024–2000000）、default、version。响应还包含 id、hasKey。创建时需要 apiKey；修改时不传 apiKey 表示保留。密钥为空不代表删除，删除整个 profile 才移除凭据。删除/更新其他用户或过期版本返回统一冲突，避免泄露资源是否存在。
+配置字段：label、apiStyle（openai-chat 或 anthropic-messages）、model、baseUrl、reasoning（按协议、模型系列和供应商校验，见“模型协议”）、contextLimit（1024–2000000）、default、version。响应还包含 id、hasKey。创建时需要 apiKey；修改时不传 apiKey 表示保留。密钥为空不代表删除，删除整个 profile 才移除凭据。删除/更新其他用户或过期版本返回统一冲突，避免泄露资源是否存在。
 
 ## Web 使用
 
@@ -116,7 +116,7 @@ Web 预览在插入 DOM 和获取图片签名前移除自动加载入口，默�
 
 切换默认模型也会增加原默认配置的 version；多端修改前应重新获取列表。测试连接先保存配置，再提交当前版本；使用当前配置的同一套请求额度、并发与超时策略。测试可能产生供应商费用，需用户确认。
 
-bootstrap.AI 包含 Configured、Available、APIStyles、Protocols、ReasoningLevels、Tools 和 Scopes。Protocols 描述协议 id、label、defaultBaseUrl、reasoningLevels 和 models，三端配置选择器以此渲染。reasoningLevels 是未收录模型的回退选项，models 内同名精确 ID 的规则覆盖回退值；候选模型附带文档 source，不表示当前密钥已有访问权限。顶层 ReasoningLevels 只是支持值的并集，不能作为每个模型的允许列表。
+bootstrap.AI 包含 Configured、Available、APIStyles、Protocols、ReasoningLevels、Tools 和 Scopes。Protocols 描述协议 id、label、defaultBaseUrl、reasoningLevels 和 models，三端配置选择器以此渲染。reasoningLevels 是未收录模型的回退选项，先匹配 models 内的精确 ID，再按顺序匹配 reasoningRules 中的模型系列。可选的 hosts 将供应商专用规则限制在指定主机；候选模型附带文档 source，不表示当前密钥已有访问权限。顶层 ReasoningLevels 只是支持值的并集，不能作为每个模型的允许列表。
 
 Tools、Scopes 和依赖 AI worker 心跳的 Available 描述旧任务服务。当前助手在客户端维护工具及授权，不使用旧 scope.allowTransfers 或 includeContent；模型代理需要服务端、PostgreSQL 和 Redis，不依赖任务 worker。Configured 表示配置管理基础已就绪；Desktop 通过 ProbeSupported 延迟到打开助手时获取配置。
 
@@ -233,9 +233,11 @@ Session 列表的 activeRunId 标识已有活动任务；待确认会话优先�
 
 系统提示与 user/assistant 分离，原生 `tool_use`/`tool_result` 转换为内部中性消息；工具 schema、只读授权与批准流程不因供应商改变。文本增量可立即展示，但只有完整 `message_stop`、有效停止原因和完整 JSON 参数才形成工具结果；截断、远端媒体及其他未实现的内容块被拒绝；关闭思考时出现思考块也拒绝。启用自适应思考后，原生私有块仅在当前任务中接续，不跨供应商传递。流式错误不泄露供应商响应正文。缓存命中及创建 token 一并计入输入用量。
 
-OpenAI 默认模式为 `default`，不发送 `reasoning_effort`；模型可能仍按自身默认行为推理。空值及开发阶段的 `off` 输入规范化为 default，不将其宣称为已关闭模型推理。已核对的 [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4) 及精确快照 `gpt-5.4-2026-03-05` 提供 default、none、low、medium、high、xhigh：none 显式关闭，其余显式等级按原值写入原生 `reasoning_effort`。未核对的模型与等级组合在保存和每次调用前拒绝。模型配置中的「思考模式」控制 OpenAI 请求的 `reasoning_effort`。 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) 额外支持 `max`；在 Chat Completions 使用函数工具时，须将「思考模式」设为「关闭」，使请求发送 `reasoning_effort: "none"`。
+「思考模式」在 Chat Completions 默认档位不添加显式推理参数。GPT-5、GPT-6、o 系列及已支持的 Gemini 系列依模型接受的档位发送 `reasoning_effort`。模型系列规则也识别日期快照和供应商名称前缀。GPT-4 等无可调推理档位的旧模型保留模型默认。第三方端点上的 GPT-6 Luna 和 Sol 若沿用 OpenAI 官方 Chat Completions 的工具限制，使用函数工具时需选择「关闭」。部分较新的 GPT-6 模型要求用 Responses API 调用工具。官方 OpenAI 地址 `https://api.openai.com/v1` 上的 GPT-5 及后续 GPT 系列自动使用 Responses API，按 `reasoning.effort` 发送已选档位。请求使用 `store: false`，多轮工具调用通过加密的推理状态接续。其他模型和第三方 OpenAI 兼容地址继续使用 Chat Completions。
 
-Anthropic 的 `claude-sonnet-5` 提供 off、default、low、medium、high、xhigh、max；`claude-opus-5-5` 提供除 off 以外的这些模式，因为该模型不接受关闭思考。off 发送 `thinking.type=disabled`，其余模式发送 `thinking={type:adaptive,display:omitted}`；default 不覆盖模型等级，其余写入原生 `output_config.effort`。模型与等级依据 [思考配置](https://platform.claude.com/docs/en/build-with-claude/thinking)和 [effort](https://platform.claude.com/docs/en/build-with-claude/effort)官方说明，不使用按档位猜测的 token budget。未收录的 OpenAI 兼容模型只允许 default，未收录的 Messages 模型只允许 off 并须实际支持关闭思考与原生工具；可以填写自定义模型 ID，但不能凭同名前缀继承其他模型的等级。
+阿里云 Model Studio 上匹配的 Qwen 模型支持开启或关闭思考，分别发送 `enable_thinking: true` 或 `false`。Gemini 支持的档位由 Gemini 模型系列决定。
+
+Anthropic 的 `claude-sonnet-5` 提供 off、default、low、medium、high、xhigh、max；`claude-opus-5-5` 提供除 off 以外的这些模式，因为该模型不接受关闭思考。off 发送 `thinking.type=disabled`，其余模式发送 `thinking={type:adaptive,display:omitted}`；default 不覆盖模型等级，其余写入原生 `output_config.effort`。模型与等级依据 [思考配置](https://platform.claude.com/docs/en/build-with-claude/thinking)和 [effort](https://platform.claude.com/docs/en/build-with-claude/effort)官方说明，不使用按档位猜测的 token budget。没有匹配到档位规则的 OpenAI 兼容模型使用 default。没有匹配到规则的 Messages 模型使用 off，供应商需支持关闭思考与原生工具。
 
 候选表为服务端维护的文档能力，不是供应商实时模型列表或授权探测。自建兼容网关仍需符合所选协议/模型的请求约定。更多供应商能力、实时模型发现及 Bedrock/Vertex 独立认证尚未实现。配置管理不会自动测试连接或产生付费模型请求；显式连接测试与实际任务使用同一模型版本和等级。隐藏推理内容不进入事件/任务结果，用量按包含推理 token 的完成总量计算，输出被截断时不执行部分工具参数。
 

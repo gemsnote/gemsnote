@@ -35,11 +35,11 @@ function beforeUnload(event:BeforeUnloadEvent){if(hasUnsavedChanges.value){event
 onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
 onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
 const roleBusy=ref(false)
-const mcpConfigured=ref(false),mcpChecking=ref(false),mcpError=ref('')
+const mcpDiscoveryEnabled=ref(true),mcpConfigured=ref(false),mcpChecking=ref(false),mcpError=ref('')
 async function checkMCP(){
  if(mcpChecking.value)return
  mcpChecking.value=true;mcpError.value=''
- try{const bootstrap=await request('/web/bootstrap');mcpConfigured.value=bootstrap.MCP?.Configured===true}catch(error){mcpError.value=errorMessage(error)}finally{mcpChecking.value=false}
+ try{const bootstrap=await request('/web/bootstrap');mcpConfigured.value=bootstrap.MCP?.Configured===true;mcpDiscoveryEnabled.value=bootstrap.MCP?.DiscoveryEnabled!==false}catch(error){mcpError.value=errorMessage(error)}finally{mcpChecking.value=false}
 }
 const data = ref<any>({ Users: [], Settings: {} })
 const router = useRouter()
@@ -178,7 +178,7 @@ async function setFlag(target:any){
  try{await action('/api2/admin/flag',{userId:target.UserId,flag:target.Flag==='D'?'A':'D'})}
  finally{roleBusy.value=false}
 }
-onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssistantAccount(bootstrap);if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};mcpConfigured.value=bootstrap.MCP?.Configured===true;await load()}catch(error){message.value=errorMessage(error)}})
+onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssistantAccount(bootstrap);if(bootstrap.Desktop){await router.replace('/note');return}user.value=bootstrap.User||{};mcpConfigured.value=bootstrap.MCP?.Configured===true;mcpDiscoveryEnabled.value=bootstrap.MCP?.DiscoveryEnabled!==false;await load()}catch(error){message.value=errorMessage(error)}})
 </script>
 
 <template>
@@ -230,7 +230,7 @@ onMounted(async()=>{try{const bootstrap=await request('/web/bootstrap');setAssis
       <p v-if="settingsError" role="alert" class="error">{{t('设置保存失败')}}：{{settingsError}}</p>
     </form></section>
     <section v-show="activeTab==='mcp-settings'" id="mcp-settings" role="tabpanel" aria-labelledby="admin-tab-mcp-settings" tabindex="0">
-    <MCPAdmin v-if="mcpConfigured" ref="mcpAdmin" :active="activeTab==='mcp-settings'" />
+    <MCPAdmin v-if="mcpConfigured" ref="mcpAdmin" :discovery-enabled="mcpDiscoveryEnabled" :active="activeTab==='mcp-settings'" />
     <section v-else class="card mcp-setup" aria-labelledby="mcp-heading">
       <h2 id="mcp-heading">{{t('MCP 服务')}}</h2>
       <p role="status">{{t('MCP 服务端配置尚未就绪。')}}</p>

@@ -386,7 +386,7 @@ ai.attachment_origins=
 
 `db.url` 可省略，服务端和 worker 此时都使用同文件中的 `db.host`、`db.port`、`db.dbname`、`db.username`、`db.password`。显式 URL 中的凭据须 URL 编码。修改数据库密码时还须同步 PostgreSQL 实际角色密码。私网模型使用 `ai.private_origins`，容器内 localhost 指该容器自身。若宿主机的可信 TUN 代理把公网模型域名解析成 `198.18.0.0/15` 合成地址，可设置 `ai.allow_fake_ip=true`；仅对已列入 `ai.origins` 的 HTTPS 目标生效，仍校验目标域名的 TLS 证书并拒绝重定向。默认关闭，无需固定模型服务器 IP。
 
-`ai.proxy.url` 可以填写 `socks5://proxy.example:1080` 或 `http://proxy.example:8080`。HTTP 代理需支持 CONNECT。代理若要求认证，可在 URL 中使用 `user:password@`，特殊字符须做 URL 编码。服务端与 worker 使用同一配置，重启后在「账号 → AI 配置」勾选「使用服务端代理」。代理主机地址需能从这两个进程访问。
+`ai.proxy.url` 支持 `socks5://proxy.example:1080`、`socks5h://proxy.example:1080` 和 `http://proxy.example:8080`。使用可信代理时，`socks5h://` 会将 OpenAI 等内置公网 HTTPS 供应商的域名交给代理解析。自定义地址和私网地址仍由服务端解析并检查 IP。TLS 继续校验原域名。HTTP 代理需支持 CONNECT。代理若要求认证，可在 URL 中使用 `user:password@`，特殊字符须做 URL 编码。服务端与 worker 使用同一配置，重启后在「账号 → AI 配置」勾选「使用服务端代理」。代理主机地址需能从这两个进程访问。
 
 ```bash
 # 构建始终使用仓库默认模板，不带入运行时私有配置。

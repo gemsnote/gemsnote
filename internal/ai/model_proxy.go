@@ -26,7 +26,8 @@ const modelDialTimeout = 10 * time.Second
 // ModelProxy holds the operator's tunnel dialer. Profiles can select it via
 // a boolean and never receive the address or proxy credentials.
 type ModelProxy struct {
-	dial func(context.Context, string, string) (net.Conn, error)
+	dial     func(context.Context, string, string) (net.Conn, error)
+	proxyDNS bool
 }
 
 func ParseModelProxy(raw string) (*ModelProxy, error) {
@@ -44,7 +45,7 @@ func ParseModelProxy(raw string) (*ModelProxy, error) {
 	port := u.Port()
 	if port == "" {
 		port = "80"
-		if u.Scheme == "socks5" {
+		if u.Scheme == "socks5" || u.Scheme == "socks5h" {
 			port = "1080"
 		}
 	}
@@ -55,7 +56,7 @@ func ParseModelProxy(raw string) (*ModelProxy, error) {
 	address := net.JoinHostPort(u.Hostname(), port)
 	base := &net.Dialer{Timeout: modelDialTimeout}
 	switch u.Scheme {
-	case "socks5":
+	case "socks5", "socks5h":
 		var auth *proxy.Auth
 		if u.User != nil {
 			password, _ := u.User.Password()
@@ -69,7 +70,7 @@ func ParseModelProxy(raw string) (*ModelProxy, error) {
 		if err != nil || !ok {
 			return nil, ErrProxyNotConfigured
 		}
-		return &ModelProxy{dial: contextDialer.DialContext}, nil
+		return &ModelProxy{dial: contextDialer.DialContext, proxyDNS: u.Scheme == "socks5h"}, nil
 	case "http":
 		var authorization string
 		if u.User != nil {

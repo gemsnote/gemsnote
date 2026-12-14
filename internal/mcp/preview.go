@@ -68,12 +68,16 @@ func (s Store) Preview(ctx context.Context, in ServiceInput, personalCredential 
 		}
 		return nil, "", err
 	}
+	proof, err := s.sealPreview(in, secret, tools)
+	return tools, proof, err
+}
+
+func (s Store) sealPreview(in ServiceInput, secret string, tools []Tool) (string, error) {
 	raw, err := json.Marshal(previewProof{Digest: previewDigest(in, secret), Expires: time.Now().Add(10 * time.Minute).Unix(), Tools: tools})
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	proof, err := seal(s.Keys, scope("preview", in.TestOwner, in.ID, "v1"), raw, MaxResponseBytes/2)
-	return tools, proof, err
+	return seal(s.Keys, scope("preview", in.TestOwner, in.ID, "v1"), raw, MaxResponseBytes/2)
 }
 func (s Store) checkedPreview(ctx context.Context, in ServiceInput) ([]Tool, error) {
 	raw, err := unseal(s.Keys, scope("preview", in.TestOwner, in.ID, "v1"), in.TestToken, MaxResponseBytes/2)

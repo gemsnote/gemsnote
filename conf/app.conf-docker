@@ -39,7 +39,13 @@ ai.origins=
 ai.private_origins=
 # 允许可信 TUN 代理把公网域名解析成 198.18.0.0/15 合成地址。
 ai.allow_fake_ip=false
-# Optional AI model proxy, e.g. socks5://127.0.0.1:1080 or http://127.0.0.1:8080.
+# Trusted Fake-IP DNS proxy for HTTPS MCP hostnames only
+mcp.allow_fake_ip=false
+# Supplement discovery with public GitHub and web search. Optional Brave key replaces Bing.
+mcp.discovery.web.enabled=true
+mcp.discovery.web.brave.key=
+# Optional AI model proxy. socks5h delegates DNS for built-in public HTTPS providers.
+# Examples: socks5h://proxy:1080, socks5://proxy:1080, http://proxy:8080.
 ai.proxy.url=
 # 允许代理下载图片附件的源。
 ai.attachment_origins=

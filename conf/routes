@@ -54,6 +54,10 @@ GET     /api2/bootstrap                          Api2.Bootstrap
 GET     /api2/ai/profiles                        Api2.AIProfiles
 POST    /api2/admin/mcp/services/preview          Api2.MCPPreviewService
 POST    /api2/admin/mcp/registry/search           Api2.MCPRegistrySearch
+POST    /api2/admin/mcp/discovery/search          Api2.MCPDiscoverySearch
+POST    /api2/admin/mcp/discovery/confirm          Api2.MCPDiscoveryConfirm
+POST    /api2/admin/mcp/discovery/probe          Api2.MCPDiscoveryProbe
+POST    /api2/admin/mcp/discovery/preview          Api2.MCPDiscoveryPreview
 GET     /api2/admin/mcp/services                 Api2.MCPAdminServices
 POST    /api2/admin/mcp/services                 Api2.MCPCreateService
 PATCH   /api2/admin/mcp/services/:id             Api2.MCPUpdateService

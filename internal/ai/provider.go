@@ -16,12 +16,13 @@ type Protocol struct {
 	Label           string            `json:"label"`
 	DefaultBaseURL  string            `json:"defaultBaseUrl"`
 	ReasoningLevels []string          `json:"reasoningLevels"`
+	ReasoningRules  []ReasoningRule   `json:"reasoningRules,omitempty"`
 	Models          []ModelCapability `json:"models"`
 }
 
 func Protocols() []Protocol {
 	return []Protocol{
-		{ID: "openai-chat", Label: "OpenAI Chat Completions", DefaultBaseURL: "https://api.openai.com/v1", ReasoningLevels: []string{"default"}, Models: documentedModels("openai-chat")},
+		{ID: "openai-chat", Label: "OpenAI Chat Completions", DefaultBaseURL: "https://api.openai.com/v1", ReasoningLevels: []string{"default"}, Models: documentedModels("openai-chat"), ReasoningRules: openAIReasoningRules()},
 		{ID: "anthropic-messages", Label: "Anthropic Messages", DefaultBaseURL: "https://api.anthropic.com/v1", ReasoningLevels: []string{"off"}, Models: documentedModels("anthropic-messages")},
 	}
 }

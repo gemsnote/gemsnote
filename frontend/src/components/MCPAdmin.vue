@@ -9,7 +9,7 @@ import PaginationBar from './PaginationBar.vue'
 import type {MCPService,MCPTool,MCPPolicy} from '../mcp'
 import MCPDiscovery from './MCPDiscovery.vue'
 import type {MCPRecommendation} from '../mcpDiscovery'
-const props=defineProps<{active?:boolean}>()
+const props=defineProps<{active?:boolean;discoveryEnabled?:boolean}>()
 const tr=(zh:string,en:string)=>language.value==='en-US'?en:zh
 const client=captureAIClient(),rows=ref<MCPService[]>([]),draft=ref<MCPService>(),credential=ref(''),clearCredential=ref(false),busy=ref(false),problem=ref(''),notice=ref(''),tools=ref<MCPTool[]>([]),policies=ref<MCPPolicy[]>([])
 const search=ref(''),modeFilter=ref(''),authFilter=ref(''),statusFilter=ref(''),listPage=ref(1)
@@ -32,7 +32,7 @@ const hasFilters=computed(()=>!!(search.value||modeFilter.value||authFilter.valu
 function resetFilters(){search.value='';modeFilter.value='';authFilter.value='';statusFilter.value='';listPage.value=1}
 const savedConfig=ref(''),savedConnection=ref(''),restrictTools=ref(false),newToolName=ref('')
 const discoveryOpen=ref(false),discoveryActive=ref(false),deleteConfirm=ref(false)
-const testToken=ref(''),testedSignature=ref('')
+const testToken=ref(''),testedSignature=ref(''),discoveryDraft=ref(false)
 function testSignature(){return draft.value?JSON.stringify([draft.value.id,draft.value.version,connectionSignature(draft.value),draft.value.timeoutSeconds,credential.value,clearCredential.value]):''}
 const testPassed=computed(()=>!!draft.value&&(testToken.value?testedSignature.value===testSignature():!connectionDirty.value&&draft.value.lastCheckStatus==='connected'))
 watch(testSignature,()=>{if(draft.value&&!testPassed.value)draft.value.enabled=false})
@@ -55,11 +55,20 @@ async function acceptRecommendation(value:MCPRecommendation){
  discoveryOpen.value=false
  await nextTick()
  await edit()
- if(!draft.value)return
+ if(!draft.value||value.access==='oauth')return
+ discoveryDraft.value=true
  // Only copy reviewed form fields. AI cannot supply credentials, IDs,
  // enabled flags, tool policies or service quotas.
  Object.assign(draft.value,{name:value.name,description:value.description,endpoint:value.endpoint,mode:value.mode,auth:value.auth,header:value.header,credentialLabel:value.credentialLabel,credentialHelp:value.credentialHelp})
- notice.value=tr('已填入 AI 推荐。请核对配置，可以直接测试连接并设置工具策略，失败可返回候选列表。','AI recommendation filled in. Review the configuration, test the connection and set tool policies. You can return to the candidates if testing fails.')
+ if(value.preview){
+  tools.value=value.preview.Tools
+  testToken.value=value.preview.TestToken
+  testedSignature.value=testSignature()
+  policies.value=tools.value.map(tool=>({name:tool.name,allowed:false,risk:'unknown',schemaDigest:tool.schemaDigest}))
+  notice.value=tr('连接成功。请确认工具策略后保存。','Connected. Review tool policies and save.')
+ }else{
+  notice.value=tr('已填入推荐配置。测试连接后可设置工具策略。','The recommended configuration is ready. Test the connection to review tool policies.')
+ }
 }
 function signature(s:MCPService){return JSON.stringify([s.name,s.description,s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:'',s.credentialLabel,s.credentialHelp,s.enabled,s.timeoutSeconds||0,s.concurrency||0,s.dailyCalls||0])}
 function connectionSignature(s:MCPService){return JSON.stringify([s.mode,s.endpoint,s.auth,s.auth==='header'?s.header:''])}
@@ -88,7 +97,7 @@ async function load(){rows.value=(await client.request('/admin/mcp/services')).S
 onMounted(()=>load().catch(e=>problem.value=errorMessage(e)));onBeforeUnmount(()=>{resolveNavigation(false);credential.value='';client.close()})
 async function edit(s?:MCPService){
  if(busy.value)return
- problem.value='';notice.value='';credential.value='';clearCredential.value=false;tools.value=[];policies.value=[];testToken.value='';testedSignature.value='';deleteConfirm.value=false
+ problem.value='';notice.value='';credential.value='';clearCredential.value=false;tools.value=[];policies.value=[];testToken.value='';testedSignature.value='';deleteConfirm.value=false;discoveryDraft.value=false
  restrictTools.value=false;newToolName.value=''
  acceptService(s||{id:'',name:'',description:'',mode:'public',endpoint:'',auth:'none',header:'',credentialLabel:'',credentialHelp:'',enabled:false,configured:false,version:0,authVersion:0,credentialVersion:0,policyVersion:0,timeoutSeconds:0,concurrency:0,dailyCalls:0,lastCheckStatus:'unchecked'})
  savedPolicies.value=policySignature()
@@ -128,7 +137,7 @@ async function test(){
  busy.value=true;problem.value='';notice.value='';testToken.value='';draft.value.enabled=false
  try{
   const d=draft.value
-  const result=await client.request('/admin/mcp/services/preview',{...d,header:d.auth==='header'?d.header:'',...(d.mode==='public'&&credential.value?{credential:credential.value}:{}),...(d.mode==='personal'?{previewCredential:credential.value}:{}),clearCredential:clearCredential.value})
+  const result=await client.request('/admin/mcp/services/preview',{...d,header:d.auth==='header'?d.header:'',...(d.mode==='public'&&credential.value?{credential:credential.value}:{}),...(d.mode==='personal'?{previewCredential:credential.value}:{}),clearCredential:clearCredential.value,publicOnly:discoveryDraft.value})
   tools.value=result.Tools||[];testToken.value=result.TestToken;testedSignature.value=testSignature()
   if(d.mode==='public')policies.value=tools.value.map(t=>previous.find(p=>p.name===t.name&&p.schemaDigest===t.schemaDigest)||{name:t.name,allowed:false,risk:'unknown',schemaDigest:t.schemaDigest})
   notice.value=tr('连接成功。请确认工具策略后保存。','Connected. Review tool policies and save.')
@@ -154,7 +163,7 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
 </script>
 <template>
  <section class="card">
-  <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><div class="mcp-entry-actions"><button type="button" :disabled="busy" @click="startDiscovery">{{tr('MCP 发现','Discover MCP')}}</button><button class="primary" :disabled="busy" @click="edit()">{{tr('添加服务','Add service')}}</button></div></div>
+  <div class="card-head"><div><h2>{{tr('MCP 服务','MCP services')}}</h2><p class="muted">{{tr('配置公共或个人 MCP 服务，并批准允许调用的工具。','Configure public or personal MCP services and approve the tools they may call.')}}</p></div><div class="mcp-entry-actions"><button v-if="props.discoveryEnabled!==false" type="button" :disabled="busy" @click="startDiscovery">{{tr('MCP 发现','Discover MCP')}}</button><button class="primary" :disabled="busy" @click="edit()">{{tr('添加服务','Add service')}}</button></div></div>
   <div class="filter-bar" role="search" :aria-label="tr('筛选 MCP 服务','Filter MCP services')">
    <label class="search-field"><UiIcon name="search"/><input v-model="search" type="search" :aria-label="tr('搜索 MCP 服务','Search MCP services')" :placeholder="tr('搜索名称、说明或地址','Search name, description or endpoint')"></label>
    <select v-model="modeFilter" :aria-label="tr('筛选类型','Filter by type')"><option value="">{{tr('所有类型','All types')}}</option><option value="public">{{tr('公共服务','Public services')}}</option><option value="personal">{{tr('个人服务','Personal services')}}</option></select>
@@ -168,7 +177,7 @@ function rule(t:MCPTool){let p=policies.value.find(p=>p.name===t.name);if(!p){p=
   <PaginationBar class="mcp-pagination" :page="listPage" :page-count="pageCount" :total="filteredRows.length" :label="tr('MCP 服务分页','MCP service pagination')" @update:page="listPage=$event"/>
   <p v-if="problem&&!draft" class="error" role="alert">{{problem}}</p>
   <p v-if="notice&&!draft" role="status">{{notice}}</p>
-  <MCPDiscovery v-if="discoveryActive" :open="discoveryOpen&&props.active!==false" @close="discoveryOpen=false;discoveryActive=false" @selected="acceptRecommendation"/>
+  <MCPDiscovery v-if="discoveryActive" :open="discoveryOpen&&props.active!==false" :active="props.active" @close="discoveryOpen=false;discoveryActive=false" @selected="acceptRecommendation"/>
 
   <DialogRoot v-if="draft" :open="props.active!==false" @update:open="value=>{if(!value&&props.active!==false&&!busy&&!leaveMessage)closeEditor()}">
    <DialogPortal>

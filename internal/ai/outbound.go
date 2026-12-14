@@ -97,6 +97,21 @@ func publicAddress(ip netip.Addr) bool {
 	return true
 }
 
+// CheckPublicHost resolves a proposed host before it is accepted. The
+// transport repeats the same address checks immediately before connecting.
+func (p OutboundPolicy) CheckPublicHost(ctx context.Context, host, scheme string) error {
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(addresses) == 0 {
+		return ErrEndpoint
+	}
+	for _, ip := range addresses {
+		if !p.permittedAddress(ip, false, scheme) {
+			return ErrEndpoint
+		}
+	}
+	return nil
+}
+
 func (p OutboundPolicy) permittedAddress(ip netip.Addr, private bool, scheme string) bool {
 	if !ip.IsValid() || ip.Zone() != "" {
 		return false
@@ -136,6 +151,11 @@ func (p OutboundPolicy) client(endpoint string, useProxy bool) (*http.Client, er
 		}
 	}
 	expected := net.JoinHostPort(u.Hostname(), port)
+	// SOCKS5h deliberately delegates DNS to the operator's proxy, only for
+	// fixed public provider origins. Custom and private hosts still need
+	// checked IPs because the SOCKS tunnel cannot report all DNS answers.
+	proxyResolves := useProxy && p.ModelProxy.proxyDNS && !allowPrivate && u.Scheme == "https" &&
+		containsOrigin(BuiltinOrigins, "https://"+strings.ToLower(expected))
 	lookup := p.Lookup
 	if lookup == nil {
 		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -151,6 +171,9 @@ func (p OutboundPolicy) client(endpoint string, useProxy bool) (*http.Client, er
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address != expected {
 			return nil, ErrEndpoint
+		}
+		if proxyResolves {
+			return dial(ctx, network, expected)
 		}
 		ips, err := lookup(ctx, u.Hostname())
 		if err != nil || len(ips) == 0 {

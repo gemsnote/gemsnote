@@ -1,7 +1,7 @@
 package mcp
 
 // Schema uses descriptive migration IDs, independent of application releases.
-const Schema = baseSchema + ServiceControlSchema
+const Schema = baseSchema + ServiceControlSchema + DiscoveryCheckSchema
 
 const baseSchema = `
 CREATE TABLE IF NOT EXISTS mcp_services (
@@ -50,4 +50,12 @@ ALTER TABLE mcp_services
  ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ;
 ALTER TABLE mcp_call_receipts
  ADD COLUMN IF NOT EXISTS execution_deadline TIMESTAMPTZ NOT NULL DEFAULT (now()+interval '30 seconds');
+`
+
+const DiscoveryCheckSchema = `
+CREATE TABLE IF NOT EXISTS mcp_discovery_checks (
+ endpoint TEXT PRIMARY KEY,
+ checked_at TIMESTAMPTZ NOT NULL,
+ access TEXT NOT NULL CHECK(access IN ('','anonymous','api_key','bearer','oauth'))
+);
 `

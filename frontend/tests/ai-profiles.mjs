@@ -13,7 +13,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message))
   const protocols=[
    {id:'anthropic-messages',label:'Anthropic Messages',defaultBaseUrl:'https://api.anthropic.com/v1',reasoningLevels:['off'],models:[{id:'claude-sonnet-5',reasoningLevels:['off','default','low','medium','high','xhigh','max'],source:'https://platform.claude.com/docs/en/build-with-claude/effort'},{id:'claude-opus-5-5',reasoningLevels:['default','low','medium','high','xhigh','max'],source:'https://platform.claude.com/docs/en/build-with-claude/effort'}]},
-   {id:'openai-chat',label:'OpenAI Chat Completions',defaultBaseUrl:'https://api.openai.com/v1',reasoningLevels:['default'],models:[{id:'gpt-5.4',reasoningLevels:['default','none','low','medium','high','xhigh'],source:'https://developers.openai.com/api/docs/models/gpt-5.4'},{id:'gpt-6-luna',reasoningLevels:['default','none','low','medium','high','xhigh','max'],source:'https://developers.openai.com/api/docs/models/gpt-6-luna'}]},
+   {id:'openai-chat',label:'OpenAI Chat Completions',defaultBaseUrl:'https://api.openai.com/v1',reasoningLevels:['default'],reasoningRules:[{pattern:'^gpt-5-mini$',reasoningLevels:['default','minimal','low','medium','high']}],models:[{id:'gpt-5.4',reasoningLevels:['default','none','low','medium','high','xhigh'],source:'https://developers.openai.com/api/docs/models/gpt-5.4'},{id:'gpt-6-luna',reasoningLevels:['default','none','low','medium','high','xhigh','max'],source:'https://developers.openai.com/api/docs/models/gpt-6-luna'}]},
   ]
   let profile=null,paidTests=0,deletes=0
   await page.route('**/api2/**',async route=>{
@@ -56,6 +56,9 @@ try{
   }
   await settings.getByRole('combobox',{name:'供应商',exact:true}).selectOption('openai')
   await expect(settings.getByLabel('API 地址（含版本路径）',{exact:true})).toHaveValue('https://api.openai.com/v1')
+  await settings.getByLabel('模型 ID',{exact:true}).fill('openai/gpt-5-mini-2025-08-07')
+  await settings.getByRole('combobox',{name:'思考模式',exact:true}).selectOption('minimal')
+  await expect(settings.getByRole('combobox',{name:'思考模式',exact:true}).locator('option[value="none"]')).toHaveCount(0)
   await settings.getByLabel('模型 ID',{exact:true}).fill('gpt-5.4')
   await settings.getByRole('combobox',{name:'思考模式',exact:true}).selectOption('xhigh')
   await settings.getByLabel('模型 ID',{exact:true}).fill('unverified-alias')

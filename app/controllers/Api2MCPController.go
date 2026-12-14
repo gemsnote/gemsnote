@@ -87,6 +87,9 @@ func (c Api2) mcpError(err error) revel.Result {
 	case errors.Is(err, mcp.ErrLimit):
 		c.Response.Status = 429
 		msg = "mcpLimitExceeded"
+	case errors.Is(err, mcp.ErrRegistry):
+		c.Response.Status = 502
+		msg = err.Error()
 	case errors.Is(err, mcp.ErrRemote):
 		c.Response.Status = 502
 		msg = "mcpRemoteUnavailable"
@@ -365,6 +368,7 @@ func (c Api2) MCPPreviewService() revel.Result {
 	var in struct {
 		mcp.ServiceInput
 		PreviewCredential string `json:"previewCredential"`
+		PublicOnly        bool   `json:"publicOnly"`
 	}
 	if c.mcpBody(&in) != nil {
 		return c.mcpError(mcp.ErrInvalid)
@@ -377,9 +381,113 @@ func (c Api2) MCPPreviewService() revel.Result {
 		return c.mcpError(err)
 	}
 	defer release()
+	if in.PublicOnly {
+		s.Remote = mcp.HTTPRemote{Version: s.ClientVersion}
+	}
 	tools, proof, err := s.Preview(ctx, in.ServiceInput, in.PreviewCredential)
 	if err != nil {
 		return c.mcpError(err)
 	}
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "Tools": tools, "TestToken": proof})
+}
+
+func (c Api2) mcpDiscoveryError(err error) revel.Result {
+	if errors.Is(err, mcp.ErrNotFound) {
+		c.Response.Status = 410
+		return c.RenderJSON(info.Re{Ok: false, Msg: "mcpDiscoveryExpired"})
+	}
+	return c.mcpError(err)
+}
+
+func (c Api2) MCPDiscoverySearch() revel.Result {
+	store, denied := c.mcpStore(true)
+	if denied != nil {
+		return denied
+	}
+	limits, err := service.MCPDiscoverySettings()
+	if err != nil {
+		return c.mcpError(err)
+	}
+	var input service.MCPDiscoverySearchInput
+	if c.mcpBody(&input) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	result, err := service.MCPDiscoverySearch(c.Request.Context(), store, c.GetUserId(), limits, input)
+	if err != nil {
+		return c.mcpDiscoveryError(err)
+	}
+	return c.RenderJSON(result)
+}
+
+func (c Api2) MCPDiscoveryConfirm() revel.Result {
+	store, denied := c.mcpStore(true)
+	if denied != nil {
+		return denied
+	}
+	if _, err := service.MCPDiscoverySettings(); err != nil {
+		return c.mcpError(err)
+	}
+	var input struct {
+		SearchID        string `json:"searchId"`
+		SuggestionID    string `json:"suggestionId"`
+		Endpoint        string `json:"endpoint"`
+		Auth            string `json:"auth"`
+		Header          string `json:"header"`
+		FreeEvidence    string `json:"freeEvidence"`
+		CapabilityNotes string `json:"capabilityNotes"`
+		CredentialURL   string `json:"credentialUrl"`
+	}
+	if c.mcpBody(&input) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	candidate, err := service.MCPDiscoveryConfirm(c.Request.Context(), store, c.GetUserId(), input.SearchID, input.SuggestionID, input.Endpoint, input.Auth, input.Header, input.FreeEvidence, input.CapabilityNotes, input.CredentialURL)
+	if err != nil {
+		return c.mcpDiscoveryError(err)
+	}
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "candidate": candidate})
+}
+
+func (c Api2) MCPDiscoveryProbe() revel.Result {
+	store, denied := c.mcpStore(true)
+	if denied != nil {
+		return denied
+	}
+	limits, err := service.MCPDiscoverySettings()
+	if err != nil {
+		return c.mcpError(err)
+	}
+	var input struct {
+		SearchID     string   `json:"searchId"`
+		CandidateIDs []string `json:"candidateIds"`
+	}
+	if c.mcpBody(&input) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	result, err := service.MCPDiscoveryProbe(c.Request.Context(), store, c.GetUserId(), input.SearchID, input.CandidateIDs, limits)
+	if err != nil {
+		return c.mcpDiscoveryError(err)
+	}
+	return c.RenderJSON(result)
+}
+
+func (c Api2) MCPDiscoveryPreview() revel.Result {
+	_, denied := c.mcpStore(true)
+	if denied != nil {
+		return denied
+	}
+	if _, err := service.MCPDiscoverySettings(); err != nil {
+		return c.mcpError(err)
+	}
+	var input struct {
+		SearchID    string `json:"searchId"`
+		CandidateID string `json:"candidateId"`
+	}
+	if c.mcpBody(&input) != nil {
+		return c.mcpError(mcp.ErrInvalid)
+	}
+	tools, token, err := service.MCPDiscoveryPreview(c.GetUserId(), input.SearchID, input.CandidateID)
+	if err != nil {
+		return c.mcpError(err)
+	}
+	return c.RenderJSON(map[string]interface{}{"Ok": true, "Tools": tools, "TestToken": token})
 }

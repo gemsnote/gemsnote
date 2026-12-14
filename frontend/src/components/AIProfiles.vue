@@ -9,7 +9,8 @@ import {aiProviders,profileProvider} from '../aiProviders'
 import UiIcon from './UiIcon.vue'
 
 type ModelCapability={id:string;reasoningLevels:string[];source:string}
-type Protocol={id:string;label:string;defaultBaseUrl:string;reasoningLevels:string[];models?:ModelCapability[]}
+type ReasoningRule={pattern:string;hosts?:string[];reasoningLevels:string[]}
+type Protocol={id:string;label:string;defaultBaseUrl:string;reasoningLevels:string[];models?:ModelCapability[];reasoningRules?:ReasoningRule[]}
 type ProfileLimits={dailyRequests:number;concurrentRequests:number;maxRounds:number;timeoutSeconds:number;maxOutputTokens:number}
 type Profile={id:string;label:string;apiStyle:string;model:string;baseUrl:string;useProxy:boolean;reasoning:string;contextLimit:number;default:boolean;version:number;hasKey:boolean;limits:ProfileLimits}
 const unlimited=():ProfileLimits=>({dailyRequests:0,concurrentRequests:0,maxRounds:0,timeoutSeconds:0,maxOutputTokens:0})
@@ -38,9 +39,20 @@ function add(){reset();providerId.value='openai';changeProvider();dialog.value=t
 async function load(){profiles.value=(await request('/ai/profiles')).Profiles}
 onMounted(()=>perform(async()=>{const caps=await request('/ai/capabilities');protocols.value=caps.AI.Protocols;proxyConfigured.value=caps.AI.ProxyConfigured===true;await load();reset()}))
 const selectedProtocol=computed(()=>protocols.value.find(p=>p.id===draft.value.apiStyle))
-const levels=computed(()=>selectedProtocol.value?.models?.find(m=>m.id===draft.value.model)?.reasoningLevels||selectedProtocol.value?.reasoningLevels||[])
-watch([()=>draft.value.apiStyle,()=>draft.value.model],()=>{if(!levels.value.includes(draft.value.reasoning))draft.value.reasoning=levels.value[0]||''})
-const levelLabel=(level:string)=>(({default:tr('模型默认','Model default'),off:tr('关闭','Off'),none:tr('关闭','Off'),low:tr('低','Low'),medium:tr('中','Medium'),high:tr('高','High'),xhigh:tr('极高','Extra high'),max:tr('最高','Maximum')} as Record<string,string>)[level]||level)
+const levels=computed(()=>{
+ const protocol=selectedProtocol.value
+ const model=draft.value.model.trim()
+ const exact=protocol?.models?.find(candidate=>candidate.id===model)
+ if(exact)return exact.reasoningLevels
+ const familyId=(model.toLowerCase().split('/').pop()||'').replace(/-\d{4}-\d{2}-\d{2}$/,'')
+ let host=''
+ try{host=new URL(draft.value.baseUrl.trim()).hostname}catch{}
+ return protocol?.reasoningRules?.find(rule=>
+  (!rule.hosts?.length||rule.hosts.includes(host))&&new RegExp(rule.pattern).test(familyId)
+ )?.reasoningLevels||protocol?.reasoningLevels||[]
+})
+watch(levels,options=>{if(!options.includes(draft.value.reasoning))draft.value.reasoning=options[0]||''})
+const levelLabel=(level:string)=>(({default:tr('模型默认','Model default'),off:tr('关闭','Off'),none:tr('关闭','Off'),on:tr('开启','On'),minimal:tr('最低','Minimal'),low:tr('低','Low'),medium:tr('中','Medium'),high:tr('高','High'),xhigh:tr('极高','Extra high'),max:tr('最高','Maximum')} as Record<string,string>)[level]||level)
 function edit(p:Profile){draft.value={...p,useProxy:p.useProxy===true,limits:{...unlimited(),...p.limits}};providerId.value=profileProvider(p).id;apiKey.value='';message.value='';dialog.value=true}
 function reset(){draft.value=fresh();apiKey.value=''}
 async function perform(action:()=>Promise<void>){if(busy.value)return;busy.value=true;message.value='';failed.value=false;try{await action()}catch(e){message.value=errorMessage(e);failed.value=true}finally{busy.value=false}}

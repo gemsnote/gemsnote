@@ -18,11 +18,16 @@ const RegistryOrigin = "https://registry.modelcontextprotocol.io"
 var ErrRegistry = errors.New("mcpRegistryUnavailable")
 
 type RegistryCandidate struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Endpoint    string   `json:"endpoint"`
-	Source      string   `json:"source"`
-	Headers     []string `json:"requiredHeaders"`
+	Name             string   `json:"name"`
+	Description      string   `json:"description"`
+	Endpoint         string   `json:"endpoint"`
+	Source           string   `json:"source"`
+	Headers          []string `json:"requiredHeaders"`
+	StaticBearer     bool     `json:"staticBearer,omitempty"`
+	OfficialURL      string   `json:"officialUrl,omitempty"`
+	DocumentedKey    bool     `json:"-"`
+	DocumentedBearer bool     `json:"-"`
+	DeclaredOAuth    bool     `json:"-"`
 }
 type RegistryResult struct {
 	Candidates []RegistryCandidate `json:"candidates"`
@@ -77,13 +82,16 @@ func registrySearch(ctx context.Context, client *http.Client, origin string, que
 				Servers []struct {
 					Server struct {
 						Name        string
+						WebsiteURL  string
 						Description string
 						Remotes     []struct {
 							Type    string
 							URL     string
 							Headers []struct {
-								Name       string
-								IsRequired bool
+								Name        string
+								IsRequired  bool
+								Description string
+								Value       string
 							}
 						}
 					}
@@ -111,9 +119,14 @@ func registrySearch(ctx context.Context, client *http.Client, origin string, que
 					}
 					seen[remote.URL] = true
 					headers := []string{}
+					staticBearer := false
 					for _, h := range remote.Headers {
 						if h.IsRequired {
 							headers = append(headers, h.Name)
+							d := strings.ToLower(h.Description)
+							if strings.EqualFold(h.Name, "Authorization") && !strings.Contains(d, "oauth") && (strings.Contains(d, "api key") || strings.Contains(d, "static token") || strings.Contains(d, "personal access token") || strings.Contains(strings.ToLower(h.Value), "{api_key}")) {
+								staticBearer = true
+							}
 						}
 					}
 					name := entry.Server.Name
@@ -121,7 +134,7 @@ func registrySearch(ctx context.Context, client *http.Client, origin string, que
 					if utf8.RuneCountInString(name) > 120 || len(description) > 4000 {
 						continue
 					}
-					out.Candidates = append(out.Candidates, RegistryCandidate{Name: name, Description: description, Endpoint: remote.URL, Headers: headers, Source: fmt.Sprintf("%s/v0.1/servers/%s/versions/latest", RegistryOrigin, url.PathEscape(name))})
+					out.Candidates = append(out.Candidates, RegistryCandidate{Name: name, Description: description, Endpoint: remote.URL, Headers: headers, StaticBearer: staticBearer, OfficialURL: entry.Server.WebsiteURL, Source: fmt.Sprintf("%s/v0.1/servers/%s/versions/latest", RegistryOrigin, url.PathEscape(name))})
 				}
 			}
 			cursor = body.Metadata.NextCursor

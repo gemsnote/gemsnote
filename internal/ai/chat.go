@@ -92,13 +92,17 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 	if normalizeReasoning(&p) != nil {
 		return ChatResult{}, ErrProfile
 	}
+	responses := usesOpenAIResponses(p)
 	for _, m := range messages {
-		if (m.continuation != nil && p.APIStyle != "anthropic-messages") || (m.Role != "system" && m.Role != "user" && m.Role != "assistant" && m.Role != "tool") {
+		if (m.continuation != nil && p.APIStyle != "anthropic-messages" && !responses) || (m.Role != "system" && m.Role != "user" && m.Role != "assistant" && m.Role != "tool") {
 			return ChatResult{}, ErrProfile
 		}
 	}
 	if p.APIStyle == "anthropic-messages" {
 		return anthropicChat(ctx, policy, p, key, messages, tools, outputLimit, emit)
+	}
+	if responses {
+		return openAIResponsesChat(ctx, policy, p, key, messages, tools, outputLimit, emit)
 	}
 	requestBody := openAIChatBody(p, messages, tools, outputLimit, emit != nil)
 	body, err := json.Marshal(requestBody)
@@ -190,8 +194,12 @@ func openAIChatBody(p Profile, messages []ChatMessage, tools []ToolDefinition, o
 		}
 		requestBody["thinking"] = map[string]string{"type": "disabled"}
 	}
-	if p.Reasoning != "default" {
-		requestBody["reasoning_effort"] = p.Reasoning
+	if p.Reasoning != "" && p.Reasoning != "default" {
+		if rule := chatReasoningRule(p.Model, p.BaseURL); rule != nil && rule.wire == "enable_thinking" {
+			requestBody["enable_thinking"] = p.Reasoning == "on"
+		} else if _, deepSeek := requestBody["thinking"]; !deepSeek {
+			requestBody["reasoning_effort"] = p.Reasoning
+		}
 	}
 	if streaming {
 		requestBody["stream_options"] = map[string]bool{"include_usage": true}
