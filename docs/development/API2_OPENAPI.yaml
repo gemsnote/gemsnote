@@ -236,16 +236,7 @@ paths:
                       ReasoningLevels:
                         type: array
                         items:
-                          type: string
-                          enum:
-                          - default
-                          - 'off'
-                          - none
-                          - low
-                          - medium
-                          - high
-                          - xhigh
-                          - max
+                          $ref: '#/components/schemas/ReasoningLevel'
                       Protocols:
                         type: array
                         items:
@@ -272,8 +263,12 @@ paths:
                               minItems: 1
                               items:
                                 $ref: '#/components/schemas/ReasoningLevel'
-                              description: Fallback options for an unlisted model; a documented model overrides
-                                these.
+                              description: Fallback options when neither an exact model nor a reasoning rule applies.
+                            reasoningRules:
+                              type: array
+                              items:
+                                $ref: '#/components/schemas/ReasoningRule'
+                              description: Ordered rules applied after exact model matches.
                             models:
                               type: array
                               items:
@@ -4861,11 +4856,30 @@ components:
       - default
       - 'off'
       - none
+      - 'on'
+      - minimal
       - low
       - medium
       - high
       - xhigh
       - max
+    ReasoningRule:
+      type: object
+      required: [pattern, reasoningLevels]
+      properties:
+        pattern:
+          type: string
+          description: Regular expression for a model ID after removing its provider namespace and dated snapshot suffix.
+        hosts:
+          type: array
+          items:
+            type: string
+          description: Optional API hostnames for a provider-specific rule.
+        reasoningLevels:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReasoningLevel'
     ModelCapability:
       type: object
       required:
@@ -4917,19 +4931,11 @@ components:
           type: boolean
           description: Use the deployment-managed AI model proxy. Omission defaults to direct on create and preserves the saved choice on update.
         reasoning:
-          type: string
-          enum:
-          - ''
-          - default
-          - 'off'
-          - none
-          - low
-          - medium
-          - high
-          - xhigh
-          - max
-          description: Validated for the exact protocol/model pair. OpenAI empty/off is normalized to model default;
-            explicit none/efforts require a documented model.
+          anyOf:
+          - type: string
+            enum: ['']
+          - $ref: '#/components/schemas/ReasoningLevel'
+          description: Validated for the protocol, model family, and API host. An empty selection uses the protocol or model default.
         contextLimit:
           type: integer
           minimum: 1024
