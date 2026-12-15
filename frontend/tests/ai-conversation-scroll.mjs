@@ -14,9 +14,10 @@ try{
    localStorage.setItem('gemsnote:language',english?'en-US':'zh-CN')
    sessionStorage.setItem('gemsnote:api2-token','fixture-token')
    const messages=Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',text:`History ${i}\n`+'Previously discussed text.\n'.repeat(5)}))
-   sessionStorage.setItem(`gemsnote:ai-harness:${host}:${owner}:global`,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
+   const key=`gemsnote:ai-harness:${host}:${owner}:global`
+   if(!sessionStorage.getItem(key)&&!sessionStorage.getItem('fixture-account-only'))sessionStorage.setItem(key,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
   },{owner,id,profile,host,english})
-  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest
+  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false
   const nextProfile='507f1f77bcf86cd799439015'
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
   await page.route('**/api2/**',async route=>{
@@ -27,7 +28,7 @@ try{
    else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
    else if(path==='/api2/attachments')data=[]
    else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true},{id:nextProfile,label:'Second model',model:'other',version:2}]}
-   else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Old conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})}]}
+   else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Account conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:accountOnly?{state:{},messages:[{role:'user',text:'Saved question'},{role:'assistant',text:'Saved answer'}],profile,mode:'read'}:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})}]}
    else if(path==='/api2/ai/client-sessions'){await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
    else if(path==='/api2/ai/proxy'){
     proxyCalls++
@@ -51,14 +52,19 @@ try{
   await panel.getByRole('button',{name:english?'Close':'收起',exact:true}).click();await entry.click()
   await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
   const model=panel.getByRole('combobox',{name:english?'Model':'模型'})
+  const authorization=panel.getByRole('combobox',{name:english?'Authorization':'授权'})
+  await expect(authorization).toHaveValue('ask')
+  await authorization.selectOption('read')
   await model.selectOption(nextProfile)
   await expect(model).toHaveValue(nextProfile)
+  await expect(authorization).toHaveValue('read')
   await expect(panel.locator('article')).toHaveCount(40)
   expect(proxyCalls).toBe(0)
   const saved=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),`gemsnote:ai-harness:${host}:${owner}:global`)
   expect(saved.activeSessionId).toBe(profile)
   expect(saved.sessions).toHaveLength(1)
   expect(saved.sessions[0].profile).toBe(nextProfile)
+  expect(saved.sessions[0].mode).toBe('read')
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
   holdRead=true;holdProxy=true
   await input.fill('New request');await input.press('Enter')
@@ -89,9 +95,30 @@ try{
   await panel.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})))})
   await expect.poll(async()=>Math.round((await panel.boundingBox()).x)).toBe(Math.round(moved.x))
   await page.reload();await entry.click()
+  await expect(authorization).toHaveValue('read')
   await panel.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})))})
   await expect.poll(async()=>Math.round((await panel.boundingBox()).x)).toBe(Math.round(moved.x))
   await expect.poll(async()=>Math.round((await panel.boundingBox()).y)).toBe(Math.round(moved.y))
+  await panel.getByRole('button',{name:english?'New conversation':'新建会话',exact:true}).click()
+  await expect(authorization).toHaveValue('ask')
+  await authorization.selectOption('full')
+  const sessionList=panel.getByRole('button',{name:english?'Conversation list':'会话列表',exact:true})
+  await sessionList.click()
+  await panel.locator('.session-select').filter({hasText:'History 0'}).click()
+  await expect(authorization).toHaveValue('read')
+  await sessionList.click()
+  await panel.locator('.session-select').filter({hasText:english?'New session':'新会话'}).click()
+  await expect(authorization).toHaveValue('full')
+  accountOnly=true
+  await page.evaluate(key=>{
+   sessionStorage.removeItem(key)
+   sessionStorage.setItem('fixture-account-only','true')
+  },`gemsnote:ai-harness:${host}:${owner}:global`)
+  await page.reload()
+  await entry.click()
+  await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
+  await expect(panel.getByText('Saved answer',{exact:true})).toBeVisible()
+  await expect(authorization).toHaveValue('read')
   await page.close();console.log(`${desktop?'Desktop':'Web'} ${english?'English':'Chinese'}: open/send scroll immediately, working before response, manual history reading, jump button, error cleanup passed`)
  }
 }finally{await browser.close();await server.close()}

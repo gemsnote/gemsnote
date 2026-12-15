@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -20,8 +22,9 @@ type ProxyRequest struct {
 }
 type ProxyMessage struct {
 	ChatMessage
-	State  string `json:"state,omitempty"`
-	Memory bool   `json:"memory,omitempty"`
+	State       string `json:"state,omitempty"`
+	Memory      bool   `json:"memory,omitempty"`
+	MemoryScope string `json:"memoryScope,omitempty"`
 }
 type ProxyResult struct {
 	Message      ProxyMessage   `json:"message"`
@@ -37,20 +40,21 @@ type proxyState struct {
 	Expires int64
 }
 
-// Proxy performs exactly one provider call. Private protocol blocks are returned
-// as an authenticated opaque continuation, bound to the account and conversation.
+// Proxy prepares one conversation round, summarizing history first if needed.
+// Private protocol blocks are bound to the account and conversation.
 func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest, emit func(string) error) (ProxyResult, error) {
 	if !validIDs(request.ConversationID) || request.RunID != "" && !validIDs(request.RunID) || len(request.Messages) == 0 || len(request.Tools) > 16 {
 		return ProxyResult{}, ErrTask
 	}
+	inputHistory, removedLegacyMemory := omitUnscopedReplayMemory(request.Messages)
 	profile, key, err := s.credential(ctx, owner, request.ProfileID, request.ProfileVersion)
 	if err != nil {
 		return ProxyResult{}, err
 	}
 	ctx = withProviderRun(ctx, owner, request.ConversationID)
-	messages := make([]ChatMessage, 0, len(request.Messages))
+	messages := make([]ChatMessage, 0, len(inputHistory))
 	forceCompaction := false
-	for _, item := range request.Messages {
+	for _, item := range inputHistory {
 		message := item.ChatMessage
 		if item.State != "" {
 			var state proxyState
@@ -74,9 +78,16 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 		run = request.ConversationID
 	}
 	compactInput, compactOutput := 0, 0
-	history, compacted, err := compactProxyHistory(ctx, request.Messages, request.Tools, profile.ContextLimit, profile.Limits.MaxOutputTokens, func(ctx context.Context, input string, output int) (string, error) {
-		result, err := s.proxyChat(ctx, owner, profile, key, run, []ChatMessage{{Role: "system", Content: compactionInstructions}, {Role: "user", Content: input}}, nil, output, nil)
+	var emitSummary func(string) error
+	if profile.APIStyle == "openai-chat" && strings.TrimRight(profile.BaseURL, "/") == clineChatBaseURL {
+		// Consume Cline's stream internally. Summary text belongs to memory
+		// and must never be emitted as part of the assistant's answer.
+		emitSummary = func(string) error { return nil }
+	}
+	history, compacted, err := compactProxyHistory(ctx, inputHistory, request.Tools, profile.ContextLimit, profile.Limits.MaxOutputTokens, func(ctx context.Context, input string, output int) (string, error) {
+		result, err := s.proxyChat(ctx, owner, profile, key, run, summaryMessages(input), nil, output, emitSummary)
 		if err != nil {
+			logProxyProviderFailure(ctx, profile, "context_summary", err)
 			return "", err
 		}
 		if len(result.Message.ToolCalls) > 0 {
@@ -108,10 +119,11 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 	}
 	result, err := s.proxyChat(ctx, owner, profile, key, run, messages, request.Tools, profile.Limits.MaxOutputTokens, emit)
 	if err != nil {
+		logProxyProviderFailure(ctx, profile, "conversation", err)
 		return ProxyResult{}, err
 	}
-	output := ProxyResult{Message: ProxyMessage{ChatMessage: result.Message}, InputTokens: result.InputTokens + compactInput, OutputTokens: result.OutputTokens + compactOutput, Compacted: compacted}
-	if compacted {
+	output := ProxyResult{Message: ProxyMessage{ChatMessage: result.Message}, InputTokens: result.InputTokens + compactInput, OutputTokens: result.OutputTokens + compactOutput, Compacted: compacted || removedLegacyMemory}
+	if output.Compacted {
 		output.History = history
 	}
 	if private := result.Message.continuation; private != nil {
@@ -120,6 +132,40 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 	}
 	return output, err
 }
+
+func omitUnscopedReplayMemory(history []ProxyMessage) ([]ProxyMessage, bool) {
+	// A request ending at a user turn may be an older client's edit or resend.
+	// Only a scoped summary can safely be carried across that boundary.
+	last := len(history) - 1
+	if last < 1 || history[last].Role != "user" || history[last].Memory {
+		return history, false
+	}
+	start := last
+	for start > 0 && history[start-1].Memory && history[start-1].MemoryScope == "" {
+		start--
+	}
+	if start == last {
+		return history, false
+	}
+	return append(history[:start:start], history[last]), true
+}
+
+func logProxyProviderFailure(ctx context.Context, profile Profile, stage string, err error) {
+	var diagnostic providerResponseDiagnostic
+	var reason string
+	switch {
+	case errors.As(err, &diagnostic):
+		reason = string(diagnostic)
+	case errors.Is(err, ErrProvider):
+		reason = ErrProvider.Error()
+	case errors.Is(err, ErrProviderResponse):
+		reason = ErrProviderResponse.Error()
+	default:
+		return
+	}
+	providerDiagnosticLogger.WarnContext(ctx, "AI proxy model round failed", "stage", stage, "protocol", profile.APIStyle, "reason", reason)
+}
+
 func (s Profiles) sealProxyState(owner, profile string, state proxyState) (string, error) {
 	aead, err := s.Keys.aead(s.Keys.Active)
 	if err != nil {

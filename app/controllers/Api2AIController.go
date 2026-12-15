@@ -107,7 +107,10 @@ func (c Api2) aiError(err error) revel.Result {
 	case errors.Is(err, ai.ErrProviderLimit):
 		msg = "aiProviderRateLimited"
 		c.Response.Status = 429
-	case errors.Is(err, ai.ErrProvider), errors.Is(err, ai.ErrProviderResponse):
+	case errors.Is(err, ai.ErrProviderResponse):
+		msg = ai.ErrProviderResponse.Error()
+		c.Response.Status = 502
+	case errors.Is(err, ai.ErrProvider):
 		msg = "aiProviderUnavailable"
 		c.Response.Status = 502
 	case errors.Is(err, context.DeadlineExceeded):

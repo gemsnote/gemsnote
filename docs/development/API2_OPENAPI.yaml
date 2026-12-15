@@ -2,8 +2,8 @@
 openapi: 3.0.3
 info:
   title: Gemsnote API2
-  version: 2.0.1
-  description: 'API2 2.0.1 的完整路由清单。`/ai/*`、`/mcp/*` 与 `/admin/mcp/*` 由 AI 与 MCP 合同完整定义，并由 scripts/test-ai.py 按本文件校验真实
+  version: 2.0.2
+  description: 'API2 2.0.2 的完整路由清单。`/ai/*`、`/mcp/*` 与 `/admin/mcp/*` 由 AI 与 MCP 合同完整定义，并由 scripts/test-ai.py 按本文件校验真实
     HTTP 响应；其余路径列出方法与路径参数，请求/响应为宽松 schema（`x-coverage: skeleton`），仅用于索引与 Swagger 浏览。
 
 
@@ -14,7 +14,7 @@ info:
     - 认证：`POST /api2/auth/login`（JSON 或等价表单）一次返回 Token、User 和 Server；受保护请求统一使用 `Authorization: Bearer <token>`，不依赖
     Cookie。`token` 查询参数仅为旧客户端兼容，新代码不要使用。
 
-    - 版本：协议版本来自 `app/version/API_VERSION`，应用版本来自 `app/version/VERSION`；`GET /api2/system/version` 返回 `version`、`app_version`、`min_version`。2.0.1 的最低客户端版本为 2.0.0。
+    - 版本：协议版本来自 `app/version/API_VERSION`，应用版本来自 `app/version/VERSION`；`GET /api2/system/version` 返回 `version`、`app_version`、`min_version`。2.0.2 的最低客户端版本为 2.0.0。
 
     - 编码：JSON、表单和 multipart 按各端点要求使用，不能互换。
 
@@ -116,6 +116,13 @@ paths:
                       memory:
                         type: boolean
                         description: Server-generated untrusted summary memory; not an editable user turn or authorization.
+                      memoryScope:
+                        type: string
+                        enum:
+                        - priorTurns
+                        - priorDialogue
+                        - currentTurn
+                        description: Identifies whether the summary belongs before or after the editable user message.
                 tools:
                   type: array
                   maxItems: 16

@@ -3,12 +3,16 @@ package ai
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 
 	appversion "github.com/gemsnote/gemsnote/app/version"
 )
+
+const clineChatBaseURL = "https://api.cline.bot/api/v1"
 
 // Protocol describes implemented wire capabilities, not an unverified model list.
 type Protocol struct {
@@ -77,8 +81,14 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
+		reason := providerTransportFailureReason(err)
+		providerDiagnosticLogger.WarnContext(ctx, "AI provider request failed", "host", req.URL.Hostname(),
+			"endpoint", path, "proxy", p.usesProxy(), "reason", reason)
 		if errors.Is(err, ErrProxyUnavailable) {
 			return nil, nil, ErrProxyUnavailable
+		}
+		if errors.Is(err, ErrEndpoint) {
+			return nil, nil, ErrEndpoint
 		}
 		return nil, nil, ErrProvider
 	}
@@ -92,11 +102,33 @@ func modelRequest(ctx context.Context, policy OutboundPolicy, p Profile, key, pa
 		failure = ErrProvider
 	}
 	if failure != nil {
+		providerDiagnosticLogger.WarnContext(ctx, "AI provider HTTP request rejected", "host", req.URL.Hostname(),
+			"endpoint", path, "proxy", p.usesProxy(), "status", response.StatusCode)
 		response.Body.Close()
 		cleanup()
 		return nil, nil, failure
 	}
 	return response, cleanup, nil
+}
+
+func providerTransportFailureReason(err error) string {
+	var dns *net.DNSError
+	var certificate *tls.CertificateVerificationError
+	var network net.Error
+	switch {
+	case errors.Is(err, ErrProxyUnavailable):
+		return "proxy_unavailable"
+	case errors.Is(err, ErrEndpoint):
+		return "endpoint_not_allowed"
+	case errors.As(err, &dns):
+		return "dns_error"
+	case errors.As(err, &certificate):
+		return "tls_certificate_error"
+	case errors.As(err, &network) && network.Timeout():
+		return "connection_timeout"
+	default:
+		return "transport_error"
+	}
 }
 
 func setProviderHeaders(req *http.Request, p Profile) {
@@ -116,7 +148,7 @@ func setProviderHeaders(req *http.Request, p Profile) {
 			req.Header.Set("x-opencode-session", session)
 		}
 		req.Header.Set("User-Agent", "gemsnote/"+appversion.Current)
-	case "https://api.cline.bot/api/v1":
+	case clineChatBaseURL:
 		req.Header.Set("X-Response-Format", "openai")
 	}
 }

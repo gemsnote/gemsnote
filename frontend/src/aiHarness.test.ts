@@ -69,17 +69,25 @@ function fixture() {
 }
 describe("client agent harness", () => {
   it('runs beyond eight model requests and keeps a single server run ID for the user task',async()=>{
-    const f=fixture();f.replies.splice(0,2,...Array.from({length:12},()=>f.call('read_note',{noteId:id})));
+    const f=fixture();f.replies.splice(0,2,...Array.from({length:12},(_,start)=>f.call('read_note',{noteId:id,start,count:1})));
     const payloads:any[]=[];const request=async(path:string,params?:any,options?:any):Promise<any>=>{if(path==='/ai/proxy')payloads.push(structuredClone(params));return (f.request as any)(path,params,options)};
     await new AIHarness(request,id,f.ui,()=> 'full').run('Read repeatedly',{id,version:1},new AbortController().signal,{id});
     expect(payloads).toHaveLength(13);expect(new Set(payloads.map(p=>p.runId)).size).toBe(1);expect(payloads[0].runId).toMatch(/^[a-f\d]{24}$/);
+  });
+  it("stops when the model asks for the same note page again", async () => {
+    const f = fixture(), agent = new AIHarness(f.request, id, f.ui, () => "full");
+    f.replies.splice(0, 2, f.call("read_note", {}), f.call("read_note", {noteId: id.toUpperCase(), start: 0, count: 8000}));
+    await expect(agent.run("Read", {id, version: 1}, new AbortController().signal, {id})).rejects.toThrow("aiRepeatedNoteRead");
+    expect(f.request.mock.calls.filter(([path]) => path === "/ai/proxy")).toHaveLength(2);
+    expect(vi.mocked(f.ui.status).mock.calls.filter(([status]) => status === "read_note")).toHaveLength(1);
+    expect(agent.messages.at(-1)?.content).toBe('{"error":"aiRepeatedNoteRead"}');
   });
   it('replaces only model history after server compression and restores its replay offset',async()=>{
     const f=fixture(),agent=new AIHarness(f.request,id,f.ui,()=> 'full');
     agent.messages.push({role:'system',content:'Rules'},{role:'user',content:'Old request 1'},{role:'assistant',content:'Old answer'},{role:'user',content:'Old request 2'});
     f.request.mockImplementation(async(path:string):Promise<any>=>{
       if(path==='/web/document')return doc();
-      if(path==='/ai/proxy')return {Result:{compacted:true,history:[{role:'system',content:'Rules'},{role:'user',content:'Earlier memory',memory:true},{role:'user',content:'Current request'}],message:{role:'assistant',content:'Done'}}};
+      if(path==='/ai/proxy')return {Result:{compacted:true,history:[{role:'system',content:'Rules'},{role:'user',content:'Earlier memory',memory:true,memoryScope:'priorTurns'},{role:'user',content:'Current request'}],message:{role:'assistant',content:'Done'}}};
       throw new Error(path);
     });
     await agent.run('Current request',{id,version:1},new AbortController().signal,{id});
@@ -98,7 +106,8 @@ describe("client agent harness", () => {
       throw new Error(path);
     });
     await agent.run('Second',{id,version:1},new AbortController().signal,{id:other,title:'Second'});
-    expect(agent.messages[0].content).toContain('"title":"Second"');expect(agent.messages.filter(m=>m.role==='user').map(m=>m.content)).toEqual(['First','Second']);
+    expect(agent.messages[0].content).toContain(`"currentNote":{"noteId":"${other}","title":"Second"}`);
+    expect(agent.messages.filter(m=>m.role==='user').map(m=>m.content)).toEqual(['First','Second']);
     expect(f.request).toHaveBeenCalledWith('/web/document',{noteId:other},expect.anything());
   });
   it("continues a restored conversation with a different model and keeps neutral tool history", async () => {
@@ -179,6 +188,87 @@ describe("client agent harness", () => {
     expect(agent.messages.map((m) => m.role)).toEqual(["system"]);
     expect(agent.rewindToUser(0)).toBe(false);
     expect(f.stored.Content).toBe("updated");
+  });
+  it("sends earlier history only when editing a turn with scoped or legacy summaries", async () => {
+    const f = fixture();
+    const agent = new AIHarness(f.request, id, f.ui, () => "read");
+    f.replies.splice(0);
+    f.ui.proxy = async (payload) => {
+      const messages = payload?.messages as HarnessMessage[];
+      expect(messages.slice(1).map(message => message.content)).toEqual([
+        "Earlier memory", "Earlier question", "Earlier answer", "Edited request",
+      ]);
+      return {Result: {message: {role: "assistant", content: "New answer"}}};
+    };
+    agent.messages.push(
+      {role: "system", content: "Rules"},
+      {role: "user", content: "Earlier memory", memory: true, memoryScope: "priorTurns"},
+      {role: "user", content: "Earlier question"},
+      {role: "assistant", content: "Earlier answer"},
+      {role: "user", content: "Legacy mixed memory", memory: true},
+      {role: "user", content: "Original request"},
+      {role: "user", content: "Original turn summary", memory: true, memoryScope: "currentTurn"},
+      {role: "assistant", content: "Original answer"},
+    );
+    expect(agent.rewindToUser(1)).toBe(true);
+    await agent.run("Edited request", {id, version: 1}, new AbortController().signal, {id});
+    expect(agent.messages.at(-1)?.content).toBe("New answer");
+  });
+  it("restores missing earlier text after discarding an ambiguous summary on edit", async () => {
+    const f = fixture();
+    const agent = new AIHarness(f.request, id, f.ui, () => "read");
+    agent.compactedTurns = 1;
+    agent.messages.push(
+      {role: "system", content: "Rules"},
+      {role: "user", content: "Legacy mixed memory", memory: true},
+      {role: "user", content: "Original request"},
+      {role: "assistant", content: "Original answer"},
+    );
+    expect(agent.rewindToUser(1)).toBe(true);
+    agent.prepareDialogueHistory([
+      {role: "user", text: "Earlier question"},
+      {role: "mcp", text: "MCP status"},
+      {role: "assistant", text: "Earlier answer"},
+    ]);
+    f.ui.proxy = async (payload) => {
+      const messages = payload?.messages as HarnessMessage[];
+      expect(messages.slice(1).map(message => message.content)).toEqual([
+        "Earlier question", "Earlier answer", "Edited request",
+      ]);
+      return {Result: {message: {role: "assistant", content: "New answer"}}};
+    };
+    await agent.run("Edited request", {id, version: 1}, new AbortController().signal, {id});
+    expect(agent.compactedTurns).toBe(0);
+  });
+  it("starts the next turn with saved dialogue and a dialogue-only summary", async () => {
+    const f = fixture(), agent = new AIHarness(f.request, id, f.ui, () => "read");
+    agent.compactedTurns = 1;
+    agent.messages.push(
+      {role: "user", content: "Earlier summary", memory: true, memoryScope: "priorDialogue"},
+      {role: "user", content: "Last question"},
+      {role: "user", content: "Tool summary", memory: true, memoryScope: "currentTurn"},
+      {role: "assistant", content: "", tool_calls: [f.call("read_note", {})]},
+      {role: "tool", tool_call_id: "tool-3", content: "Raw note result"},
+    );
+    agent.prepareDialogueHistory([
+      {role: "user", text: "Earlier question"},
+      {role: "assistant", text: "Earlier answer"},
+      {role: "user", text: "Last question"},
+      {role: "mcp", text: "Tool status"},
+      {role: "assistant", text: "Last answer"},
+    ]);
+    f.ui.proxy = async (payload) => {
+      const messages = payload?.messages as HarnessMessage[];
+      expect(messages.slice(1).map(({role, content}) => ({role, content}))).toEqual([
+        {role: "user", content: "Earlier summary"},
+        {role: "user", content: "Last question"},
+        {role: "assistant", content: "Last answer"},
+        {role: "user", content: "Next question"},
+      ]);
+      expect(messages.some(message => message.tool_calls || message.state)).toBe(false);
+      return {Result: {message: {role: "assistant", content: "Next answer"}}};
+    };
+    await agent.run("Next question", {id, version: 1}, new AbortController().signal, {id});
   });
   it("edits notes whose older metadata contains null tags", async () => {
     const f = fixture();

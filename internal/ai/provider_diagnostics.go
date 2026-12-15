@@ -5,7 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"os"
 )
+
+// Revel redirects the standard logger through its INFO channel. Keep AI
+// diagnostics available when that channel is disabled in production.
+var providerDiagnosticLogger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 // Keep the public error code stable while recording only fixed diagnostic
 // labels. Never record streamed text, tool data, or upstream error bodies.
@@ -26,5 +31,5 @@ func logProviderResponseDiagnostic(ctx context.Context, p Profile, protocol stri
 	if base != nil {
 		host = base.Hostname()
 	}
-	slog.WarnContext(ctx, "AI provider stream rejected", "host", host, "protocol", protocol, "reason", string(diagnostic))
+	providerDiagnosticLogger.WarnContext(ctx, "AI provider stream rejected", "host", host, "protocol", protocol, "reason", string(diagnostic))
 }

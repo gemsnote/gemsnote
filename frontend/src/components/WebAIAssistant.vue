@@ -70,12 +70,15 @@ type AISession = {
   state: any;
   messages: { role: string; text: string }[];
   profile: string;
+  mode: Authorization;
   grants: string[];
   mcpDisabled: string[];
   mcpDisabledTools: string[];
 };
 const sessions = ref<AISession[]>([]);
 const activeSessionId = ref("");
+const loadingConversation = ref(false);
+let openGeneration = 0;
 const sessionMenu = ref(false);
 const noteSwitchPrompt = ref(false);
 const conversation = ref<HTMLElement>();
@@ -219,23 +222,26 @@ function collapse() {
   mcpOpen.value=false;
   expanded.value = false;
 }
-async function open() {
+async function open(generation: number) {
+  const active = () => !disposed && props.open && generation === openGeneration;
   problem.value = "";
   if(!positioned){position.value={x:Math.max(8,window.innerWidth-664),y:70};positioned=true}
   await nextTick();clampPosition();jumpToLatest();
+  if (!active()) return;
   try {
     const result = await client.request("/ai/profiles");
-    if (disposed) return;
+    if (!active()) return;
     profiles.value = Array.isArray(result.Profiles) ? result.Profiles : [];
     if (!profiles.value.some(profile=>profile.id===selected.value))
       selected.value =
         (profiles.value.find((p) => p.default) || profiles.value[0])?.id || "";
   } catch (error) {
-    if (!disposed) problem.value = errorMessage(error);
+    if (active()) problem.value = errorMessage(error);
   }
-  if (disposed) return;
+  if (!active()) return;
   try {
     const remote = await client.request('/ai/client-sessions');
+    if (!active()) return;
     if (Array.isArray(remote.Sessions)) {
       const known = new Map(sessions.value.map(item => [item.id, item]));
       for (const item of remote.Sessions as any[]) if (item?.id && item.snapshot) {
@@ -249,11 +255,12 @@ async function open() {
       }
       sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
       if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
-      const active = currentSession(); if (active) restoreSession(active);
+      const restored = currentSession(); if (restored) restoreSession(restored);
     }
   } catch {
     // A failed history request must not prevent the model and local conversation from loading.
   }
+  if (!active()) return;
   if (!currentSession()) {
     const item = newSession(props.noteId);
     sessions.value.unshift(item);
@@ -262,18 +269,31 @@ async function open() {
   }
   if (!profiles.value.some(profile=>profile.id===selected.value))
     selected.value = (profiles.value.find(profile=>profile.default)||profiles.value[0])?.id || '';
+  loadingConversation.value = false;
   try {
     const mcpReady=props.mcpConfigured||(props.mcpProbeSupported&&(await client.request("/ai/capabilities")).MCP?.Configured===true);
     if(mcpReady){
-      const services=await client.request('/mcp/services');if(disposed)return;
+      const services=await client.request('/mcp/services');if(!active())return;
       mcpServices.value=(services.Services as MCPConnection[]).filter(s=>s.enabled);
       mcpTools.value=[];mcpTotal.value=0;if(mcpServices.value.length)await loadMCPTools();
     }
   } catch (error) {
-    if (!disposed) problem.value = errorMessage(error);
+    if (active()) problem.value = errorMessage(error);
   }
 }
-watch(()=>props.open,value=>{if(value)void open();else{stop();mcpOpen.value=false;endDrag?.()}},{immediate:true});
+watch(() => props.open, value => {
+  const generation = ++openGeneration;
+  loadingConversation.value = value;
+  if (value) {
+    void open(generation).finally(() => {
+      if (generation === openGeneration) loadingConversation.value = false;
+    });
+  } else {
+    stop();
+    mcpOpen.value = false;
+    endDrag?.();
+  }
+}, {immediate: true});
 function authorize(description: string, always = false): Promise<boolean> {
   const scope=description;
   if (!always && grants.has(scope)) return Promise.resolve(true);
@@ -390,17 +410,18 @@ const ui = {
 let harness = new AIHarness(client.request, props.noteId, ui, () => mode.value);
 const cacheKey = `gemsnote:ai-harness:${props.accountId}:global`;
 function newSession(noteId = props.noteId): AISession {
-  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, noteTitle: noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, grants: [], mcpDisabled: [], mcpDisabledTools: [] };
+  return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, noteTitle: noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, mode: 'ask', grants: [], mcpDisabled: [], mcpDisabledTools: [] };
 }
 function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
 function restoreSession(session: AISession) {
   stop();
+  mode.value = session.mode === 'read' || session.mode === 'full' ? session.mode : 'ask';
   harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state, session.profile);
   messages.value = session.messages.map(item => ({ ...item }));
   grants.clear();
-  for (const scope of session.grants) grants.add(scope);
-  mcpDisabled.value = [...session.mcpDisabled];
-  mcpDisabledTools.value = [...session.mcpDisabledTools];
+  for (const scope of session.grants ?? []) grants.add(scope);
+  mcpDisabled.value = [...(session.mcpDisabled ?? [])];
+  mcpDisabledTools.value = [...(session.mcpDisabledTools ?? [])];
   selected.value = session.profile || '';
   lastSaved.value = harness.changes.at(-1);
   pendingSave.value = !!harness.pendingWrite;
@@ -432,7 +453,7 @@ try {
       stored.state,
       stored.profile,
     );
-    const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, noteTitle: stored.state.noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
+    const migrated: AISession = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId: stored.state.noteId || props.noteId, noteTitle: stored.state.noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: sessionTitle(stored.messages, tr('旧会话', 'Previous session')), updatedAt: Date.now(), state: stored.state, messages: stored.messages, profile: stored.profile || '', mode: 'ask', grants: stored.grants || [], mcpDisabled: stored.mcpDisabled || [], mcpDisabledTools: stored.mcpDisabledTools || [] };
     sessions.value = [migrated];
     activeSessionId.value = migrated.id;
     messages.value = migrated.messages;
@@ -464,7 +485,7 @@ function persist() {
   if (item) {
     item.noteId = item.noteId || props.noteId;
     item.state = harness.snapshot(); item.messages = messages.value.map(value => ({ ...value }));
-    item.profile = selected.value; item.grants = [...grants];
+    item.profile = selected.value; item.mode = mode.value; item.grants = [...grants];
     item.mcpDisabled = [...mcpDisabled.value]; item.mcpDisabledTools = [...mcpDisabledTools.value];
     item.title = sessionTitle(item.messages, item.title || tr('新会话', 'New session')); item.updatedAt = Date.now();
   }
@@ -481,14 +502,14 @@ function persist() {
   if (item) scheduleRemoteSave(item);
 }
 function createSession() {
-  if (busy.value || pendingSave.value || pendingMCP.value) return;
+  if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value) return;
   persist();
   const item = newSession(props.noteId);
   sessions.value.unshift(item); activeSessionId.value = item.id;
-  grants.clear(); mode.value = 'ask'; restoreSession(item); sessionMenu.value = false; persist();
+  restoreSession(item); sessionMenu.value = false; persist();
 }
 async function removeSession(id: string) {
-  if (busy.value || pendingSave.value || pendingMCP.value) return;
+  if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value) return;
   const item = sessions.value.find(value => value.id === id);
   if (!item || !await confirmAction(tr('删除此会话及其记录？', 'Delete this conversation and its history?'))) return;
   if (busy.value || pendingSave.value || pendingMCP.value) return;
@@ -505,7 +526,7 @@ async function removeSession(id: string) {
   sessionMenu.value = false; persist();
 }
 function switchSession(id: string) {
-  if (id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
+  if (loadingConversation.value || id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
   const item = sessions.value.find(value => value.id === id); if (!item) return;
   persist(); activeSessionId.value = id; restoreSession(item); sessionMenu.value = false; persist();
   if (item.noteId && item.noteId !== props.noteId) void router.push(`/note/${item.noteId}`);
@@ -526,7 +547,7 @@ watch(() => (props.metadata as any)?.title, title => {
 });
 async function runText(text: string, fromIndex = -1) {
   if(fromIndex>=0&&pendingMCP.value)return;
-  if (busy.value || pendingSave.value || pendingMCP.value || !text.trim() || !selected.value)
+  if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value || !text.trim() || !selected.value)
     return;
   const profile = profiles.value.find((p) => p.id === selected.value);
   if (!profile) return;
@@ -535,14 +556,7 @@ async function runText(text: string, fromIndex = -1) {
   controller = new AbortController();
   try {
     if (fromIndex >= 0) {
-      const ordinal =
-        messages.value
-          .slice(0, fromIndex + 1)
-          .filter((item) => item.role === "user").length - 1;
-      if (
-        messages.value[fromIndex]?.role !== "user" ||
-        !harness.rewindToUser(ordinal)
-      )
+      if (messages.value[fromIndex]?.role !== "user")
         throw new Error("aiInvalidTask");
       messages.value.splice(fromIndex);
       diff.value = harness.pendingWrite?.change;
@@ -550,6 +564,7 @@ async function runText(text: string, fromIndex = -1) {
     } else {
       prompt.value = "";
     }
+    harness.prepareDialogueHistory(messages.value);
     messages.value.push({ role: "user", text });
     persist();
     phase.value = "thinking";
@@ -691,7 +706,7 @@ onBeforeUnmount(() => {
     <section v-if="expanded" ref="floating" class="web-ai-panel floating-ai" role="dialog" aria-modal="false" :aria-label="tr('AI 助手', 'AI assistant')" :style="{left:position.x+'px',top:position.y+'px'}">
       <div class="divider" @pointerdown="startDrag">
         <strong>{{tr('AI 助手','AI assistant')}}</strong><span class="current-context" :title="contextLabel">{{contextLabel}}</span>
-        <button type="button" class="session-action" :title="tr('新建会话','New conversation')" :aria-label="tr('新建会话','New conversation')" @click="createSession"><UiIcon name="plus" /></button>
+        <button type="button" class="session-action" :disabled="loadingConversation" :title="tr('新建会话','New conversation')" :aria-label="tr('新建会话','New conversation')" @click="createSession"><UiIcon name="plus" /></button>
         <button type="button" class="session-action" :title="tr('会话列表','Conversation list')" :aria-label="tr('会话列表','Conversation list')" @click.stop="sessionMenu=!sessionMenu"><UiIcon name="menu" /></button>
         <button
           class="close"
@@ -710,7 +725,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="conversation-container">
       <div ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
-        <RouterLink v-if="!profiles.length && !busy" to="/user/account">{{
+        <RouterLink v-if="!loadingConversation && !profiles.length && !busy" to="/user/account">{{
           tr("前往账号配置 AI 模型", "Configure an AI model in Account")
         }}</RouterLink>
         <article
@@ -862,14 +877,14 @@ onBeforeUnmount(() => {
       <form @submit.prevent="send">
         <textarea
           v-model="prompt"
-          :disabled="busy || !profiles.length || pendingSave || pendingMCP"
+          :disabled="loadingConversation || busy || !profiles.length || pendingSave || pendingMCP"
           :aria-label="tr('给 AI 的消息', 'Message to AI')"
           @keydown="keydown"
         />
         <div class="options">
           <select
             v-model="selected"
-            :disabled="busy || pendingSave || pendingMCP"
+            :disabled="loadingConversation || busy || pendingSave || pendingMCP"
             :aria-label="tr('模型', 'Model')"
             @change="persist"
           >
@@ -881,7 +896,7 @@ onBeforeUnmount(() => {
               {{ profile.label }} · {{ profile.model }}
             </option>
           </select>
-          <select v-model="mode" :aria-label="tr('授权', 'Authorization')">
+          <select v-model="mode" :disabled="loadingConversation" :aria-label="tr('授权', 'Authorization')" @change="persist">
             <option value="ask">{{ tr("每次询问", "Ask each time") }}</option>
             <option value="read">{{ tr("授权只读", "Allow reading") }}</option>
             <option value="full">{{ tr("完全授权", "Full access") }}</option>

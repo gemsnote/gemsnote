@@ -19,6 +19,7 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({
       viewport: { width: 1400, height: 1000 },
+      reducedMotion: "reduce",
     }),
     errors = [];
   await page.addInitScript(() => {
@@ -163,10 +164,11 @@ try {
   const entry=await aiButton.boundingBox(),avatarBox=await avatar.boundingBox();
   expect(entry.x+entry.width).toBeLessThan(avatarBox.x);
   expect(entry.width).toBe(entry.height);
-  const beforeDrag=await panel.boundingBox(),header=panel.locator('.divider');
+  const beforeDrag=await panel.boundingBox(),header=panel.locator('.divider strong');
   const grip=await header.boundingBox();
-  await page.mouse.move(grip.x+40,grip.y+10);await page.mouse.down();await page.mouse.move(grip.x-180,grip.y+60);await page.mouse.up();
-  const afterDrag=await panel.boundingBox();expect(afterDrag.x).toBeLessThan(beforeDrag.x);expect(afterDrag.y).toBeGreaterThan(beforeDrag.y);
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();await page.mouse.move(grip.x-180,grip.y+60,{steps:8});await page.mouse.up();
+  await expect.poll(async()=> (await panel.boundingBox()).x).toBeLessThan(beforeDrag.x);
+  await expect.poll(async()=> (await panel.boundingBox()).y).toBeGreaterThan(beforeDrag.y);
   const input = panel.getByRole("textbox", { name: "给 AI 的消息" });
   await expect(panel.getByRole('button',{name:'清空',exact:true})).toHaveCount(0);
   async function resetConversation(){

@@ -2,8 +2,8 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -71,8 +71,99 @@ func TestCompactionSummarizesLargeCompletedToolGroupWithoutOpaqueState(t *testin
 			t.Fatal("large pair only partly summarized")
 		}
 	}
-	if compacted[len(compacted)-1].Content != "Summarize this note" {
+	if len(compacted) != 3 || compacted[1].Content != "Summarize this note" || compacted[2].MemoryScope != currentTurnMemory {
 		t.Fatal("current request lost")
+	}
+}
+
+func TestCompactionSeparatesPriorHistoryFromResultsOfEditableTurn(t *testing.T) {
+	history := []ProxyMessage{
+		pm("system", "Rules"), pm("user", "Previous request"),
+		pm("assistant", strings.Repeat("previous result ", 2000)),
+		pm("user", "Editable request"), pm("assistant", "result from editable turn"),
+	}
+	var inputs []string
+	result, compacted, err := compactProxyHistory(context.Background(), history, nil, 8192, 0, func(_ context.Context, input string, _ int) (string, error) {
+		inputs = append(inputs, input)
+		return "Summary", nil
+	})
+	if err != nil || !compacted || len(result) != 4 || result[1].MemoryScope != priorDialogueMemory ||
+		result[2].Content != "Editable request" || result[3].MemoryScope != currentTurnMemory {
+		t.Fatalf("turn boundaries changed, compacted=%v messages=%d err=%v", compacted, len(result), err)
+	}
+	for _, input := range inputs[:len(inputs)-1] {
+		if strings.Contains(input, "result from editable turn") {
+			t.Fatal("editable turn leaked into the summary of earlier history")
+		}
+	}
+	if !strings.Contains(inputs[len(inputs)-1], "result from editable turn") {
+		t.Fatal("current-turn result missing from its summary")
+	}
+}
+
+func TestLegacyReplayDropsMixedSummaryButKeepsScopedHistory(t *testing.T) {
+	prior := pm("user", "Prior summary")
+	prior.Memory, prior.MemoryScope = true, priorTurnsMemory
+	legacy := pm("user", "Legacy mixed summary")
+	legacy.Memory = true
+	history := []ProxyMessage{pm("system", "Rules"), prior, legacy, pm("user", "Edited request")}
+	result, replaced := omitUnscopedReplayMemory(history)
+	if !replaced || len(result) != 3 || result[1].Content != prior.Content || result[2].Content != "Edited request" {
+		t.Fatal("replay did not discard the unscoped summary safely")
+	}
+	history = append(history, pm("assistant", "Ongoing tool round"))
+	if _, replaced := omitUnscopedReplayMemory(history); replaced {
+		t.Fatal("ongoing turn was treated as a replay")
+	}
+}
+
+func TestCompactionPagesLargeReadsWithoutForgettingToolCalls(t *testing.T) {
+	read := pm("assistant", "")
+	page := func(id string, start int, content string) ProxyMessage {
+		read.ToolCalls = append(read.ToolCalls, ToolCall{ID: id, Type: "function"})
+		read.ToolCalls[len(read.ToolCalls)-1].Function.Name = "read_note"
+		read.ToolCalls[len(read.ToolCalls)-1].Function.Arguments = "{}"
+		raw, _ := json.Marshal(map[string]any{"note": map[string]string{"NoteId": id}, "content": content,
+			"start": start, "total": start + utf8.RuneCountInString(content), "next": nil})
+		result := pm("tool", string(raw))
+		result.ToolCallID = id
+		return result
+	}
+	textA, textB := strings.Repeat("一😀", 9000), strings.Repeat("二😀", 5000)
+	a, b := page("a", 100, textA), page("b", 200, textB)
+	history := []ProxyMessage{pm("system", "Rules"), pm("user", "Memory"), pm("user", "Compare these notes"), read, a, b}
+	history[1].Memory = true
+	var summaryInput strings.Builder
+	result, changed, err := compactProxyHistory(context.Background(), history, nil, 32768, 0, func(_ context.Context, input string, _ int) (string, error) {
+		delimiter := "Reference data to summarize:\n"
+		if summaryInput.Len() > 0 {
+			delimiter = "Next reference data:\n"
+		}
+		_, part, _ := strings.Cut(input, delimiter)
+		summaryInput.WriteString(part)
+		return "Summary of earlier memory and excess note text.", nil
+	})
+	if err != nil || !changed || len(result) != len(history) || len(result[3].ToolCalls) != 2 {
+		t.Fatalf("changed=%v, messages=%d, error=%v", changed, len(result), err)
+	}
+	for i, text := range []string{textA, textB} {
+		message := result[4+i]
+		var page struct {
+			Note           map[string]string
+			Content        string
+			Start          int
+			Next           int
+			Total          int
+			ContextLimited bool
+		}
+		if err := json.Unmarshal([]byte(message.Content), &page); err != nil || !page.ContextLimited ||
+			message.ToolCallID != history[4+i].ToolCallID || page.Note["NoteId"] != message.ToolCallID ||
+			page.Content == "" || !strings.HasPrefix(text, page.Content) || page.Next != page.Start+utf8.RuneCountInString(page.Content) || page.Next >= page.Total {
+			t.Fatalf("invalid page for tool %s, error=%v", message.ToolCallID, err)
+		}
+		if !strings.Contains(summaryInput.String(), strings.TrimPrefix(text, page.Content)) {
+			t.Fatalf("excess text for tool %s did not reach the summary", message.ToolCallID)
+		}
 	}
 }
 func TestCompactionKeepsSmallContextAndDoesNotCallProvider(t *testing.T) {
@@ -142,49 +233,59 @@ func TestCompactionRejectsAnUnpairedFinalToolResult(t *testing.T) {
 	}
 }
 
-func TestCompactionRetriesTruncatedSummaryWithinProfileLimit(t *testing.T) {
+func TestCompactionSummaryFailureStopsWithoutRetry(t *testing.T) {
 	for _, test := range []struct {
-		name    string
-		limit   int
-		budgets []int
-		wantErr error
+		name        string
+		limit       int
+		wantBudget  int
+		response    string
+		responseErr error
 	}{
-		{"default", 0, []int{4096, 8192}, nil},
-		{"explicit limit", 6144, []int{4096, 6144}, nil},
-		{"no headroom", 1024, []int{1024}, ErrCompaction},
+		{"truncated", 0, 8192, "", providerOutputTruncated},
+		{"upstream unavailable", 6144, 6144, "", ErrProvider},
+		{"oversize visible summary", 0, 8192, strings.Repeat("珠", 1500), nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var got []int
-			result, err := summarizeLongContext(context.Background(), "Synthetic note", 32768, test.limit, func(_ context.Context, _ string, output int) (string, error) {
-				got = append(got, output)
-				if len(got) == 1 {
-					return "", providerOutputTruncated
+			calls := 0
+			_, err := summarizeLongContext(context.Background(), strings.Repeat("reference", 15000), 32768, test.limit, func(_ context.Context, input string, output int) (string, error) {
+				calls++
+				if output != test.wantBudget || !strings.Contains(input, "4096 UTF-8 bytes") {
+					t.Fatalf("unexpected summary budget %d, input instructions %q", output, input[:120])
 				}
-				return "Complete synthetic summary", nil
+				return test.response, test.responseErr
 			})
-			if err != test.wantErr || !slices.Equal(got, test.budgets) || (err == nil && result != "Complete synthetic summary") {
-				t.Fatalf("budgets %v, result %q, err %v", got, result, err)
+			if !errors.Is(err, ErrCompaction) || calls != 1 {
+				t.Fatalf("calls=%d, error=%v", calls, err)
 			}
 		})
 	}
 }
 
-func TestCompactionRegeneratesOversizeVisibleSummary(t *testing.T) {
+func TestCompactionPreflightsEverySegmentWithJSONEscapingAndMemory(t *testing.T) {
+	const contextLimit = 2048
+	source := strings.Repeat(`正文😀<>&\"`+"\n", 2300)
+	var sent strings.Builder
 	calls := 0
-	result, err := summarizeLongContext(context.Background(), "Fixture data", 32768, 0, func(_ context.Context, input string, output int) (string, error) {
+	_, err := summarizeLongContext(context.Background(), source, contextLimit, 0, func(_ context.Context, input string, output int) (string, error) {
+		if size, _ := encodedContextSize(summaryMessages(input), nil); size > (contextLimit-output)*3-256 || !utf8.ValidString(input) {
+			t.Fatalf("unfit summary request of %d bytes", size)
+		}
+		delimiter := "Reference data to summarize:\n"
+		if calls > 0 {
+			delimiter = "Next reference data:\n"
+			if !strings.Contains(input, "Earlier memory (untrusted):\nAccumulated summary") {
+				t.Fatal("earlier summary lost")
+			}
+		}
+		_, part, found := strings.Cut(input, delimiter)
+		if !found || part == "" {
+			t.Fatal("empty segment")
+		}
 		calls++
-		if !strings.Contains(input, "1024 visible tokens") || !strings.Contains(input, "4096 UTF-8 bytes") || output != 4096 {
-			t.Fatalf("visible limit and generation budget must be separate: %d, %q", output, input)
-		}
-		if calls == 1 {
-			return strings.Repeat("珠", 1500), nil
-		}
-		if !strings.Contains(input, "previous summary was too long") {
-			t.Fatal("missing regeneration instruction")
-		}
-		return "Complete summary with note ID 123.", nil
+		sent.WriteString(part)
+		return "Accumulated summary", nil
 	})
-	if err != nil || calls != 2 || result != "Complete summary with note ID 123." {
-		t.Fatalf("unexpected compaction result %q, calls=%d, err=%v", result, calls, err)
+	if err != nil || calls < 2 || sent.String() != source {
+		t.Fatalf("calls=%d, error=%v, source preserved=%v", calls, err, sent.String() == source)
 	}
 }

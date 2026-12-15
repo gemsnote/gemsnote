@@ -111,7 +111,7 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 	if err != nil {
 		code := "aiProviderUnavailable"
 		switch err.Error() {
-		case "aiInvalidProfile", "aiProfileConflict", "aiContextChanged", "aiTaskLimit", "aiInvalidTask", "aiEndpointNotAllowed", "aiCredentialsUnavailable", "aiProviderCredentialsRejected", "aiProviderRateLimited", "aiInvalidProviderResponse", "aiDailyQuotaExceeded", "aiConcurrencyExceeded", "aiRoundQuotaExceeded", "aiContextCapacityExceeded", "aiCompactionFailed":
+		case "aiInvalidProfile", "aiProfileConflict", "aiContextChanged", "aiTaskLimit", "aiInvalidTask", "aiEndpointNotAllowed", "aiProxyNotConfigured", "aiProxyUnavailable", "aiCredentialsUnavailable", "aiProviderCredentialsRejected", "aiProviderRateLimited", "aiInvalidProviderResponse", "aiDailyQuotaExceeded", "aiConcurrencyExceeded", "aiRoundQuotaExceeded", "aiContextCapacityExceeded", "aiCompactionFailed":
 			code = err.Error()
 		}
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
