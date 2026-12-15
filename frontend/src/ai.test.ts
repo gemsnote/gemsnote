@@ -29,6 +29,23 @@ describe('client harness proxy stream',()=>{
   vi.stubGlobal('fetch',fetch);vi.stubGlobal('window',{go:{main:{App:{StartMCPCall:start,CancelAIStream:cancel}}},runtime:{EventsOn:(_name:string,fn:(event:any)=>void)=>{listener=fn;return vi.fn()}}});
   const client=captureAIClient();const result=await client.request('/mcp/calls',{tool:'fixture'});expect(result.Call.result.text).toBe('native MCP');expect(fetch).not.toHaveBeenCalled();client.close();
  });
+ it('uses native Desktop transport for a large AI history save',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=>''})
+  const snapshot={messages:[{role:'assistant',text:'长篇历史😀'.repeat(20000)}]}
+  let listener:(event:any)=>void=()=>{}
+  const fetch=vi.fn(),start=vi.fn(async(payload:string)=>{
+   expect(JSON.parse(payload).snapshot).toEqual(snapshot)
+   listener({type:'result',data:{Ok:true}});listener({type:'transportEnd',data:{}})
+   return {Ok:true}
+  })
+  vi.stubGlobal('fetch',fetch)
+  vi.stubGlobal('window',{go:{main:{App:{StartAIClientSessionSave:start,CancelAIStream:vi.fn()}}},runtime:{EventsOn:(_name:string,fn:(event:any)=>void)=>{listener=fn;return vi.fn()}}})
+  const client=captureAIClient()
+  await expect(client.request('/ai/client-sessions',{snapshot},{method:'POST'})).resolves.toEqual({Ok:true})
+  expect(start).toHaveBeenCalledOnce()
+  expect(fetch).not.toHaveBeenCalled()
+  client.close()
+ })
  it('cancels a native Desktop proxy when its assistant closes',async()=>{
   vi.stubGlobal('sessionStorage',{getItem:()=>''})
   const cancel=vi.fn(),started=vi.fn(async()=>({Ok:true}))

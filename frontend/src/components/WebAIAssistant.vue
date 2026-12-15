@@ -164,10 +164,9 @@ let disposed = false,
 const remoteSaveTimers = new Map<string, number>();
 const remoteSaveQueues = new Map<string, Promise<void>>();
 function saveRemote(item: AISession) {
-  const snapshot = JSON.stringify(item);
   const previous = remoteSaveQueues.get(item.id) || Promise.resolve();
   const next = previous.catch(() => undefined).then(async () => {
-    await client.request('/ai/client-sessions', {id:item.id,noteId:item.noteId,title:item.title,snapshot}, {method:'POST'});
+    await client.request('/ai/client-sessions', {id:item.id,noteId:item.noteId,title:item.title,snapshot:item}, {method:'POST'});
   }).catch(error => {
     if (!disposed) problem.value = tr('AI 会话未保存到服务端：','AI conversation was not saved to the server: ') + errorMessage(error);
   });
@@ -254,19 +253,23 @@ async function open(generation: number) {
         } catch {}
       }
       sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
-      if (!activeSessionId.value && sessions.value[0]) activeSessionId.value=sessions.value[0].id;
-      const restored = currentSession(); if (restored) restoreSession(restored);
     }
   } catch {
     // A failed history request must not prevent the model and local conversation from loading.
   }
   if (!active()) return;
-  if (!currentSession()) {
-    const item = newSession(props.noteId);
-    sessions.value.unshift(item);
-    activeSessionId.value = item.id;
-    restoreSession(item);
+  const previousSession = currentSession();
+  const noteId = props.noteId;
+  let session = noteId && previousSession?.noteId !== noteId
+    ? sessions.value.find(item => item.noteId === noteId)
+    : previousSession || sessions.value[0];
+  if (!session) {
+    session = newSession(noteId);
+    sessions.value.unshift(session);
   }
+  activeSessionId.value = session.id;
+  restoreSession(session);
+  if (previousSession?.id !== session.id) cacheSessions();
   if (!profiles.value.some(profile=>profile.id===selected.value))
     selected.value = (profiles.value.find(profile=>profile.default)||profiles.value[0])?.id || '';
   loadingConversation.value = false;
@@ -490,6 +493,10 @@ function persist() {
     item.title = sessionTitle(item.messages, item.title || tr('新会话', 'New session')); item.updatedAt = Date.now();
   }
   sessions.value.sort((a,b) => b.updatedAt-a.updatedAt);
+  cacheSessions();
+  if (item) scheduleRemoteSave(item);
+}
+function cacheSessions() {
   try {
     sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: sessions.value.slice(0, 30)}));
   } catch {
@@ -497,9 +504,9 @@ function persist() {
       "浏览器无法缓存 AI 会话，刷新后可能无法恢复对话。",
       "The browser could not cache this AI conversation. Reloading may lose the conversation.",
     );
+    const item = currentSession();
     try { if (item) sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: [item]})); } catch {}
   }
-  if (item) scheduleRemoteSave(item);
 }
 function createSession() {
   if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value) return;
@@ -528,7 +535,7 @@ async function removeSession(id: string) {
 function switchSession(id: string) {
   if (loadingConversation.value || id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
   const item = sessions.value.find(value => value.id === id); if (!item) return;
-  persist(); activeSessionId.value = id; restoreSession(item); sessionMenu.value = false; persist();
+  activeSessionId.value = id; restoreSession(item); sessionMenu.value = false; problem.value = ""; cacheSessions();
   if (item.noteId && item.noteId !== props.noteId) void router.push(`/note/${item.noteId}`);
 }
 async function acceptNoteSwitch(create: boolean) {
@@ -538,7 +545,10 @@ async function acceptNoteSwitch(create: boolean) {
 }
 watch(() => props.noteId, value => {
   if (!value || value === currentSession()?.noteId || !props.open) return;
-  if (messages.value.length) noteSwitchPrompt.value = true;
+  if (messages.value.length) {
+    noteSwitchPrompt.value = true;
+    void nextTick(jumpToLatest);
+  }
   else { const item = currentSession(); if (item) { item.noteId = value; item.noteTitle = (props.metadata as any)?.title; harness.setCurrentNote(value); persist(); } }
 });
 watch(() => (props.metadata as any)?.title, title => {

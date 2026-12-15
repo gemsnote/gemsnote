@@ -173,6 +173,7 @@ try {
   await expect(panel.getByRole('button',{name:'清空',exact:true})).toHaveCount(0);
   async function resetConversation(){
     // Reset only this fixture's cached conversation between independent cases.
+    await expect(panel.getByRole('combobox',{name:'授权',exact:true})).toBeEnabled();
     await page.evaluate(()=>{for(const key of Object.keys(sessionStorage))if(key.startsWith('gemsnote:ai-harness:'))sessionStorage.removeItem(key)});
     await page.reload();await page.getByRole('button',{name:'AI 助手',exact:true}).click();
   }

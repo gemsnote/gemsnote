@@ -17,19 +17,26 @@ try{
    const key=`gemsnote:ai-harness:${host}:${owner}:global`
    if(!sessionStorage.getItem(key)&&!sessionStorage.getItem('fixture-account-only'))sessionStorage.setItem(key,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
   },{owner,id,profile,host,english})
-  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false
+  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false,accountSaves=0
   const nextProfile='507f1f77bcf86cd799439015'
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
+  const secondNote='507f1f77bcf86cd799439016',secondSession='507f1f77bcf86cd799439017',thirdNote='507f1f77bcf86cd799439018'
+  const secondDoc={...doc,Note:{...doc.Note,NoteId:secondNote,Title:'Other note'}}
+  const thirdDoc={...doc,Note:{...doc.Note,NoteId:thirdNote,Title:'Unlinked note'}}
   await page.route('**/api2/**',async route=>{
    const path=new URL(route.request().url()).pathname
    let data={Ok:true}
    if(path==='/api2/bootstrap')data={Desktop:desktop,Host:host,User:{UserId:owner},AI:{Configured:true},Notebooks:[{NotebookId:profile,Title:"Fixture book",NumberNotes:1}],Tags:[]}
-   else if(path==='/api2/notes')data=[doc.Note]
-   else if(path==='/api2/document'){if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}data=doc}
+   else if(path==='/api2/notes')data=[doc.Note,secondDoc.Note,thirdDoc.Note]
+   else if(path==='/api2/document'){
+    if(holdRead){holdRead=false;await new Promise(resolve=>releaseRead=resolve)}
+    const noteId=route.request().postDataJSON()?.noteId
+    data=noteId===secondNote?secondDoc:noteId===thirdNote?thirdDoc:doc
+   }
    else if(path==='/api2/attachments')data=[]
    else if(path==='/api2/ai/profiles')data={Ok:true,Profiles:[{id:profile,label:'Fixture',model:'fixture',version:1,default:true},{id:nextProfile,label:'Second model',model:'other',version:2}]}
-   else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Account conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:accountOnly?{state:{},messages:[{role:'user',text:'Saved question'},{role:'assistant',text:'Saved answer'}],profile,mode:'read'}:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})}]}
-   else if(path==='/api2/ai/client-sessions'){await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
+   else if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')data={Ok:true,Sessions:[{id:profile,noteId:id,title:'Account conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:accountOnly?{state:{},messages:[{role:'user',text:'Saved question'},{role:'assistant',text:'Saved answer'}],profile,mode:'read'}:JSON.stringify({id:profile,noteId:id,title:'Old conversation',updatedAt:1000,state:{conversationId:profile,messages:[]},messages:[{role:'user',text:'Old history'}],profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]})},...(accountOnly?[{id:secondSession,noteId:secondNote,title:'Other conversation',updatedAt:'1970-01-01T00:00:01Z',snapshot:{state:{},messages:[{role:'user',text:'Saved for other note'}],profile,mode:'full'}}]:[])]}
+   else if(path==='/api2/ai/client-sessions'){if(accountOnly)accountSaves++;await route.fulfill({status:500,json:{Ok:false,Msg:'aiOperationFailed'}});return}
    else if(path==='/api2/ai/proxy'){
     proxyCalls++
     lastProxyRequest=route.request().postDataJSON()
@@ -49,6 +56,13 @@ try{
   const distance=()=>history.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)
   await expect.poll(distance).toBeLessThan(2)
   await history.evaluate(el=>el.scrollTop=0);await expect(jump).toBeVisible()
+  await page.getByRole('button',{name:/^Other note/}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Other note')
+  const switchPrompt=panel.locator('.session-switch')
+  await expect(switchPrompt).toBeInViewport()
+  await expect.poll(distance).toBeLessThan(2)
+  await page.locator('.note-item').filter({hasText:'Fixture'}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Fixture')
   await panel.getByRole('button',{name:english?'Close':'收起',exact:true}).click();await entry.click()
   await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
   const model=panel.getByRole('combobox',{name:english?'Model':'模型'})
@@ -119,6 +133,27 @@ try{
   await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
   await expect(panel.getByText('Saved answer',{exact:true})).toBeVisible()
   await expect(authorization).toHaveValue('read')
-  await page.close();console.log(`${desktop?'Desktop':'Web'} ${english?'English':'Chinese'}: open/send scroll immediately, working before response, manual history reading, jump button, error cleanup passed`)
+  accountSaves=0
+  const close=panel.getByRole('button',{name:english?'Close':'收起',exact:true})
+  await close.click()
+  await page.getByRole('button',{name:/^Other note/}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Other note')
+  await entry.click()
+  await expect(panel.getByText('Saved for other note',{exact:true})).toBeVisible()
+  await expect(panel.getByText('Saved question',{exact:true})).toHaveCount(0)
+  await expect(authorization).toHaveValue('full')
+  await close.click()
+  await page.getByRole('button',{name:/^Unlinked note/}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Unlinked note')
+  await entry.click()
+  await expect(input).toBeEnabled()
+  await expect(panel.locator('article')).toHaveCount(0)
+  await close.click()
+  await page.locator('.note-item').filter({hasText:'Fixture'}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Fixture')
+  await entry.click()
+  await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
+  expect(accountSaves).toBe(0)
+  await page.close();console.log(`${desktop?'Desktop':'Web'} ${english?'English':'Chinese'}: open/send scroll, note-switch prompt, manual history reading, jump button and error cleanup passed`)
  }
 }finally{await browser.close();await server.close()}
