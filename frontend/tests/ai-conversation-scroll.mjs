@@ -17,14 +17,16 @@ try{
    const key=`gemsnote:ai-harness:${host}:${owner}:global`
    if(!sessionStorage.getItem(key)&&!sessionStorage.getItem('fixture-account-only'))sessionStorage.setItem(key,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
   },{owner,id,profile,host,english})
-  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false,accountSaves=0
+  let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false,accountSaves=0,requestedNoteId
   const nextProfile='507f1f77bcf86cd799439015'
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
   const secondNote='507f1f77bcf86cd799439016',secondSession='507f1f77bcf86cd799439017',thirdNote='507f1f77bcf86cd799439018'
   const secondDoc={...doc,Note:{...doc.Note,NoteId:secondNote,Title:'Other note'}}
   const thirdDoc={...doc,Note:{...doc.Note,NoteId:thirdNote,Title:'Unlinked note'}}
   await page.route('**/api2/**',async route=>{
-   const path=new URL(route.request().url()).pathname
+   const url=new URL(route.request().url())
+   const path=url.pathname
+   if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')requestedNoteId=url.searchParams.get('noteId')
    let data={Ok:true}
    if(path==='/api2/bootstrap')data={Desktop:desktop,Host:host,User:{UserId:owner},AI:{Configured:true},Notebooks:[{NotebookId:profile,Title:"Fixture book",NumberNotes:1}],Tags:[]}
    else if(path==='/api2/notes')data=[doc.Note,secondDoc.Note,thirdDoc.Note]
@@ -136,10 +138,17 @@ try{
   accountSaves=0
   const close=panel.getByRole('button',{name:english?'Close':'收起',exact:true})
   await close.click()
+  holdRead=true
+  releaseRead=undefined
   await page.getByRole('button',{name:/^Other note/}).click()
-  await expect(page.locator('.toolbar-title')).toHaveValue('Other note')
+  await expect.poll(()=>!!releaseRead).toBe(true)
   await entry.click()
+  await expect(input).toBeDisabled()
+  await expect(panel.getByText('Saved question',{exact:true})).toBeHidden()
+  releaseRead()
+  await expect(page.locator('.toolbar-title')).toHaveValue('Other note')
   await expect(panel.getByText('Saved for other note',{exact:true})).toBeVisible()
+  expect(requestedNoteId).toBe(secondNote)
   await expect(panel.getByText('Saved question',{exact:true})).toHaveCount(0)
   await expect(authorization).toHaveValue('full')
   await close.click()
@@ -148,12 +157,54 @@ try{
   await entry.click()
   await expect(input).toBeEnabled()
   await expect(panel.locator('article')).toHaveCount(0)
+  await authorization.selectOption('full')
+  await close.click()
+  const cacheKey=`gemsnote:ai-harness:${host}:${owner}:global`
+  const cached=()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),cacheKey)
+  expect((await cached()).sessions.some(item=>item.noteId===thirdNote)).toBe(false)
+  await entry.click()
+  await expect(input).toBeEnabled()
+  await expect(authorization).toHaveValue('ask')
   await close.click()
   await page.locator('.note-item').filter({hasText:'Fixture'}).click()
   await expect(page.locator('.toolbar-title')).toHaveValue('Fixture')
   await entry.click()
   await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
   expect(accountSaves).toBe(0)
+  await close.click()
+  const noNoteURL=new URL('/note',page.url()).href
+  await page.goto(noNoteURL)
+  await entry.click()
+  await expect(input).toBeEnabled()
+  await expect(panel.locator('article')).toHaveCount(0)
+  await close.click()
+  expect(requestedNoteId).toBe('unlinked')
+  expect((await cached()).sessions.every(item=>item.noteId)).toBe(true)
+  await page.evaluate(({key,profile})=>{
+   const cache=JSON.parse(sessionStorage.getItem(key))
+   cache.activeSessionId=profile
+   cache.sessions.push({id:'507f1f77bcf86cd799439021',noteId:' '.repeat(24),title:'General',state:{},updatedAt:1,profile,messages:[{role:'user',text:'General question'}]})
+   sessionStorage.setItem(key,JSON.stringify(cache))
+  },{key:cacheKey,profile})
+  await page.reload()
+  await entry.click()
+  await expect(panel.getByText('General question',{exact:true})).toBeVisible()
+  await expect(panel.getByText('Saved question',{exact:true})).toHaveCount(0)
+  await close.click()
+  // Thirty newer cached sessions must not hide the matching account session.
+  await page.evaluate(({key,profile,thirdNote})=>{
+   const sessions=Array.from({length:30},(_,index)=>({
+    id:index.toString(16).padStart(24,'0'),noteId:thirdNote,title:'Newer',updatedAt:Date.now()+index,
+    messages:[{role:'user',text:'Recent history'}],profile,state:{}
+   }))
+   sessionStorage.setItem(key,JSON.stringify({version:2,activeSessionId:sessions[0].id,sessions}))
+  },{key:cacheKey,profile,thirdNote})
+  await page.goto(new URL('/note/'+id,page.url()).href)
+  await entry.click()
+  await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
+  expect((await cached()).activeSessionId).toBe(profile)
+  expect((await cached()).sessions).toHaveLength(30)
+  expect(errors).toEqual([])
   await page.close();console.log(`${desktop?'Desktop':'Web'} ${english?'English':'Chinese'}: open/send scroll, note-switch prompt, manual history reading, jump button and error cleanup passed`)
  }
 }finally{await browser.close();await server.close()}

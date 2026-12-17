@@ -95,14 +95,14 @@ func (c Api2) AISessions(noteId string) revel.Result {
 	return c.RenderJSON(map[string]interface{}{"Ok": true, "Sessions": result})
 }
 
-func (c Api2) AIClientSessions() revel.Result {
+func (c Api2) AIClientSessions(noteId string) revel.Result {
 	store, err := service.AIProfiles()
 	if err != nil {
 		return c.aiError(err)
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	items, err := (ai.Tasks{DB: store.DB, Limits: store.Limits}).ClientSessions(ctx, c.GetUserId())
+	items, err := (ai.Tasks{DB: store.DB, Limits: store.Limits}).ClientSessions(ctx, c.GetUserId(), noteId)
 	if err != nil {
 		return c.aiError(err)
 	}

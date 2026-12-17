@@ -24,10 +24,30 @@ type ClientSession struct {
 	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
-func (s Tasks) ClientSessions(ctx context.Context, owner string) ([]ClientSession, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.id,s.note_id,COALESCE(n.title,''),s.title,s.snapshot,s.updated_at
+func (s Tasks) ClientSessions(ctx context.Context, owner, noteID string) ([]ClientSession, error) {
+	var preferred any // nil preserves the recent list for clients without a preference.
+	switch {
+	case noteID == "unlinked":
+		preferred = ""
+	case validIDs(noteID):
+		preferred = noteID
+	}
+	// Reserve one of the 30 slots for the latest conversation in this context.
+	// Select IDs first so we only fetch snapshots for the final list.
+	rows, err := s.DB.QueryContext(ctx, `WITH preferred AS (
+			SELECT id FROM ai_client_sessions
+			WHERE user_id=$1 AND note_id=$2
+			  AND (snapshot->'messages' IS DISTINCT FROM '[]'::jsonb
+			       OR snapshot->'state'->>'pendingWrite' IS NOT NULL
+			       OR snapshot->'state'->>'pendingMCP' IS NOT NULL)
+			ORDER BY updated_at DESC LIMIT 1
+		), recent AS (
+			SELECT id FROM ai_client_sessions WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 30
+		)
+		SELECT s.id,RTRIM(s.note_id),COALESCE(n.title,''),s.title,s.snapshot,s.updated_at
 		FROM ai_client_sessions s LEFT JOIN notes n ON n.id=s.note_id AND n.user_id=s.user_id AND NOT n.is_deleted AND NOT n.is_trash
-		WHERE s.user_id=$1 ORDER BY s.updated_at DESC LIMIT 30`, owner)
+		WHERE s.user_id=$1 AND s.id IN (SELECT id FROM recent UNION ALL SELECT id FROM preferred)
+		ORDER BY s.id=(SELECT id FROM preferred) DESC,s.updated_at DESC LIMIT 30`, owner, preferred)
 	if err != nil {
 		return nil, err
 	}

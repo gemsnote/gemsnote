@@ -381,7 +381,32 @@ function scheduleSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(runSe
 async function setStar(n:any){if(sharedOwner.value||n.IsShared)return;try{const next=!n.IsStar;await request('/web/star',{noteId:n.NoteId,starred:next});n.IsStar=next;boot.value.TotalStarred=Math.max(0,Number(boot.value.TotalStarred||0)+(next?1:-1));if(boot.value.Desktop)boot.value.PendingChanges=true;if(starred.value)await load()}catch(e){error.value=errorMessage(e)}}
 async function attachmentsFor(noteId:string){try{const r:any=await request('/attach/getAttachs',{noteId});if(current.value?.Note.NoteId===noteId)attachments.value=r.List||[]}catch(e){if(current.value?.Note.NoteId===noteId){attachments.value=[];error.value=errorMessage(e)}}}
 async function refreshDocument(){if(!current.value)return;current.value=await request('/web/document',{noteId:current.value.Note.NoteId})}
-async function open(id:string){if(!await flush())return;noteSelection.value={ids:new Set([id]),anchor:id};selectionMenu.value=null;const token=++loadId;try{const doc=await request('/web/document',{noteId:id});if(token!==loadId)return;preview.value=true;current.value=doc;mobileNotesVisible.value=false;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',');dirty.value=false;panel.value='';await attachmentsFor(id);await router.replace(`/note/${id}`)}catch(e){error.value=errorMessage(e)}}
+const openingNote = ref(!!route.params.noteId)
+let openAttempt = 0
+async function open(id:string){
+ const attempt = ++openAttempt
+ openingNote.value = true
+ try {
+  if(!await flush() || attempt !== openAttempt)return
+  noteSelection.value={ids:new Set([id]),anchor:id}
+  selectionMenu.value=null
+  const token=++loadId
+  const doc=await request('/web/document',{noteId:id})
+  if(token!==loadId || attempt !== openAttempt)return
+  preview.value=true
+  current.value=doc
+  mobileNotesVisible.value=false
+  title.value=doc.Note.Title
+  content.value=doc.Content||''
+  tags.value=(doc.Note.Tags||[]).join(',')
+  dirty.value=false
+  panel.value=''
+  openingNote.value=false
+  await attachmentsFor(id)
+  if(token===loadId && attempt===openAttempt)await router.replace(`/note/${id}`)
+ }catch(e){error.value=errorMessage(e)}
+ finally{if(attempt===openAttempt)openingNote.value=false}
+}
 async function select(id='',owner='',isTrash=false,isStar=false,recipient=''){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value=id;sharedOwner.value=owner;sharingRecipient.value=recipient;trash.value=isTrash;starred.value=isStar;search.value='';tagFilter.value='';bookMenu.value='';await load();sidebar.value=false}
 async function selectTag(tag:string){if(!await flush())return;clearNoteSelection();clearTimeout(searchTimer);showNotes();notebook.value='';sharedOwner.value='';sharingRecipient.value='';trash.value=false;starred.value=false;search.value='';tagFilter.value=tag;await load();sidebar.value=false}
 function hasChildren(n:any){return Array.isArray(n.Subs)&&n.Subs.length>0}
@@ -445,7 +470,7 @@ async function harnessSave(payload:import('../api').Params,signal:AbortSignal,sa
  }
 }
 let detachAssistant=()=>{}
-onBeforeUnmount(()=>detachAssistant())
+onBeforeUnmount(()=>{detachAssistant();assistantContext.value={}})
 async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
 async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('将此笔记本放入回收站？包含内容时请勾选同时删除，原有层级会保留。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
@@ -565,7 +590,7 @@ async function pollMedia(){
 }
 onMounted(()=>{mediaTimer=setTimeout(pollMedia,1000)})
 onBeforeUnmount(()=>{mediaUnmounted=true;clearTimeout(mediaTimer)})
-onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}})
+onMounted(async()=>{(window as any).__gemsnoteBeforeLogout=flush;(window as any).__gemsnoteBeforeReset=flush;(window as any).__gemsnoteAfterReset=()=>{dirty.value=false;current.value=null;loadId++;notesLoadId++};(window as any).__gemsnoteSyncNow=async()=>{if(!await flush())return false;if(!await bootstrap())return false;await load();return true};window.addEventListener('sync-result',handleSyncResult as EventListener);window.addEventListener('beforeunload',leave);window.addEventListener('keydown',shortcut);const wails=(window as any).runtime;if(wails?.EventsOn){const offRevoked=wails.EventsOn('shared-notes-revoked',(ids:string[])=>{if(ids?.includes(current.value?.Note?.NoteId)){error.value=t('该共享笔记已被撤销访问权限');current.value=null;attachments.value=[]}});const offSync=wails.EventsOn('sync-finished',async(result:any)=>{handleSyncResult(result);if(result?.Reset){if(result?.Ok===false){dirty.value=false;current.value=null;try{if(await bootstrap())await load()}catch(e){error.value=errorMessage(e)}}return}try{if(!await bootstrap())return;await load();if(current.value&&!dirty.value){const noteId=current.value.Note.NoteId;const doc=await request('/web/document',{noteId});if(current.value?.Note.NoteId===noteId&&!dirty.value){current.value=doc;title.value=doc.Note.Title;content.value=doc.Content||'';tags.value=(doc.Note.Tags||[]).join(',')}}}catch(e){error.value=errorMessage(e)}});if(typeof offRevoked==='function')runtimeUnsubscribers.push(offRevoked);if(typeof offSync==='function')runtimeUnsubscribers.push(offSync)}try{if(await bootstrap()){await load();if(route.params.noteId)await open(String(route.params.noteId))}}catch(e){error.value=errorMessage(e)}finally{if(!openAttempt)openingNote.value=false}})
 onBeforeUnmount(()=>{delete (window as any).__gemsnoteBeforeLogout;delete (window as any).__gemsnoteBeforeReset;delete (window as any).__gemsnoteAfterReset;delete (window as any).__gemsnoteSyncNow;clearTimeout(saveTimer);clearTimeout(searchTimer);stopResize?.();runtimeUnsubscribers.splice(0).forEach(unsubscribe=>unsubscribe());document.body.classList.remove('panel-resizing');window.removeEventListener('sync-result',handleSyncResult as EventListener);window.removeEventListener('beforeunload',leave);window.removeEventListener('keydown',shortcut);})
 onBeforeRouteLeave(async(to)=>{if(to.path!=='/login'&&importDialog.value?.pending&&!await confirmAction(t('关闭后将无法继续本次导入，已导入内容会保留。确认关闭？')))return false;return await flush()})
 watch(()=>route.params.noteId,id=>{if(id&&id!==current.value?.Note.NoteId)open(String(id));else if(!id)flush().then(ok=>{if(ok)current.value=null})})
@@ -575,7 +600,7 @@ watch(()=>sorted.value.map(note=>note.NoteId).join(','),()=>{
  selectionMenu.value=null
 })
 watch(boot,value=>{setAssistantAccount(value);detachAssistant();if(value.User)detachAssistant=attachAssistantWorkspace({prepare:prepareHarnessAI,changed:harnessChanged,save:harnessSave})})
-watch(()=>({id:current.value?.Note.NoteId||'',title:current.value?title.value:'',notebookId:current.value?.Note.NotebookId||'',selectedNotebookId:notebook.value,selectedNotebookTitle:notebooks.value.find(n=>n.NotebookId===notebook.value)?.Title||'',privateNotebook:!!notebook.value&&privateBook(notebook.value),markdown:!!current.value?.Note.IsMarkdown,private:!!current.value&&(!!current.value.AIPrivate||privateNote(current.value.Note)),writable:!!current.value&&writable.value&&!trash.value}),value=>{assistantContext.value=value},{deep:true})
+watch(()=>({openingNote:openingNote.value,id:current.value?.Note.NoteId||'',title:current.value?title.value:'',notebookId:current.value?.Note.NotebookId||'',selectedNotebookId:notebook.value,selectedNotebookTitle:notebooks.value.find(n=>n.NotebookId===notebook.value)?.Title||'',privateNotebook:!!notebook.value&&privateBook(notebook.value),markdown:!!current.value?.Note.IsMarkdown,private:!!current.value&&(!!current.value.AIPrivate||privateNote(current.value.Note)),writable:!!current.value&&writable.value&&!trash.value}),value=>{assistantContext.value=value},{deep:true})
 </script>
 <template>
 <main v-if="!authenticated" class="auth-shell" aria-busy="true"></main>

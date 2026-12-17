@@ -23,7 +23,7 @@ const props = defineProps<{
   accountId: string;
   mcpConfigured?:boolean;
   mcpProbeSupported?:boolean;
-  metadata: unknown;
+  metadata: import("../globalAssistant").AssistantContext;
   prepare: () => Promise<unknown>;
   changed: (id: string) => Promise<void>;
   save: (
@@ -173,7 +173,11 @@ function saveRemote(item: AISession) {
   remoteSaveQueues.set(item.id, next);
   return next;
 }
+function hasConversation(item: AISession) {
+  return !!(item.messages?.length || item.state?.pendingWrite || item.state?.pendingMCP);
+}
 function scheduleRemoteSave(item: AISession, immediate = false) {
+  if (!hasConversation(item)) return;
   window.clearTimeout(remoteSaveTimers.get(item.id));
   const snapshot = JSON.parse(JSON.stringify(item)) as AISession;
   if (immediate) void saveRemote(snapshot);
@@ -239,40 +243,32 @@ async function open(generation: number) {
   }
   if (!active()) return;
   try {
-    const remote = await client.request('/ai/client-sessions');
+    const remote = await client.request(`/ai/client-sessions?noteId=${encodeURIComponent(props.noteId || 'unlinked')}`);
     if (!active()) return;
     if (Array.isArray(remote.Sessions)) {
       const known = new Map(sessions.value.map(item => [item.id, item]));
       for (const item of remote.Sessions as any[]) if (item?.id && item.snapshot) {
         try {
           const snapshot = typeof item.snapshot === 'string' ? JSON.parse(item.snapshot) : item.snapshot;
-          const remoteItem = {...item, ...snapshot, id:item.id, noteId:item.noteId, noteTitle:item.noteTitle || snapshot.noteTitle, title:item.title, updatedAt:typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : (Date.parse(item.updatedAt)||Date.now())};
+          const remoteItem = {...item, ...snapshot, id:item.id, noteId:(item.noteId || '').trim(), noteTitle:item.noteTitle || snapshot.noteTitle, title:item.title, updatedAt:typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : (Date.parse(item.updatedAt)||Date.now())};
           const local = known.get(item.id);
           if (local && local.updatedAt >= remoteItem.updatedAt) { if (local.updatedAt > remoteItem.updatedAt) scheduleRemoteSave(local); continue; }
-          known.set(item.id, remoteItem);
+          if (hasConversation(remoteItem)) known.set(item.id, remoteItem);
         } catch {}
       }
-      sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,30);
+      sessions.value = [...known.values()].sort((a,b)=>b.updatedAt-a.updatedAt);
     }
   } catch {
     // A failed history request must not prevent the model and local conversation from loading.
   }
   if (!active()) return;
-  const previousSession = currentSession();
-  const noteId = props.noteId;
-  let session = noteId && previousSession?.noteId !== noteId
-    ? sessions.value.find(item => item.noteId === noteId)
-    : previousSession || sessions.value[0];
-  if (!session) {
-    session = newSession(noteId);
-    sessions.value.unshift(session);
-  }
-  activeSessionId.value = session.id;
-  restoreSession(session);
-  if (previousSession?.id !== session.id) cacheSessions();
+  const previousId = activeSessionId.value;
+  restoreForCurrentNote();
+  if (previousId !== activeSessionId.value) cacheSessions();
   if (!profiles.value.some(profile=>profile.id===selected.value))
     selected.value = (profiles.value.find(profile=>profile.default)||profiles.value[0])?.id || '';
   loadingConversation.value = false;
+  void nextTick(jumpToLatest);
   try {
     const mcpReady=props.mcpConfigured||(props.mcpProbeSupported&&(await client.request("/ai/capabilities")).MCP?.Configured===true);
     if(mcpReady){
@@ -284,15 +280,21 @@ async function open(generation: number) {
     if (active()) problem.value = errorMessage(error);
   }
 }
-watch(() => props.open, value => {
+watch([() => props.open, () => props.metadata.openingNote], ([value, openingNote], [wasOpen]) => {
+  // Once open, keep the explicit conversation choice when switching notes.
+  if (value && wasOpen && !loadingConversation.value) return;
   const generation = ++openGeneration;
   loadingConversation.value = value;
   if (value) {
+    if (openingNote) return;
     void open(generation).finally(() => {
       if (generation === openGeneration) loadingConversation.value = false;
     });
   } else {
     stop();
+    sessionMenu.value = false;
+    sessions.value = sessions.value.filter(hasConversation);
+    if (!currentSession()) activeSessionId.value = '';
     mcpOpen.value = false;
     endDrag?.();
   }
@@ -416,11 +418,30 @@ function newSession(noteId = props.noteId): AISession {
   return { id: crypto.randomUUID().replaceAll('-', '').slice(0, 24), noteId, noteTitle: noteId === (props.metadata as any)?.id ? (props.metadata as any)?.title : undefined, title: tr('新会话', 'New session'), updatedAt: Date.now(), state: new AIHarness(client.request, noteId, ui, () => mode.value).snapshot(), messages: [], profile: selected.value, mode: 'ask', grants: [], mcpDisabled: [], mcpDisabledTools: [] };
 }
 function currentSession() { return sessions.value.find(item => item.id === activeSessionId.value); }
+// Keep the active session even when it predates the 30 most recent entries.
+function recentSessions(items: AISession[]) {
+  const recent = items.slice(0, 30);
+  const active = items.find(item => item.id === activeSessionId.value);
+  if (active && !recent.includes(active)) recent[recent.length - 1] = active;
+  return recent;
+}
+function restoreForCurrentNote() {
+  const previous = currentSession();
+  const match = previous?.noteId === props.noteId
+    ? previous
+    : sessions.value.find(item => item.noteId === props.noteId);
+  const session = match ?? newSession();
+  activeSessionId.value = session.id;
+  sessions.value = recentSessions(sessions.value);
+  if (!match) sessions.value.unshift(session);
+  restoreSession(session);
+}
 function restoreSession(session: AISession) {
   stop();
   mode.value = session.mode === 'read' || session.mode === 'full' ? session.mode : 'ask';
-  harness = new AIHarness(client.request, session.noteId || props.noteId, ui, () => mode.value, session.state, session.profile);
-  messages.value = session.messages.map(item => ({ ...item }));
+  harness = new AIHarness(client.request, session.noteId || "", ui, () => mode.value, session.state, session.profile);
+  editingIndex.value = -1;
+  messages.value = (session.messages ?? []).map(item => ({ ...item }));
   grants.clear();
   for (const scope of session.grants ?? []) grants.add(scope);
   mcpDisabled.value = [...(session.mcpDisabled ?? [])];
@@ -439,7 +460,8 @@ function sessionTitle(items: { role: string; text: string }[], fallback: string)
 try {
   const stored = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
   if (stored && Array.isArray(stored.sessions)) {
-    sessions.value = stored.sessions.filter((item: any) => item && typeof item.id === 'string').slice(0, 30);
+    sessions.value = stored.sessions.filter((item: any) => item && typeof item.id === 'string' && hasConversation(item)).slice(0, 30);
+    for (const item of sessions.value) item.noteId = (item.noteId || '').trim();
     activeSessionId.value = sessions.value.some(item => item.id === stored.activeSessionId) ? stored.activeSessionId : sessions.value[0]?.id || '';
     if (activeSessionId.value) restoreSession(currentSession()!);
   } else if (
@@ -486,7 +508,6 @@ function persist() {
   pendingMCP.value=!!harness.pendingMCP;
   const item = currentSession();
   if (item) {
-    item.noteId = item.noteId || props.noteId;
     item.state = harness.snapshot(); item.messages = messages.value.map(value => ({ ...value }));
     item.profile = selected.value; item.mode = mode.value; item.grants = [...grants];
     item.mcpDisabled = [...mcpDisabled.value]; item.mcpDisabledTools = [...mcpDisabledTools.value];
@@ -497,23 +518,24 @@ function persist() {
   if (item) scheduleRemoteSave(item);
 }
 function cacheSessions() {
+  const saved = recentSessions(sessions.value.filter(hasConversation));
+  const active = saved.find(item => item.id === activeSessionId.value);
   try {
-    sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: sessions.value.slice(0, 30)}));
+    sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: active?.id || '', sessions: saved}));
   } catch {
     problem.value = tr(
       "浏览器无法缓存 AI 会话，刷新后可能无法恢复对话。",
       "The browser could not cache this AI conversation. Reloading may lose the conversation.",
     );
-    const item = currentSession();
-    try { if (item) sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: activeSessionId.value, sessions: [item]})); } catch {}
+    const item = active || saved[0];
+    try { if (item) sessionStorage.setItem(cacheKey, JSON.stringify({version: 2, activeSessionId: item.id, sessions: [item]})); } catch {}
   }
 }
 function createSession() {
   if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value) return;
-  persist();
   const item = newSession(props.noteId);
   sessions.value.unshift(item); activeSessionId.value = item.id;
-  restoreSession(item); sessionMenu.value = false; persist();
+  restoreSession(item); sessionMenu.value = false;
 }
 async function removeSession(id: string) {
   if (loadingConversation.value || busy.value || pendingSave.value || pendingMCP.value) return;
@@ -523,14 +545,14 @@ async function removeSession(id: string) {
   window.clearTimeout(remoteSaveTimers.get(id));
   remoteSaveTimers.delete(id);
   await remoteSaveQueues.get(id);
-  try { await client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}); }
-  catch (error) { problem.value = errorMessage(error); return; }
-  sessions.value = sessions.value.filter(value => value.id !== id);
-  if (id === activeSessionId.value) {
-    if (!sessions.value.length) sessions.value.push(newSession(props.noteId));
-    activeSessionId.value = sessions.value[0].id; restoreSession(sessions.value[0]);
+  if (hasConversation(item)) {
+    try { await client.request(`/ai/client-sessions/${id}`, undefined, {method:'DELETE'}); }
+    catch (error) { problem.value = errorMessage(error); return; }
   }
-  sessionMenu.value = false; persist();
+  sessions.value = sessions.value.filter(value => value.id !== id);
+  if (id === activeSessionId.value) restoreForCurrentNote();
+  sessionMenu.value = false;
+  cacheSessions();
 }
 function switchSession(id: string) {
   if (loadingConversation.value || id === activeSessionId.value || busy.value || pendingSave.value || pendingMCP.value) return;
@@ -544,7 +566,11 @@ async function acceptNoteSwitch(create: boolean) {
   else { const item = currentSession(); if (item) { item.noteId = props.noteId; item.noteTitle = (props.metadata as any)?.title; harness.setCurrentNote(props.noteId); persist(); } }
 }
 watch(() => props.noteId, value => {
-  if (!value || value === currentSession()?.noteId || !props.open) return;
+  if (!props.open || loadingConversation.value) return;
+  if (value === (currentSession()?.noteId || '')) {
+    noteSwitchPrompt.value = false;
+    return;
+  }
   if (messages.value.length) {
     noteSwitchPrompt.value = true;
     void nextTick(jumpToLatest);
@@ -734,7 +760,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="conversation-container">
-      <div ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
+      <div v-show="!loadingConversation" ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
         <RouterLink v-if="!loadingConversation && !profiles.length && !busy" to="/user/account">{{
           tr("前往账号配置 AI 模型", "Configure an AI model in Account")
         }}</RouterLink>

@@ -4,7 +4,7 @@ import type {Params} from './api'
 import type {NoteDocument} from './aiHarness'
 import {request} from './api'
 
-export type AssistantContext={id?:string;title?:string;notebookId?:string;selectedNotebookId?:string;selectedNotebookTitle?:string;privateNotebook?:boolean;markdown?:boolean;private?:boolean;writable?:boolean}
+export type AssistantContext={openingNote?:boolean;id?:string;title?:string;notebookId?:string;selectedNotebookId?:string;selectedNotebookTitle?:string;privateNotebook?:boolean;markdown?:boolean;private?:boolean;writable?:boolean}
 type Workspace={prepare:()=>Promise<unknown>;changed:(id:string)=>Promise<void>;save:(payload:Params,signal:AbortSignal,request:AIRequest)=>Promise<NoteDocument>}
 export const assistantBoot=shallowRef<any>(null)
 export const assistantContext=ref<AssistantContext>({})
