@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {errorMessage,errorCode} from '../errors'
-import {ref,computed,onMounted,onBeforeUnmount,watch} from 'vue'
+import {ref,computed,nextTick,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
 import NoteListViewport from '../components/NoteListViewport.vue'
 import CommandPalette,{type CommandItem} from '../components/CommandPalette.vue'
@@ -381,9 +381,10 @@ function scheduleSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(runSe
 async function setStar(n:any){if(sharedOwner.value||n.IsShared)return;try{const next=!n.IsStar;await request('/web/star',{noteId:n.NoteId,starred:next});n.IsStar=next;boot.value.TotalStarred=Math.max(0,Number(boot.value.TotalStarred||0)+(next?1:-1));if(boot.value.Desktop)boot.value.PendingChanges=true;if(starred.value)await load()}catch(e){error.value=errorMessage(e)}}
 async function attachmentsFor(noteId:string){try{const r:any=await request('/attach/getAttachs',{noteId});if(current.value?.Note.NoteId===noteId)attachments.value=r.List||[]}catch(e){if(current.value?.Note.NoteId===noteId){attachments.value=[];error.value=errorMessage(e)}}}
 async function refreshDocument(){if(!current.value)return;current.value=await request('/web/document',{noteId:current.value.Note.NoteId})}
+const noteTitleInput = ref<HTMLInputElement>()
 const openingNote = ref(!!route.params.noteId)
 let openAttempt = 0
-async function open(id:string){
+async function open(id:string, initialMode:'preview'|'edit' = 'preview'){
  const attempt = ++openAttempt
  openingNote.value = true
  try {
@@ -393,7 +394,7 @@ async function open(id:string){
   const token=++loadId
   const doc=await request('/web/document',{noteId:id})
   if(token!==loadId || attempt !== openAttempt)return
-  preview.value=true
+  preview.value=initialMode==='preview'
   current.value=doc
   mobileNotesVisible.value=false
   title.value=doc.Note.Title
@@ -402,6 +403,9 @@ async function open(id:string){
   dirty.value=false
   panel.value=''
   openingNote.value=false
+  if(initialMode==='edit')void nextTick(()=>{
+   if(attempt===openAttempt && current.value?.Note.NoteId===id && writable.value)noteTitleInput.value?.select()
+  })
   await attachmentsFor(id)
   if(token===loadId && attempt===openAttempt)await router.replace(`/note/${id}`)
  }catch(e){error.value=errorMessage(e)}
@@ -471,7 +475,18 @@ async function harnessSave(payload:import('../api').Params,signal:AbortSignal,sa
 }
 let detachAssistant=()=>{}
 onBeforeUnmount(()=>{detachAssistant();assistantContext.value={}})
-async function create(markdown:boolean){if(!await flush())return;let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'');if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}try{const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown});await bootstrap();await load();await open(doc.Note.NoteId)}catch(e){error.value=errorMessage(e)}}
+async function create(markdown:boolean){
+ if(!await flush())return
+ let id=notebook.value||(!sharedOwner.value?notebooks.value[0]?.NotebookId:'')
+ if(!id&&!sharedOwner.value){await addBook();id=notebooks.value[0]?.NotebookId}
+ if(!id){error.value=t('请先选择一个可编辑的共享笔记本');return}
+ try{
+  const doc=await request('/web/save',{noteId:objectId(),notebookId:id,ownerId:sharedOwner.value,title:t('未命名笔记'),content:'',tags:'',isNew:true,isMarkdown:markdown})
+  await bootstrap()
+  await load()
+  await open(doc.Note.NoteId,'edit')
+ }catch(e){error.value=errorMessage(e)}
+}
 async function addBook(parentNotebookId=''){const name=await promptText(t(parentNotebookId?'子笔记本名称':'笔记本名称'));if(!name)return;bookMenu.value='';try{await request('/notebook/addNotebook',{notebookId:objectId(),title:name,parentNotebookId});await bootstrap()}catch(e){error.value=errorMessage(e)}}
 async function bookAction(id:string,remove=false){bookMenu.value='';try{if(remove){const choice=await confirmNotebookDelete(t('将此笔记本放入回收站？包含内容时请勾选同时删除，原有层级会保留。'));if(choice===null)return;await request('/notebook/deleteNotebook',{notebookId:id,deleteNotes:choice==='true'});if(notebook.value===id)notebook.value='';current.value=null}else{const name=await promptText(t('笔记本名称'),notebooks.value.find(n=>n.NotebookId===id)?.Title);if(!name)return;await request('/notebook/updateNotebookTitle',{notebookId:id,title:name})}await bootstrap();await load()}catch(e){error.value=errorMessage(e)}}
 function privateBook(id:string){
@@ -742,7 +757,7 @@ watch(()=>({openingNote:openingNote.value,id:current.value?.Note.NoteId||'',titl
 <div class="doc-crumb"><span class="crumb-book"><UiIcon name="folder"/>{{currentNotebookTitle}}</span><span v-if="isSharedNote&&sharedBy" class="crumb-shared">{{t('共享自：')}}{{sharedBy}}</span><span class="note-id" :title="current.Note.NoteId">{{current.Note.NoteId}}</span></div>
 <div class="doc-title-row">
 <UiIcon v-if="current.AIPrivate||privateNote(current.Note)" name="lock" class="private-lock"/>
-<input class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')">
+<input ref="noteTitleInput" class="toolbar-title" v-model="title" :readonly="!writable" @input="changed" :aria-label="t('笔记标题')">
 <span v-if="isSharedNote" class="shared-cache-label">{{sharedCacheLabel}}</span>
 <button class="icon-button mobile-only" :title="tr('返回笔记列表','Back to notes')" :aria-label="tr('返回笔记列表','Back to notes')" @click="showNotes"><UiIcon name="chevron-left"/></button>
 </div>

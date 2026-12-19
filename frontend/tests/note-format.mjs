@@ -30,7 +30,7 @@ try{
     case '/api2/save':{
      const body=route.request().postDataJSON();saves.push(body)
      // Model the original server behavior: omitting the bool changes it to false.
-     doc={Note:{...doc.Note,Title:body.title,IsMarkdown:body.isMarkdown===true,Usn:doc.Note.Usn+1},Content:body.content,Writable:true};data=doc;break
+     doc={Note:{...doc.Note,NoteId:body.noteId,Title:body.title,IsMarkdown:body.isMarkdown===true,Usn:doc.Note.Usn+1},Content:body.content,Writable:true};data=doc;break
     }
     default:errors.push(`Unexpected API request: ${path}`);data={Ok:false,Msg:'unexpected'}
    }
@@ -57,8 +57,24 @@ try{
   await expect(page.locator('.note-info-line')).toContainText(markdown?'格式：MD':'格式：RT')
   await page.getByRole('button',{name:'编辑',exact:true}).click()
   await expect(editor).toHaveValue(changed)
+  await page.getByRole('button',{name:'预览',exact:true}).click()
+  const previousId=doc.Note.NoteId
+  await page.getByRole('button',{name:markdown?'新建 Markdown 笔记':'新建富文本笔记',exact:true}).click()
+  await expect(page.locator('.toolbar-title')).toHaveValue('未命名笔记')
+  await expect(editor).toBeEditable()
+  await expect(editor).toHaveValue('')
+  await expect(page.locator('.toolbar-title')).toBeFocused()
+  expect(doc.Note.NoteId).not.toBe(previousId)
+  expect(saves[2]).toMatchObject({isNew:true,isMarkdown:markdown})
+  await page.keyboard.insertText('新笔记标题')
+  await expect(page.locator('.toolbar-title')).toHaveValue('新笔记标题')
+  await editor.fill(changed)
+  await expect.poll(()=>doc.Content).toBe(changed)
+  await page.reload()
+  await expect(page.locator('.rendered')).toBeVisible()
+  await expect(editor).toHaveCount(0)
   expect(errors).toEqual([])
   await page.close()
-  console.log(`${desktop?'Desktop':'Web'} ${markdown?'Markdown':'rich text'}: body/title autosave, preview/edit and reload preserve format`)
+  console.log(`${desktop?'Desktop':'Web'} ${markdown?'Markdown':'rich text'}: new notes open for editing, saved notes reopen in preview, autosave preserves format`)
  }
 }finally{await browser?.close();await server.close()}
