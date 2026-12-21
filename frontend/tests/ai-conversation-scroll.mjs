@@ -18,6 +18,7 @@ try{
    if(!sessionStorage.getItem(key)&&!sessionStorage.getItem('fixture-account-only'))sessionStorage.setItem(key,JSON.stringify({version:2,activeSessionId:profile,sessions:[{id:profile,noteId:id,title:'Recent conversation',updatedAt:2000,state:{conversationId:profile,messages:messages.map(m=>({role:m.role,content:m.text}))},messages,profile,grants:[],mcpDisabled:[],mcpDisabledTools:[]}]}))
   },{owner,id,profile,host,english})
   let releaseRead,releaseProxy,holdRead=false,holdProxy=false,fail=false,proxyCalls=0,lastProxyRequest,accountOnly=false,accountSaves=0,requestedNoteId
+  let releaseSessions,holdSessions=false
   const nextProfile='507f1f77bcf86cd799439015'
   const doc={Note:{NoteId:id,UserId:owner,NotebookId:profile,Title:'Fixture',Tags:[],Usn:1,IsMarkdown:true},Content:'Body',Writable:true}
   const secondNote='507f1f77bcf86cd799439016',secondSession='507f1f77bcf86cd799439017',thirdNote='507f1f77bcf86cd799439018'
@@ -26,7 +27,10 @@ try{
   await page.route('**/api2/**',async route=>{
    const url=new URL(route.request().url())
    const path=url.pathname
-   if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET')requestedNoteId=url.searchParams.get('noteId')
+   if(path==='/api2/ai/client-sessions'&&route.request().method()==='GET'){
+    requestedNoteId=url.searchParams.get('noteId')
+    if(holdSessions){holdSessions=false;await new Promise(resolve=>releaseSessions=resolve)}
+   }
    let data={Ok:true}
    if(path==='/api2/bootstrap')data={Desktop:desktop,Host:host,User:{UserId:owner},AI:{Configured:true},Notebooks:[{NotebookId:profile,Title:"Fixture book",NumberNotes:1}],Tags:[]}
    else if(path==='/api2/notes')data=[doc.Note,secondDoc.Note,thirdDoc.Note]
@@ -131,8 +135,15 @@ try{
    sessionStorage.setItem('fixture-account-only','true')
   },`gemsnote:ai-harness:${host}:${owner}:global`)
   await page.reload()
+  holdSessions=true
   await entry.click()
+  await expect.poll(()=>!!releaseSessions).toBe(true)
+  await expect(panel.getByRole('status')).toHaveText(english?'Loading…':'正在加载…')
+  await expect(input).toBeDisabled()
+  await expect(panel.getByText('Saved question',{exact:true})).toBeHidden()
+  releaseSessions()
   await expect(panel.getByText('Saved question',{exact:true})).toBeVisible()
+  await expect(panel.getByRole('status')).toHaveCount(0)
   await expect(panel.getByText('Saved answer',{exact:true})).toBeVisible()
   await expect(authorization).toHaveValue('read')
   accountSaves=0
@@ -144,6 +155,7 @@ try{
   await expect.poll(()=>!!releaseRead).toBe(true)
   await entry.click()
   await expect(input).toBeDisabled()
+  await expect(panel.getByRole('status')).toHaveText(english?'Loading…':'正在加载…')
   await expect(panel.getByText('Saved question',{exact:true})).toBeHidden()
   releaseRead()
   await expect(page.locator('.toolbar-title')).toHaveValue('Other note')
@@ -156,6 +168,7 @@ try{
   await expect(page.locator('.toolbar-title')).toHaveValue('Unlinked note')
   await entry.click()
   await expect(input).toBeEnabled()
+  await expect(panel.getByRole('status')).toHaveCount(0)
   await expect(panel.locator('article')).toHaveCount(0)
   await authorization.selectOption('full')
   await close.click()

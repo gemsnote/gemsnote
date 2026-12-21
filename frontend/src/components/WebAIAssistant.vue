@@ -743,7 +743,7 @@ onBeforeUnmount(() => {
       <div class="divider" @pointerdown="startDrag">
         <strong>{{tr('AI 助手','AI assistant')}}</strong><span class="current-context" :title="contextLabel">{{contextLabel}}</span>
         <button type="button" class="session-action" :disabled="loadingConversation" :title="tr('新建会话','New conversation')" :aria-label="tr('新建会话','New conversation')" @click="createSession"><UiIcon name="plus" /></button>
-        <button type="button" class="session-action" :title="tr('会话列表','Conversation list')" :aria-label="tr('会话列表','Conversation list')" @click.stop="sessionMenu=!sessionMenu"><UiIcon name="menu" /></button>
+        <button type="button" class="session-action" :disabled="loadingConversation" :title="tr('会话列表','Conversation list')" :aria-label="tr('会话列表','Conversation list')" @click.stop="sessionMenu=!sessionMenu"><UiIcon name="menu" /></button>
         <button
           class="close"
           :aria-label="tr('收起', 'Close')"
@@ -760,6 +760,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="conversation-container">
+      <p v-if="loadingConversation" class="conversation-loading" role="status">
+        <span class="working-spinner" aria-hidden="true"></span>
+        {{ tr('正在加载…', 'Loading…') }}
+      </p>
       <div v-show="!loadingConversation" ref="conversation" class="conversation" aria-live="polite" @scroll.passive="trackConversationScroll">
         <RouterLink v-if="!loadingConversation && !profiles.length && !busy" to="/user/account">{{
           tr("前往账号配置 AI 模型", "Configure an AI model in Account")
@@ -904,7 +908,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <button v-if="!followConversation" type="button" class="jump-to-latest" :aria-label="tr('跳到最新消息', 'Jump to latest message')" :title="tr('跳到最新消息', 'Jump to latest message')" @click="jumpToLatest"><UiIcon name="arrow-down"/></button>
+      <button v-if="!loadingConversation && !followConversation" type="button" class="jump-to-latest" :aria-label="tr('跳到最新消息', 'Jump to latest message')" :title="tr('跳到最新消息', 'Jump to latest message')" @click="jumpToLatest"><UiIcon name="arrow-down"/></button>
       </div>
       <p v-if="busy" class="status" role="status">
         <span v-if="!permission && !reviewing" class="working-spinner" aria-hidden="true"></span>
@@ -1019,6 +1023,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   min-height: 6rem;
+}
+.conversation-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
 }
 .jump-to-latest {
   position: absolute;
