@@ -28,7 +28,7 @@ services:
       retries: 20
 
   gemsnote:
-    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.2}
+    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.3}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -63,7 +63,7 @@ services:
   gemsnote-worker:
     stop_grace_period: 45s
     entrypoint: ["/opt/gemsnote/docker-entry-gemsnote-worker.sh"]
-    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.2}
+    image: ghcr.io/gemsnote/gemsnote:${GEMSNOTE_VERSION:-2.0.3}
     command: ["-config", "conf/app.conf"]
     volumes:
       - ${GEMSNOTE_LOGS_DIR:-./logs}:/opt/gemsnote/logs
