@@ -431,10 +431,30 @@ async function save():Promise<boolean>{
  if(aiApplying.value)return false
  if(savePromise)return savePromise
  if(!dirty.value||!current.value||!writable.value)return true
- const id=current.value.Note.NoteId,snapshot={title:title.value,content:content.value,tags:tags.value,isMarkdown:!!current.value.Note.IsMarkdown}
- const tagsChanged=snapshot.tags!==(current.value.Note.Tags||[]).join(',')
+ const note=current.value.Note
+ const snapshot={title:title.value,content:content.value,tags:tags.value,isMarkdown:!!note.IsMarkdown}
+ const tagsChanged=snapshot.tags!==(note.Tags||[]).join(',')
  saving.value=true;error.value=''
- savePromise=(async()=>{try{const doc=await request('/web/save',{noteId:id,usn:current.value.Note.Usn,...snapshot});if(current.value?.Note.NoteId===id){current.value=doc;dirty.value=title.value!==snapshot.title||content.value!==snapshot.content||tags.value!==snapshot.tags}if(boot.value.Desktop)boot.value.PendingChanges=true;if(tagsChanged)await refreshTags();await load();return true}catch(e){const message=errorMessage(e);error.value=(errorCode(e)==='conflict'||message===t('conflict'))?t('此笔记已在其他端修改。请先导出本地内容，再重新加载笔记。'):message;return false}finally{saving.value=false;savePromise=undefined}})()
+ savePromise=(async()=>{
+  try{
+   const doc=await request('/web/save',{noteId:note.NoteId,usn:note.Usn,...snapshot})
+   if(current.value?.Note.NoteId===note.NoteId){
+    current.value=doc
+    dirty.value=title.value!==snapshot.title||content.value!==snapshot.content||tags.value!==snapshot.tags
+   }
+   if(boot.value.Desktop)boot.value.PendingChanges=true
+   if(tagsChanged)await refreshTags()
+   if(doc.Note.Title!==note.Title)await load()
+   return true
+  }catch(e){
+   const message=errorMessage(e)
+   error.value=(errorCode(e)==='conflict'||message===t('conflict'))?t('此笔记已在其他端修改。请先导出本地内容，再重新加载笔记。'):message
+   return false
+  }finally{
+   saving.value=false
+   savePromise=undefined
+  }
+ })()
  return savePromise
 }
 async function flush(){tagInput.value?.commit();clearTimeout(saveTimer);if(!await save())return false;return dirty.value?save():true}

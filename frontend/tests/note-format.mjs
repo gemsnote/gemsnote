@@ -11,6 +11,7 @@ try{
  browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})})
  for(const desktop of [false,true])for(const markdown of [true,false]){
   const page=await browser.newPage({viewport:{width:1280,height:800}}),errors=[],saves=[]
+  let listRequests=0
   page.on('pageerror',e=>errors.push(e.message))
   await page.addInitScript(()=>{
    localStorage.setItem('gemsnote:language','zh-CN')
@@ -23,14 +24,14 @@ try{
    let data
    switch(path){
     case '/api2/bootstrap':data={Desktop:desktop,User:{UserId:doc.Note.UserId},Notebooks:[{NotebookId:doc.Note.NotebookId,Title:'Notebook',NumberNotes:1}],SharedNotebooks:{},Tags:[],TotalNotes:1};break
-    case '/api2/notes':data=[doc.Note];break
+    case '/api2/notes':listRequests++;data=[doc.Note];break
     case '/api2/document':data=doc;break
     case '/api2/attachments':data={List:[]};break
     case '/api2/web/downloadStatus':data={Running:false};break
     case '/api2/save':{
      const body=route.request().postDataJSON();saves.push(body)
      // Model the original server behavior: omitting the bool changes it to false.
-     doc={Note:{...doc.Note,NoteId:body.noteId,Title:body.title,IsMarkdown:body.isMarkdown===true,Usn:doc.Note.Usn+1},Content:body.content,Writable:true};data=doc;break
+     doc={Note:{...doc.Note,NoteId:body.noteId,Title:body.title,IsMarkdown:body.isMarkdown===true,Usn:doc.Note.Usn+1,UpdatedTime:'2026-01-02T12:00:00Z'},Content:body.content,Writable:true};data=doc;break
     }
     default:errors.push(`Unexpected API request: ${path}`);data={Ok:false,Msg:'unexpected'}
    }
@@ -38,12 +39,16 @@ try{
   })
   await page.goto(`${baseURL}/note/${doc.Note.NoteId}`)
   await expect(page.locator('.rendered')).toBeVisible()
+  const noteRow=page.locator('.note-item')
+  await expect(noteRow).toContainText('格式回归')
+  const initialListRequests=listRequests
   await page.getByRole('button',{name:'编辑',exact:true}).click()
   const editor=page.locator(markdown?'textarea.content-editor':'.rich-editor textarea')
   const changed=markdown?'# 修改后\n\n**仍是 Markdown**':'<p><strong>仍是富文本</strong></p>'
   await editor.fill(changed)
   await page.getByRole('button',{name:'预览',exact:true}).click()
   await expect.poll(()=>saves.length).toBe(1)
+  await expect(page.locator('.note-info-line')).toContainText('2026')
   expect(saves[0].isMarkdown).toBe(markdown)
   await expect(page.locator('.note-info-line')).toContainText(markdown?'格式：MD':'格式：RT')
   await page.getByRole('button',{name:'编辑',exact:true}).click()
@@ -52,7 +57,10 @@ try{
   await page.getByRole('textbox',{name:'笔记标题',exact:true}).fill('修改标题，格式保持')
   await expect.poll(()=>saves.length).toBe(2)
   expect(saves[1].isMarkdown).toBe(markdown)
+  expect(saves[1].usn).toBe(8)
   expect(doc.Content).toBe(changed)
+  await expect(noteRow).toContainText('修改标题，格式保持')
+  expect(listRequests-initialListRequests).toBe(1)
   await page.reload()
   await expect(page.locator('.note-info-line')).toContainText(markdown?'格式：MD':'格式：RT')
   await page.getByRole('button',{name:'编辑',exact:true}).click()
