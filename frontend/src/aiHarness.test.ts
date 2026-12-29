@@ -74,13 +74,48 @@ describe("client agent harness", () => {
     await new AIHarness(request,id,f.ui,()=> 'full').run('Read repeatedly',{id,version:1},new AbortController().signal,{id});
     expect(payloads).toHaveLength(13);expect(new Set(payloads.map(p=>p.runId)).size).toBe(1);expect(payloads[0].runId).toMatch(/^[a-f\d]{24}$/);
   });
-  it("stops when the model asks for the same note page again", async () => {
+  it("reports the next offset so the model can continue after a duplicate read", async () => {
     const f = fixture(), agent = new AIHarness(f.request, id, f.ui, () => "full");
-    f.replies.splice(0, 2, f.call("read_note", {}), f.call("read_note", {noteId: id.toUpperCase(), start: 0, count: 8000}));
+    f.replies.splice(0, 2,
+      f.call("read_note", {count: 4}),
+      f.call("read_note", {noteId: id.toUpperCase(), start: 0, count: 4}),
+      f.call("read_note", {start: 4}),
+    );
+    await agent.run("Read", {id, version: 1}, new AbortController().signal, {id});
+    const pages = agent.messages.filter(item => item.role === "tool").map(item => JSON.parse(item.content));
+    expect(pages[0]).toMatchObject({content: "orig", next: 4});
+    expect(pages[1]).toMatchObject({error: "aiRepeatedNoteRead", next: 4, total: 8});
+    expect(pages[1]).not.toHaveProperty("content");
+    expect(pages[2]).toMatchObject({content: "inal", next: null});
+    expect(vi.mocked(f.ui.status).mock.calls.filter(([status]) => status === "read_note")).toHaveLength(2);
+  });
+  it("stops when the model ignores the duplicate-read result and requests the same page again", async () => {
+    const f = fixture(), agent = new AIHarness(f.request, id, f.ui, () => "full");
+    f.replies.splice(0, 2, f.call("read_note", {}), f.call("read_note", {noteId: id.toUpperCase(), start: 0, count: 8000}), f.call("read_note", {}));
     await expect(agent.run("Read", {id, version: 1}, new AbortController().signal, {id})).rejects.toThrow("aiRepeatedNoteRead");
-    expect(f.request.mock.calls.filter(([path]) => path === "/ai/proxy")).toHaveLength(2);
+    expect(f.request.mock.calls.filter(([path]) => path === "/ai/proxy")).toHaveLength(3);
     expect(vi.mocked(f.ui.status).mock.calls.filter(([status]) => status === "read_note")).toHaveLength(1);
-    expect(agent.messages.at(-1)?.content).toBe('{"error":"aiRepeatedNoteRead"}');
+    expect(JSON.parse(agent.messages.at(-1)!.content)).toMatchObject({error: "aiRepeatedNoteRead", next: null, total: 8});
+  });
+  it("uses the shortened page offset when server compaction pages a read result", async () => {
+    const f = fixture(), agent = new AIHarness(f.request, id, f.ui, () => "full");
+    f.replies.splice(0, 2, f.call("read_note", {}), f.call("read_note", {}));
+    let round = 0;
+    f.ui.proxy = vi.fn(async payload => {
+      const response = await f.request("/ai/proxy");
+      if (++round === 2) {
+        const history = (payload.messages as HarnessMessage[]).map(item =>
+          item.role === "tool" ? {
+            ...item, content: JSON.stringify({content: "orig", next: 4, contextLimited: true}),
+          } : item,
+        );
+        Object.assign(response.Result, {compacted: true, history});
+      }
+      return response;
+    });
+    await agent.run("Read", {id, version: 1}, new AbortController().signal, {id});
+    const duplicate = agent.messages.filter(item => item.role === "tool").at(-1)!;
+    expect(JSON.parse(duplicate.content)).toMatchObject({error: "aiRepeatedNoteRead", next: 4, total: 8});
   });
   it('replaces only model history after server compression and restores its replay offset',async()=>{
     const f=fixture(),agent=new AIHarness(f.request,id,f.ui,()=> 'full');

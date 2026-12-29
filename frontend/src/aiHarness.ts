@@ -90,7 +90,7 @@ const string = { type: "string" };
 export const harnessTools = [
   tool(
     "read_note",
-    "Read authorized note text. Omit noteId to read the current note. start/count are Unicode code points. Private notes always require a separate user confirmation for each read, regardless of authorization mode.",
+    "Read authorized note text. Omit noteId to read the current note. start/count are Unicode code points. To continue reading, use the returned next value as start; next=null means the end of the note. Use earlier tool results instead of repeating a page. Private notes always require a separate user confirmation for each read, regardless of authorization mode.",
     {
       noteId: string,
       start: { type: "integer", minimum: 0 },
@@ -378,7 +378,8 @@ export class AIHarness {
     this.messages.push({ role: "user", content: prompt });
     this.ui.checkpoint?.();
     const runId=objectId();
-    const readPages = new Set<string>();
+    const readPages = new Map<string, { toolCallId: string; next: number | null; total: number }>();
+    let retriedRepeatedRound = false;
     while (true) {
       signal.throwIfAborted();
       this.ui.status("thinking");
@@ -412,6 +413,15 @@ export class AIHarness {
         const count=(items:HarnessMessage[])=>items.filter(item=>item.role==='user'&&!item.memory).length;
         this.compactedTurns+=Math.max(0,count(this.messages)-count(history));
         this.messages.splice(0,this.messages.length,...history);
+        const visibleResults = new Map(history.filter(item => item.role === "tool").map(item => [item.tool_call_id, item.content]));
+        for (const page of readPages.values()) {
+          const content = visibleResults.get(page.toolCallId);
+          if (content === undefined) continue;
+          const result = JSON.parse(content);
+          if (result?.contextLimited === true && Number.isSafeInteger(result.next)) {
+            page.next = result.next;
+          }
+        }
       }
       this.messages.push(reply);
       this.ui.checkpoint?.();
@@ -428,15 +438,27 @@ export class AIHarness {
           this.currentToolCallId = call.id;
           signal.throwIfAborted();
           const page = this.noteReadPage(call);
-          if (page !== undefined && readPages.has(page)) {
+          const previous = page === undefined ? undefined : readPages.get(page);
+          if (previous) {
             repeatedReads++;
-            throw new Error("aiRepeatedNoteRead");
+            result = {
+              error: "aiRepeatedNoteRead",
+              next: previous.next,
+              total: previous.total,
+              hint: previous.next === null
+                ? "This page was already read and reached the end of the note. Use the earlier result or summary."
+                : "This page was already read. Use the earlier result or summary. If you need more text, pass next as start.",
+            };
+          } else {
+            this.ui.status(call.function.name);
+            const priorChanges = this.changes.length;
+            result = await this.execute(call, signal);
+            if (this.changes.length !== priorChanges) readPages.clear();
+            if (page !== undefined) {
+              const { next, total } = result as { next: number | null; total: number };
+              readPages.set(page, { toolCallId: call.id, next, total });
+            }
           }
-          this.ui.status(call.function.name);
-          const priorChanges = this.changes.length;
-          result = await this.execute(call, signal);
-          if (this.changes.length !== priorChanges) readPages.clear();
-          if (page !== undefined) readPages.add(page);
         } catch (error) {
           if(call.function.name.startsWith('mcp_')&&!signal.aborted&&errorCode(error)!=='permissionDenied')this.ui.warning?.(errorCode(error)==='mcpTimeout'?'mcpTimeout':this.pendingMCP?'mcpResultUnknown':errorCode(error).startsWith('mcp')?errorCode(error):'mcpRemoteUnavailable');
           result = {
@@ -456,7 +478,9 @@ export class AIHarness {
       }
       if (this.pendingWrite) throw new Error("aiWriteUncertain");
       signal.throwIfAborted();
-      if (repeatedReads === calls.length) throw new Error("aiRepeatedNoteRead");
+      const repeatedRound = repeatedReads === calls.length;
+      if (repeatedRound && retriedRepeatedRound) throw new Error("aiRepeatedNoteRead");
+      retriedRepeatedRound = repeatedRound;
     }
   }
 
