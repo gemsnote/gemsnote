@@ -8,6 +8,7 @@ const paths:Record<string,string>={
   plus:'M12 5v14 M5 12h14',
   minus:'M5 12h14',
   close:'M6 6l12 12 M18 6L6 18',
+  stop:'M6 6h12v12H6z',
   check:'M4.5 12.5l5 5L20 6.5',
   'chevron-left':'M15 6l-6 6 6 6',
   'chevron-right':'M9 6l6 6-6 6',

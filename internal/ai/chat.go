@@ -117,8 +117,12 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 	defer cleanup()
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
-	if emit != nil && isChatEventStream(reader, response.Header.Get("Content-Type")) {
-		result, err := readChatStream(reader, emit)
+	if isChatEventStream(reader, response.Header.Get("Content-Type")) {
+		emitText := emit
+		if emitText == nil {
+			emitText = func(string) error { return nil }
+		}
+		result, err := readChatStream(reader, emitText)
 		if err != nil {
 			logProviderResponseDiagnostic(ctx, p, "chat_completions", err)
 			if ctx.Err() != nil {
@@ -149,7 +153,7 @@ func chatWithEvents(ctx context.Context, policy OutboundPolicy, p Profile, key s
 		return reject("response_read_failed")
 	}
 	if len(data) > 2*1024*1024 {
-		return reject("response_size_limit")
+		return reject(providerResponseSizeLimit)
 	}
 	var result struct {
 		Error   json.RawMessage `json:"error"`

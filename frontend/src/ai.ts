@@ -26,13 +26,13 @@ export function captureAIClient(){
   catch(error){if(current()&&error instanceof ApiError&&error.code==='NOTLOGIN'){try{sessionStorage.removeItem('gemsnote:api2-token')}catch{};window.dispatchEvent(new Event('session-expired'))}throw error}
   finally{lifecycle.signal.removeEventListener('abort',abort);options?.signal?.removeEventListener('abort',abort)}
  }
- return {request,async proxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal){
+ return {request,async proxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal,onRestart?:()=>void){
   if(!current())throw new ApiError('NOTLOGIN')
   const pending=new AbortController(),abort=()=>pending.abort()
   lifecycle.signal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',abort,{once:true})
   if(lifecycle.signal.aborted||signal.aborted)abort()
   try{
-   const native=nativeAIProxy(params,text=>{if(!current())throw new ApiError('NOTLOGIN');onText(text)},pending.signal)
+   const native=nativeAIProxy(params,text=>{if(!current())throw new ApiError('NOTLOGIN');onText(text)},pending.signal,'StartAIProxy',onRestart)
    if(native){const result=await native;if(!current())throw new ApiError('NOTLOGIN');return {Result:result}}
    const response=await fetch('/api2/ai/proxy',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream','Accept-Language':language.value,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(params),signal:pending.signal,credentials:'same-origin'}).catch((error:unknown)=>{if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('networkUnavailable')})
    if(!response.ok){const data=await response.json().catch(()=>null);throw new ApiError(data?.Msg||'aiProviderUnavailable')}
@@ -41,6 +41,7 @@ export function captureAIClient(){
    await readAIEvents(response.body,event=>{
     if(!current())throw new ApiError('NOTLOGIN')
     if(event.type==='delta')onText(String(event.data.text||''))
+    if(event.type==='restart')onRestart?.()
     if(event.type==='error')throw new ApiError(event.data.code||'aiProviderUnavailable')
     if(event.type==='result')result=event.data
    },pending.signal).catch((error:unknown)=>{if(error instanceof ApiError||(error instanceof Error&&error.name==='AbortError'))throw error;throw new ApiError('aiEventsUnavailable')})
@@ -93,7 +94,7 @@ export async function readAIEvents(body:ReadableStream<Uint8Array>,onEvent:(even
  }}finally{signal.removeEventListener('abort',abort);await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
 
-function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal,method:'StartAIProxy'|'StartMCPCall'|'StartAIClientSessionSave'='StartAIProxy'):Promise<any>|undefined{
+function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,signal:AbortSignal,method:'StartAIProxy'|'StartMCPCall'|'StartAIClientSessionSave',onRestart?:()=>void):Promise<any>|undefined{
  const native=typeof window==='undefined'?undefined:(window as any).go?.main?.App
  const runtime=typeof window==='undefined'?undefined:(window as any).runtime
  if(typeof native?.[method]!=='function'||typeof native?.CancelAIStream!=='function'||typeof runtime?.EventsOn!=='function')return
@@ -106,6 +107,7 @@ function nativeAIProxy(params:import('./api').Params,onText:(text:string)=>void,
    if(finished||signal.aborted)return
    try{
     if(event.type==='delta')onText(String(event.data.text||''))
+    if(event.type==='restart')onRestart?.()
     if(event.type==='result')result=event.data
     if(event.type==='error')finish(new ApiError(event.data?.code||'aiProviderUnavailable'))
     if(event.type==='transportEnd')finish()

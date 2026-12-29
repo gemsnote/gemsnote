@@ -108,7 +108,7 @@ func (c Api2) aiError(err error) revel.Result {
 		msg = "aiProviderRateLimited"
 		c.Response.Status = 429
 	case errors.Is(err, ai.ErrProviderResponse):
-		msg = ai.ErrProviderResponse.Error()
+		msg = ai.ProviderResponseCode(err)
 		c.Response.Status = 502
 	case errors.Is(err, ai.ErrProvider):
 		msg = "aiProviderUnavailable"

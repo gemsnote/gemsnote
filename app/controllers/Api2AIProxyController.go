@@ -103,6 +103,8 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 	result, err := withAIProxyHeartbeat(ctx, stream, 15*time.Second, func() (ai.ProxyResult, error) {
 		return r.Store.Proxy(ctx, r.Owner, r.Payload, func(text string) error {
 			return stream.send("delta", map[string]string{"text": text})
+		}, func() error {
+			return stream.send("restart", struct{}{})
 		})
 	})
 	if request.Context().Err() != nil || stream.failed() {
@@ -113,6 +115,9 @@ func (r aiProxyStream) Apply(request *revel.Request, response *revel.Response) {
 		switch err.Error() {
 		case "aiInvalidProfile", "aiProfileConflict", "aiContextChanged", "aiTaskLimit", "aiInvalidTask", "aiEndpointNotAllowed", "aiProxyNotConfigured", "aiProxyUnavailable", "aiCredentialsUnavailable", "aiProviderCredentialsRejected", "aiProviderRateLimited", "aiInvalidProviderResponse", "aiDailyQuotaExceeded", "aiConcurrencyExceeded", "aiRoundQuotaExceeded", "aiContextCapacityExceeded", "aiCompactionFailed":
 			code = err.Error()
+		}
+		if errors.Is(err, ai.ErrProviderResponse) {
+			code = ai.ProviderResponseCode(err)
 		}
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			code = "aiTimeout"

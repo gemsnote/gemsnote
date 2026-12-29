@@ -56,6 +56,7 @@ export type HarnessUI = {
     payload: Params,
     onText: (text: string) => void,
     signal: AbortSignal,
+    onRestart?: () => void,
   ) => Promise<any>;
   checkpoint?: () => void;
   warning?: (code: string) => void;
@@ -394,6 +395,7 @@ export class AIHarness {
             payload,
             (text) => this.ui.partial?.(text),
             signal,
+            () => this.ui.status("thinking"),
           )
         : await this.request("/ai/proxy", payload, { signal });
       signal.throwIfAborted();

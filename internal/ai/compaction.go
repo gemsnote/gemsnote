@@ -265,6 +265,8 @@ func summarizeLongContext(ctx context.Context, source string, contextLimit, outp
 	inputBudget := (contextLimit-outputBudget)*3 - 256
 	instructions := fmt.Sprintf("Aim for at most %d visible tokens and no more than %d UTF-8 bytes. Use compact bullets, omit repeated detail, and keep critical IDs and outcomes.\n", target, maxSummaryBytes)
 	memory := ""
+	segmentLimit := contextLimit
+	splits := 0
 	for len(source) > 0 {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -275,7 +277,7 @@ func summarizeLongContext(ctx context.Context, source string, contextLimit, outp
 		}
 		// Check serialized size, including JSON escaping, summary instructions
 		// and prior memory. Keep individual segments within one context window.
-		n := sort.Search(min(len(source), contextLimit)+1, func(n int) bool {
+		n := sort.Search(min(len(source), segmentLimit)+1, func(n int) bool {
 			size, err := encodedContextSize(summaryMessages(prefix+source[:runeBoundary(source, n)]), nil)
 			return err != nil || size > inputBudget
 		}) - 1
@@ -285,6 +287,11 @@ func summarizeLongContext(ctx context.Context, source string, contextLimit, outp
 		}
 		result, err := summarize(ctx, prefix+source[:n], outputBudget)
 		if err != nil {
+			if providerSizeLimit(err) && n > 256 && splits < 3 {
+				segmentLimit = n / 2
+				splits++
+				continue
+			}
 			if errors.Is(err, ErrProvider) || errors.Is(err, ErrProviderResponse) {
 				return "", ErrCompaction
 			}

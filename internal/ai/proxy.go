@@ -42,7 +42,7 @@ type proxyState struct {
 
 // Proxy prepares one conversation round, summarizing history first if needed.
 // Private protocol blocks are bound to the account and conversation.
-func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest, emit func(string) error) (ProxyResult, error) {
+func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest, emit func(string) error, restart ...func() error) (ProxyResult, error) {
 	if !validIDs(request.ConversationID) || request.RunID != "" && !validIDs(request.RunID) || len(request.Messages) == 0 || len(request.Tools) > 16 {
 		return ProxyResult{}, ErrTask
 	}
@@ -77,6 +77,10 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 	if run == "" {
 		run = request.ConversationID
 	}
+	var restartStream func() error
+	if len(restart) > 0 {
+		restartStream = restart[0]
+	}
 	compactInput, compactOutput := 0, 0
 	var emitSummary func(string) error
 	if profile.APIStyle == "openai-chat" && strings.TrimRight(profile.BaseURL, "/") == clineChatBaseURL {
@@ -85,7 +89,9 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 		emitSummary = func(string) error { return nil }
 	}
 	history, compacted, err := compactProxyHistory(ctx, inputHistory, request.Tools, profile.ContextLimit, profile.Limits.MaxOutputTokens, func(ctx context.Context, input string, output int) (string, error) {
-		result, err := s.proxyChat(ctx, owner, profile, key, run, summaryMessages(input), nil, output, emitSummary)
+		result, err := recoverProxyChat(ctx, func(ctx context.Context, messages []ChatMessage, output int, emit func(string) error) (ChatResult, error) {
+			return s.proxyChat(ctx, owner, profile, key, run, messages, nil, output, emit)
+		}, summaryMessages(input), output, profile.ContextLimit, emitSummary, nil, false)
 		if err != nil {
 			logProxyProviderFailure(ctx, profile, "context_summary", err)
 			return "", err
@@ -117,7 +123,9 @@ func (s Profiles) Proxy(ctx context.Context, owner string, request ProxyRequest,
 			messages = append(messages, message)
 		}
 	}
-	result, err := s.proxyChat(ctx, owner, profile, key, run, messages, request.Tools, profile.Limits.MaxOutputTokens, emit)
+	result, err := recoverProxyChat(ctx, func(ctx context.Context, messages []ChatMessage, output int, emit func(string) error) (ChatResult, error) {
+		return s.proxyChat(ctx, owner, profile, key, run, messages, request.Tools, output, emit)
+	}, messages, profile.Limits.MaxOutputTokens, profile.ContextLimit, emit, restartStream, true)
 	if err != nil {
 		logProxyProviderFailure(ctx, profile, "conversation", err)
 		return ProxyResult{}, err

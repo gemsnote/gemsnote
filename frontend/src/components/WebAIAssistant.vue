@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import UiIcon from "./UiIcon.vue";
 import { captureAIClient, type AIRequest } from "../ai";
@@ -159,8 +159,8 @@ async function loadMCPTools(){
 }
 function toggleMCPService(id:string){mcpDisabled.value=mcpDisabled.value.includes(id)?mcpDisabled.value.filter(value=>value!==id):[...mcpDisabled.value,id];persist()}
 function toggleMCPTool(tool:MCPTool){const key=`${tool.serviceId}:${tool.name}`;mcpDisabledTools.value=mcpDisabledTools.value.includes(key)?mcpDisabledTools.value.filter(value=>value!==key):[...mcpDisabledTools.value,key];persist()}
-let disposed = false,
-  controller: AbortController | undefined;
+let disposed = false;
+const controller = shallowRef<AbortController>();
 const remoteSaveTimers = new Map<string, number>();
 const remoteSaveQueues = new Map<string, Promise<void>>();
 function saveRemote(item: AISession) {
@@ -212,7 +212,8 @@ const phaseText = computed(
 );
 
 function stop() {
-  controller?.abort();
+  controller.value?.abort();
+  streaming.value = "";
   answerPermission?.(false);
   answerPermission = undefined;
   permission.value = undefined;
@@ -498,8 +499,9 @@ pendingMCP.value=!!harness.pendingMCP;
 async function recoverMCP(acknowledge=false){
  if(busy.value)return;
  if(acknowledge){if(!await confirmAction(tr('确认已核对外部服务的执行结果？此操作仅解除等待，不会重试或撤销调用。','Have you checked the external result? This only clears the pending state; it does not retry or undo the call.')))return;harness.acknowledgeMCP();problem.value='';persist();return}
- busy.value=true;problem.value='';controller=new AbortController();
- try{const result=await harness.recoverMCP(controller.signal);if(result)messages.value.push({role:'mcp',text:tr('已取回 MCP 结果：','Recovered MCP result: ')+String(result.text||'').slice(0,300)})}catch(e){if(!controller.signal.aborted)problem.value=errorMessage(e)}finally{busy.value=false;controller=undefined;persist()}
+ const { signal } = controller.value = new AbortController();
+ busy.value=true;problem.value='';
+ try{const result=await harness.recoverMCP(signal);if(result)messages.value.push({role:'mcp',text:tr('已取回 MCP 结果：','Recovered MCP result: ')+String(result.text||'').slice(0,300)})}catch(e){if(!signal.aborted)problem.value=errorMessage(e)}finally{busy.value=false;controller.value=undefined;persist()}
 }
 function persist() {
   pendingSave.value = !!harness.pendingWrite;
@@ -589,7 +591,7 @@ async function runText(text: string, fromIndex = -1) {
   if (!profile) return;
   busy.value = true;
   problem.value = "";
-  controller = new AbortController();
+  const { signal } = controller.value = new AbortController();
   try {
     if (fromIndex >= 0) {
       if (messages.value[fromIndex]?.role !== "user")
@@ -607,15 +609,15 @@ async function runText(text: string, fromIndex = -1) {
     await nextTick();
     scrollConversation();
     await props.prepare();
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     activeContext.value={...((props.metadata||{}) as Record<string,unknown>)};
     harness.setCurrentNote(props.noteId);
     const answersBefore=messages.value.filter(item=>item.role==='assistant').length;
-    await harness.run(text, profile, controller.signal, activeContext.value);
-    if(!controller.signal.aborted&&messages.value.filter(item=>item.role==='assistant').length===answersBefore)
+    await harness.run(text, profile, signal, activeContext.value);
+    if(!signal.aborted&&messages.value.filter(item=>item.role==='assistant').length===answersBefore)
       problem.value=tr('模型没有返回答复，请重试。若工具调用失败，请检查上方提示。','The model returned no answer. Retry, or check any tool error above.');
   } catch (error) {
-    if (!disposed && !controller.signal.aborted)
+    if (!disposed && !signal.aborted)
       problem.value =
         error instanceof Error && error.message === "aiWriteUncertain"
           ? tr(
@@ -627,7 +629,7 @@ async function runText(text: string, fromIndex = -1) {
     persist();
     busy.value = false;
     phase.value = "";
-    controller = undefined;
+    controller.value = undefined;
   }
 }
 function send() {
@@ -666,13 +668,13 @@ async function recoverSave(retry: boolean) {
   if (busy.value) return;
   busy.value = true;
   problem.value = "";
-  controller = new AbortController();
+  const { signal } = controller.value = new AbortController();
   try {
-    await harness.recoverWrite(retry, controller.signal);
+    await harness.recoverWrite(retry, signal);
     lastSaved.value = harness.changes.at(-1);
     if (diff.value) diff.value = { ...diff.value };
   } catch (error) {
-    if (!controller.signal.aborted)
+    if (!signal.aborted)
       problem.value =
         error instanceof Error && error.message === "aiWriteUncertain"
           ? tr(
@@ -683,7 +685,7 @@ async function recoverSave(retry: boolean) {
   } finally {
     persist();
     busy.value = false;
-    controller = undefined;
+    controller.value = undefined;
   }
 }
 async function undo() {
@@ -910,10 +912,18 @@ onBeforeUnmount(() => {
       </div>
       <button v-if="!loadingConversation && !followConversation" type="button" class="jump-to-latest" :aria-label="tr('跳到最新消息', 'Jump to latest message')" :title="tr('跳到最新消息', 'Jump to latest message')" @click="jumpToLatest"><UiIcon name="arrow-down"/></button>
       </div>
-      <p v-if="busy" class="status" role="status">
+      <div v-if="busy" class="status">
         <span v-if="!permission && !reviewing" class="working-spinner" aria-hidden="true"></span>
-        {{ permission ? tr('等待确认…', 'Waiting for approval…') : reviewing ? tr('等待确认修改…', 'Waiting for change approval…') : phaseText || tr('正在处理…', 'Working…') }}
-      </p>
+        <span role="status">{{ permission ? tr('等待确认…', 'Waiting for approval…') : reviewing ? tr('等待确认修改…', 'Waiting for change approval…') : phaseText || tr('正在处理…', 'Working…') }}</span>
+        <button
+          v-if="controller"
+          type="button"
+          class="stop-operation"
+          :title="tr('停止', 'Stop')"
+          :aria-label="tr('停止当前 AI 操作', 'Stop current AI operation')"
+          @click="stop"
+        ><UiIcon name="stop" filled /></button>
+      </div>
       <form @submit.prevent="send">
         <textarea
           v-model="prompt"
@@ -941,9 +951,6 @@ onBeforeUnmount(() => {
             <option value="read">{{ tr("授权只读", "Allow reading") }}</option>
             <option value="full">{{ tr("完全授权", "Full access") }}</option>
           </select>
-          <button v-if="busy" type="button" @click="stop">
-            {{ tr("停止", "Stop") }}
-          </button>
           <button v-if="lastSaved?.saved && !busy" type="button" @click="undo">
             {{ tr("撤销修改", "Undo change") }}
           </button>
@@ -1195,6 +1202,28 @@ textarea {
   border-top-color: var(--accent-ink);
   border-radius: 50%;
   animation: ai-working 0.8s linear infinite;
+}
+.stop-operation {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.stop-operation:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.stop-operation .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 @keyframes ai-working { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {

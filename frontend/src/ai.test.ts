@@ -10,6 +10,7 @@ describe('client harness proxy stream',()=>{
   const cancel=vi.fn(),fetch=vi.fn(),start=vi.fn(async(payload:string,id:string)=>{
    expect(JSON.parse(payload)).toEqual({profileId:'profile'});expect(id).toMatch(/^[a-f\d]{24}$/)
    listener({type:'delta',data:{text:'partial'}})
+   listener({type:'restart',data:{}})
    listener({type:'result',data:{message:{role:'assistant',content:'done'}}})
    listener({type:'transportEnd',data:{}})
    return {Ok:true}
@@ -17,8 +18,9 @@ describe('client harness proxy stream',()=>{
   vi.stubGlobal('fetch',fetch)
   vi.stubGlobal('window',{go:{main:{App:{StartAIProxy:start,CancelAIStream:cancel}}},runtime:{EventsOn:(_name:string,fn:(event:any)=>void)=>{listener=fn;return vi.fn()}}})
   const client=captureAIClient(),parts:string[]=[]
-  const result=await client.proxy({profileId:'profile'},text=>parts.push(text),new AbortController().signal)
-  expect(parts).toEqual(['partial']);expect(result.Result.message.content).toBe('done');expect(fetch).not.toHaveBeenCalled()
+  const restart=vi.fn(()=>{parts.length=0})
+  const result=await client.proxy({profileId:'profile'},text=>parts.push(text),new AbortController().signal,restart)
+  expect(restart).toHaveBeenCalledOnce();expect(parts).toEqual([]);expect(result.Result.message.content).toBe('done');expect(fetch).not.toHaveBeenCalled()
   expect(start).toHaveBeenCalledOnce();client.close()
  })
  it('uses the cancellable native MCP channel without custom-scheme fetch',async()=>{
@@ -79,6 +81,24 @@ describe('client harness proxy stream',()=>{
   const client=captureAIClient()
   await expect(client.proxy({},()=>{},new AbortController().signal)).rejects.toThrow()
   expect(fetch).toHaveBeenCalledOnce();client.close()
+ })
+ it('clears abandoned partial text before accepting a recovered result',async()=>{
+  vi.stubGlobal('sessionStorage',{getItem:()=>''})
+  const fetch=vi.fn().mockResolvedValue(new Response(
+   'event: delta\ndata: {"text":"abandoned"}\n\n'+
+   'event: restart\ndata: {}\n\n'+
+   'event: result\ndata: {"message":{"role":"assistant","content":"complete"}}\n\n'
+  ))
+  vi.stubGlobal('fetch',fetch)
+  const client=captureAIClient()
+  let text=''
+  const restart=vi.fn(()=>{text=''})
+  const result=await client.proxy({},part=>{text+=part},new AbortController().signal,restart)
+  expect(restart).toHaveBeenCalledOnce()
+  expect(text).toBe('')
+  expect(result.Result.message.content).toBe('complete')
+  expect(fetch).toHaveBeenCalledOnce()
+  client.close()
  })
 })
 

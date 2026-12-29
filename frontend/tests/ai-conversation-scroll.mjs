@@ -100,6 +100,25 @@ try{
   releaseProxy();await expect(panel.getByRole('status')).toHaveCount(0)
   await expect.poll(()=>history.evaluate(el=>el.scrollTop)).toBe(0)
   await jump.click();await expect.poll(distance).toBeLessThan(2);await expect(jump).toHaveCount(0)
+  {
+   const stop=panel.getByRole('button',{name:english?'Stop current AI operation':'停止当前 AI 操作'})
+   await expect(stop).toHaveCount(0)
+   const assistantReplies=await panel.locator('article.assistant').count()
+   const cancelled=page.waitForEvent('requestfailed',request=>new URL(request.url()).pathname==='/api2/ai/proxy')
+   releaseProxy=undefined;holdProxy=true
+   await input.fill('Request to stop');await input.press('Enter')
+   await expect.poll(()=>!!releaseProxy).toBe(true)
+   const status=panel.locator('.status')
+   await expect(stop).toBeVisible()
+   const rightInset=await status.evaluate(row=>row.getBoundingClientRect().right-row.querySelector('button').getBoundingClientRect().right)
+   expect(rightInset).toBeLessThanOrEqual(16)
+   await stop.click()
+   await cancelled
+   releaseProxy()
+   await expect(stop).toHaveCount(0)
+   await expect(input).toBeEnabled()
+   await expect(panel.locator('article.assistant')).toHaveCount(assistantReplies)
+  }
   fail=true
   await input.fill('Fail request');await input.press('Enter')
   await expect(panel.getByRole('alert')).toBeVisible();await expect(panel.getByRole('status')).toHaveCount(0)
